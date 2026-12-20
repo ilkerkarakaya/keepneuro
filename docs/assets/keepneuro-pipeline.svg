@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="305" viewBox="0 0 1280 305" role="img" aria-label="KeepNeuro retrieval flow: prompt enters hook, signal filter skips unrelated prompts with 0 bytes, local FTS5 and B-tree index retrieves candidates, SHA-256 disk gate drops stale memory, and cited evidence is returned">
+  <defs>
+    <filter id="softGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0f17"/>
+      <stop offset="100%" stop-color="#0f1724"/>
+    </linearGradient>
+    <style>
+      @media (prefers-reduced-motion: reduce) {
+        .anim { display: none; }
+      }
+    </style>
+  </defs>
+
+  <!-- Outer rounded container (clean on both GitHub Light & Dark themes) -->
+  <rect x="2" y="2" width="1276" height="301" rx="16" fill="url(#bgGrad)" stroke="#30363d" stroke-width="1.5"/>
+
+  <!-- Inter-card links (sparks travel strictly between cards, never crossing any card or text) -->
+  <g stroke-width="1.8" stroke-linecap="round" fill="none">
+    <!-- Static track lines -->
+    <line x1="226" y1="112" x2="290" y2="112" stroke="#30363d"/>
+    <line x1="478" y1="112" x2="542" y2="112" stroke="#30363d"/>
+    <line x1="730" y1="112" x2="794" y2="112" stroke="#30363d"/>
+    <line x1="982" y1="112" x2="1046" y2="112" stroke="#30363d"/>
+
+    <!-- Animated flowing dashes strictly on inter-card gaps -->
+    <line class="anim" x1="226" y1="112" x2="290" y2="112" stroke="#58a6ff" stroke-opacity="0.6" stroke-dasharray="4 9">
+      <animate attributeName="stroke-dashoffset" from="26" to="0" dur="1.6s" repeatCount="indefinite"/>
+    </line>
+    <line class="anim" x1="478" y1="112" x2="542" y2="112" stroke="#bc8cff" stroke-opacity="0.6" stroke-dasharray="4 9">
+      <animate attributeName="stroke-dashoffset" from="26" to="0" dur="1.6s" begin="0.35s" repeatCount="indefinite"/>
+    </line>
+    <line class="anim" x1="730" y1="112" x2="794" y2="112" stroke="#39c5cf" stroke-opacity="0.6" stroke-dasharray="4 9">
+      <animate attributeName="stroke-dashoffset" from="26" to="0" dur="1.6s" begin="0.7s" repeatCount="indefinite"/>
+    </line>
+    <line class="anim" x1="982" y1="112" x2="1046" y2="112" stroke="#3fb950" stroke-opacity="0.65" stroke-dasharray="4 9">
+      <animate attributeName="stroke-dashoffset" from="26" to="0" dur="1.6s" begin="1.05s" repeatCount="indefinite"/>
+    </line>
+
+    <!-- Clean downward fail-closed / abstain branches -->
+    <path d="M 384 156 L 384 214" stroke="#bc8cff" stroke-opacity="0.45" stroke-width="1.5" stroke-dasharray="4 6"/>
+    <path d="M 888 156 L 888 214" stroke="#e3b341" stroke-opacity="0.45" stroke-width="1.5" stroke-dasharray="4 6"/>
+  </g>
+
+  <!-- Subtle traveling sparks strictly clipped to inter-card gaps -->
+  <g class="anim">
+    <circle r="3.2" fill="#58a6ff" fill-opacity="0.95"><animateMotion path="M 228 112 L 288 112" dur="1.6s" repeatCount="indefinite"/></circle>
+    <circle r="3.2" fill="#bc8cff" fill-opacity="0.95"><animateMotion path="M 480 112 L 540 112" dur="1.6s" begin="0.35s" repeatCount="indefinite"/></circle>
+    <circle r="3.2" fill="#39c5cf" fill-opacity="0.95"><animateMotion path="M 732 112 L 792 112" dur="1.6s" begin="0.7s" repeatCount="indefinite"/></circle>
+    <circle r="3.2" fill="#3fb950" fill-opacity="0.95"><animateMotion path="M 984 112 L 1044 112" dur="1.6s" begin="1.05s" repeatCount="indefinite"/></circle>
+  </g>
+
+  <!-- Branch labels -->
+  <text x="394" y="191" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#bc8cff">no → 0 bytes</text>
+  <text x="898" y="191" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#e3b341">stale → drop</text>
+
+  <!-- 1. YOU ASK -->
+  <rect x="38" y="68" width="188" height="88" rx="14" fill="#161b22" stroke="#58a6ff" stroke-width="1.5"/>
+  <text x="132" y="106" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#f0f6fc" text-anchor="middle">YOU ASK</text>
+  <text x="132" y="129" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9da7b3" text-anchor="middle">hook · /kn · MCP</text>
+
+  <!-- 2. RELEVANT? -->
+  <rect x="290" y="68" width="188" height="88" rx="14" fill="#161b22" stroke="#bc8cff" stroke-width="1.5"/>
+  <text x="384" y="106" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#f0f6fc" text-anchor="middle">RELEVANT?</text>
+  <text x="384" y="129" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9da7b3" text-anchor="middle">zero-SQLite pre-filter</text>
+
+  <!-- 3. LOCAL INDEX -->
+  <rect x="542" y="68" width="188" height="88" rx="14" fill="#161b22" stroke="#39c5cf" stroke-width="1.5"/>
+  <text x="636" y="106" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#f0f6fc" text-anchor="middle">LOCAL INDEX</text>
+  <text x="636" y="129" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9da7b3" text-anchor="middle">FTS5 + B-tree anchors</text>
+
+  <!-- 4. STILL TRUE? (signature smooth vertical verification scan beam) -->
+  <rect x="794" y="68" width="188" height="88" rx="14" fill="#161b22" stroke="#e3b341" stroke-width="1.6"/>
+  <line class="anim" x1="808" y1="80" x2="808" y2="144" stroke="#e3b341" stroke-opacity="0.6" stroke-width="2">
+    <animate attributeName="x1" values="808;968;808" dur="3.4s" repeatCount="indefinite"/>
+    <animate attributeName="x2" values="808;968;808" dur="3.4s" repeatCount="indefinite"/>
+    <animate attributeName="stroke-opacity" values="0.65;0.18;0.65" dur="3.4s" repeatCount="indefinite"/>
+  </line>
+  <text x="888" y="106" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#f0f6fc" text-anchor="middle">STILL TRUE?</text>
+  <text x="888" y="129" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9da7b3" text-anchor="middle">SHA-256 check on disk</text>
+
+  <!-- 5. CITED EVIDENCE (gentle emerald verification glow) -->
+  <rect class="anim" x="1046" y="68" width="196" height="88" rx="14" fill="#3fb950" fill-opacity="0.10" filter="url(#softGlow)">
+    <animate attributeName="fill-opacity" values="0.08;0.22;0.08" dur="3.2s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="1046" y="68" width="196" height="88" rx="14" fill="#13221a" stroke="#3fb950" stroke-width="1.8"/>
+  <text x="1144" y="106" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#f0f6fc" text-anchor="middle">CITED EVIDENCE</text>
+  <text x="1144" y="129" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#56d364" text-anchor="middle">src/x.go:L12–L40</text>
+
+  <!-- Clean abstain sink pill -->
+  <rect x="330" y="214" width="612" height="34" rx="17" fill="#181526" stroke="#48386b" stroke-width="1.2"/>
+  <text x="636" y="235" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#d2a8ff" text-anchor="middle">HOOK ABSTAIN · 0 bytes injected · exit 0 (strict hooks &amp; --strict)</text>
+
+  <!-- Crisp tagline -->
+  <text x="640" y="280" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" fill="#8b949e" text-anchor="middle">Unrelated or stale? Strict hooks inject nothing — never a guess.</text>
+</svg>

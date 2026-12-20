@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  push:
+    branches: ['*']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-tier1:
+    name: Test & Tier 1 (${{ matrix.os }})
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Go 1.26
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Unit, Integration, Notices, SBOM & Installer Tests
+        run: go test -count=1 ./cmd/... ./internal/... ./scripts/...
+
+      - name: Tier 1 Acceptance Tests (Serial)
+        run: go test -count=1 -p 1 ./tests/tier1/... -v
+
+      - name: Compile-Check Canary Suite (No Live Calls)
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="canary.test"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            OUT="canary.test.exe"
+          fi
+          go test -tags=canary -c -o "${OUT}" ./tests/canary
+          rm -f "${OUT}"
+
+      - name: Build Static Binary & End-to-End CLI Smoke Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="./kn"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            BIN="./kn.exe"
+          fi
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "${BIN}" ./cmd/kn
+          test -f "${BIN}"
+          "${BIN}" --version
+          "${BIN}" --help >/dev/null
+          SMOKE="$(mktemp -d)"
+          SMOKE_STATE="$(mktemp -d)"
+          trap 'rm -rf "${SMOKE}" "${SMOKE_STATE}"' EXIT
+          printf '# Demo\n\nTimeout is 45s.\n' > "${SMOKE}/README.md"
+          KEEPNEURO_STATE_DIR="${SMOKE_STATE}" "${BIN}" init --root "${SMOKE}" --harness claude >/dev/null
+          RECALL_OUT="$(KEEPNEURO_STATE_DIR="${SMOKE_STATE}" "${BIN}" recall "Timeout 45s" --root "${SMOKE}")"
+          grep -q "45s" <<< "${RECALL_OUT}"
+          DOCTOR_OUT="$(KEEPNEURO_STATE_DIR="${SMOKE_STATE}" "${BIN}" doctor --root "${SMOKE}")"
+          grep -q "healthy=true" <<< "${DOCTOR_OUT}"
+          KEEPNEURO_STATE_DIR="${SMOKE_STATE}" "${BIN}" deinit --root "${SMOKE}" --apply >/dev/null
+          rm -rf "${SMOKE}" "${SMOKE_STATE}"
+          trap - EXIT
+
+      - name: Validate Installer Scripts Syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh -n scripts/install.sh
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            powershell -NoProfile -Command '$errs=$null; [System.Management.Automation.Language.Parser]::ParseFile("scripts/install.ps1",[ref]$null,[ref]$errs)|Out-Null; if($errs.Count -gt 0){$errs; exit 1}; $b=[System.IO.File]::ReadAllBytes("scripts/install.ps1"); if($b[0]-ne 0xEF -or $b[1]-ne 0xBB -or $b[2]-ne 0xBF){Write-Error "install.ps1 missing UTF-8 BOM"; exit 1}'
+          fi
+
+      - name: Zero-Residue Privacy Check (-trimpath)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="./kn"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            BIN="./kn.exe"
+          fi
+          for pat in '/Users/' '/home/' 'C:\Users\' 'C:/Users/' "${GITHUB_WORKSPACE}"; do
+            if [ -n "${pat}" ] && grep -aFq "${pat}" "${BIN}"; then
+              echo "ERROR: leaked host path pattern in binary: ${pat}" >&2
+              exit 1
+            fi
+          done
+          rm -f "${BIN}"
+          echo "Zero-residue check passed."
+
+  race-and-security:
+    name: Race Detector & Vulnerability Check (${{ matrix.os }})
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Go 1.26
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: true
+
+      - name: Run Race Detector Unit & Integration Suite
+        run: go test -race -count=1 ./cmd/... ./internal/... ./scripts/...
+
+      - name: Run Race Detector Tier 1 Suite (Serial)
+        run: go test -race -count=1 -p 1 ./tests/tier1/... -v
+
+      - name: Vulnerability Check (govulncheck)
+        if: matrix.os == 'ubuntu-latest'
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...

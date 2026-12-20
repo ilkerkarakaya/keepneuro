@@ -1,0 +1,32 @@
+{
+  "name": "keepneuro-marketplace",
+  "owner": {
+    "name": "ilkerkarakaya"
+  },
+  "description": "Official KeepNeuro single-plugin marketplace for Claude Code.",
+  "plugins": [
+    {
+      "name": "keepneuro",
+      "source": "./",
+      "description": "Local, SHA-256-verified project memory and deterministic consistency checking for Claude Code — single pure-Go static binary with no startup memory dump, fail-closed freshness, and strict abstention.",
+      "version": "2.6.0",
+      "author": {
+        "name": "ilkerkarakaya",
+        "url": "https://github.com/ilkerkarakaya"
+      },
+      "homepage": "https://github.com/ilkerkarakaya/keepneuro",
+      "repository": "https://github.com/ilkerkarakaya/keepneuro",
+      "license": "MIT",
+      "category": "productivity",
+      "keywords": [
+        "claude-code-plugin",
+        "project-memory",
+        "ai-memory",
+        "local-first",
+        "bm25",
+        "provenance",
+        "verified"
+      ]
+    }
+  ]
+}

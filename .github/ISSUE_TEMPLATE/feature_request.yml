@@ -1,0 +1,28 @@
+name: Feature request
+description: Propose an improvement, harness adapter enhancement, or extractor capability.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        KeepNeuro follows a strict **single static binary, zero external runtime dependencies, zero startup token dump** philosophy (`docs/VISION.md`).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What developer workflow or reliability problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the simplest, lowest-footprint UX or contract change.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives / trade-offs
+      description: Any existing commands, flags, or workarounds you considered.

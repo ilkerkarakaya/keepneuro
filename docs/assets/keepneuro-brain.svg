@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="430" viewBox="0 0 1280 430" role="img" aria-label="KeepNeuro storage layout: project .brain directory containing memory, wiki, and git-ignored .local index, anchored by a tiny machine-local trusted.json file outside the repository">
+  <defs>
+    <linearGradient id="brainBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0f17"/>
+      <stop offset="100%" stop-color="#0f1724"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer rounded card (crisp on both GitHub Light & Dark themes) -->
+  <rect x="2" y="2" width="1276" height="426" rx="16" fill="url(#brainBg)" stroke="#30363d" stroke-width="1.5"/>
+
+  <!-- Smooth Bezier connectors -->
+  <g fill="none" stroke-width="1.6">
+    <!-- your project -> .brain/ -->
+    <line x1="252" y1="166" x2="328" y2="166" stroke="#484f58"/>
+    <!-- .brain/ -> 3 in-repo folders -->
+    <path d="M 484 166 C 524 166, 524 68, 566 68" stroke="#58a6ff" stroke-opacity="0.55"/>
+    <path d="M 484 166 C 524 166, 524 166, 566 166" stroke="#bc8cff" stroke-opacity="0.55"/>
+    <path d="M 484 166 C 524 166, 524 264, 566 264" stroke="#3fb950" stroke-opacity="0.55"/>
+    <!-- Dashed out-of-repo trust link from .brain/.local/ to outside-repo trusted.json -->
+    <path d="M 898 302 L 898 336" stroke="#e3b341" stroke-opacity="0.65" stroke-dasharray="4 5"/>
+  </g>
+
+  <!-- Left: your project -->
+  <rect x="38" y="114" width="214" height="104" rx="14" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+  <text x="145" y="148" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#f0f6fc" text-anchor="middle">your project</text>
+  <text x="145" y="172" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9da7b3" text-anchor="middle">code · configs · Markdown</text>
+  <text x="145" y="191" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9da7b3" text-anchor="middle">PDFs · Word (.docx)</text>
+
+  <!-- Center: .brain/ core -->
+  <rect x="328" y="124" width="156" height="84" rx="14" fill="#161b22" stroke="#58a6ff" stroke-width="1.8"/>
+  <text x="406" y="161" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-weight="700" fill="#79c0ff" text-anchor="middle">.brain/</text>
+  <text x="406" y="184" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#9da7b3" text-anchor="middle">one repo folder</text>
+
+  <!-- Right 1: .brain/memory/ -->
+  <rect x="566" y="30" width="672" height="76" rx="12" fill="#161b22" stroke="#58a6ff" stroke-width="1.4"/>
+  <text x="590" y="59" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#79c0ff">.brain/memory/</text>
+  <text x="1214" y="58" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#7d8590" text-anchor="end">plain Markdown · portable</text>
+  <text x="590" y="84" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#c9d1d9">decisions, solved fixes, and project rules — SHA-256 pinned to live source files</text>
+
+  <!-- Right 2: .brain/wiki/ -->
+  <rect x="566" y="128" width="672" height="76" rx="12" fill="#161b22" stroke="#bc8cff" stroke-width="1.4"/>
+  <text x="590" y="157" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#d2a8ff">.brain/wiki/</text>
+  <text x="1214" y="156" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#7d8590" text-anchor="end">optional · via /kn ingest</text>
+  <text x="590" y="182" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#c9d1d9">distilled docs, PDFs, and specs — every note verified against cited line or page ranges</text>
+
+  <!-- Right 3: .brain/.local/ -->
+  <rect x="566" y="226" width="672" height="76" rx="12" fill="#13221a" stroke="#3fb950" stroke-width="1.5"/>
+  <text x="590" y="255" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#56d364">.brain/.local/</text>
+  <text x="1214" y="254" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#56d364" text-anchor="end">git-ignored default · no index left behind</text>
+  <text x="590" y="280" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#c9d1d9">SQLite FTS5 index &amp; HMAC queues (auto-falls back to external state on cloud-sync / UNC mounts)</text>
+
+  <!-- Separate outside-repo dashed boundary card: trusted.json -->
+  <rect x="566" y="336" width="672" height="68" rx="12" fill="#141821" stroke="#e3b341" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <text x="590" y="363" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#e3b341">trusted.json</text>
+  <rect x="708" y="347" width="96" height="21" rx="10" fill="#2d2410" stroke="#e3b341" stroke-opacity="0.65" stroke-width="1"/>
+  <text x="756" y="361" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#e3b341" text-anchor="middle">outside repo</text>
+  <text x="1214" y="362" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#7d8590" text-anchor="end">OS app-data · 0600</text>
+  <text x="590" y="387" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#9da7b3">tiny tamper-proof machine anchor binding OS file IDs &amp; HMAC keys before sql.Open</text>
+
+  <!-- Subtle label on dashed trust connector -->
+  <text x="910" y="324" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#e3b341">FileID + HMAC check</text>
+</svg>

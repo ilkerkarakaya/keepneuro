@@ -1,0 +1,3 @@
+# Enforce deterministic LF line endings for embedded skills and POSIX shell scripts across OSes
+skills/kn/SKILL.md text eol=lf
+scripts/*.sh text eol=lf

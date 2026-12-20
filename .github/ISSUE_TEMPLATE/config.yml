@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability (Private Advisory)
+    url: https://github.com/ilkerkarakaya/keepneuro/security/advisories/new
+    about: Privately report security issues without creating a public issue.
+  - name: Support & Troubleshooting Guide
+    url: https://github.com/ilkerkarakaya/keepneuro/blob/main/SUPPORT.md
+    about: Read diagnostics steps (`kn status`, `kn doctor`) and documentation links.

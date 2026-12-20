@@ -1,0 +1,58 @@
+name: Bug report
+description: Report a reproducible bug, regression, or unexpected abstention/hook behavior in KeepNeuro.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For security issues, please use **GitHub Security Advisories** instead (see `SECURITY.md`).
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Concise description of the unexpected behavior vs. what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction steps
+      description: Exact commands and minimal fixture files (never paste real secrets or proprietary code).
+      placeholder: |
+        1. `kn init`
+        2. `kn recall "..." --strict --json`
+        3. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: KeepNeuro version (`kn version`)
+      placeholder: "kn 2.6.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Linux (amd64)
+        - Linux (arm64)
+        - macOS (arm64 / Apple Silicon)
+        - macOS (amd64 / Intel)
+        - Windows (amd64)
+        - Windows (arm64)
+    validations:
+      required: true
+  - type: input
+    id: harness
+    attributes:
+      label: AI Harness / IDE & Version
+      placeholder: "Claude Code 2.1.x / Codex CLI 0.177.x / Antigravity / Cursor / CLI only"
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (`kn doctor --json` or `kn recall --strict --json`)
+      description: Optional output. Before posting diagnostics, redact queries, source snippets, repository names, absolute paths, session identifiers, and any confidential project information.
+      render: json

@@ -1,0 +1,621 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag to stamp for dry-run build (e.g. v2.6.0-rc.1)'
+        required: false
+        default: 'v2.6.0-rc.1'
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Validate & Resolve Immutable Release Ref
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      checkout_sha: ${{ steps.meta.outputs.checkout_sha }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Checkout Immutable Commit SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve, Validate Tag & Check Version Alignment
+        id: meta
+        shell: bash
+        env:
+          TAG_INPUT: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${TAG_INPUT}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "ERROR: invalid SemVer release tag '${TAG}'" >&2
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          PRERELEASE="false"
+          if [[ "${TAG}" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+
+          # On stable tag pushes, enforce exact version alignment across source, plugin manifests, install.md, and CHANGELOG.
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${PRERELEASE}" = "false" ]; then
+            APP_VER="$(awk -F'"' '/var AppVersion = "/ { print $2; exit }' internal/schema/types.go)"
+            PLUG_VER="$(jq -er '.version' .claude-plugin/plugin.json)"
+            MKT_VER="$(jq -er '.plugins[0].version' .claude-plugin/marketplace.json)"
+            INST_VER="$(awk -F'"' '/^PINNED_VERSION="/ { print $2; exit }' install.md)"
+            if [ "${APP_VER}" != "${VERSION}" ] || [ "${PLUG_VER}" != "${VERSION}" ] || [ "${MKT_VER}" != "${VERSION}" ] || [ "${INST_VER}" != "${TAG}" ]; then
+              echo "ERROR: version mismatch for ${TAG}: AppVersion=${APP_VER} plugin=${PLUG_VER} marketplace=${MKT_VER} install.md=${INST_VER}" >&2
+              exit 1
+            fi
+            if ! awk -v ver="${VERSION}" '
+              /^## / {
+                line = $0
+                sub(/^## +/, "", line)
+                gsub(/^\[/, "", line)
+                split(line, parts, /[\] \t—–]/)
+                cand = parts[1]
+                if (cand == ver || cand == ("v" ver)) { found = 1; exit 0 }
+              }
+              END { exit (found ? 0 : 1) }
+            ' CHANGELOG.md; then
+              echo "ERROR: CHANGELOG.md missing exact release section for ${VERSION}" >&2
+              exit 1
+            fi
+          fi
+
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "checkout_sha=${GITHUB_SHA}" >> "${GITHUB_OUTPUT}"
+          echo "prerelease=${PRERELEASE}" >> "${GITHUB_OUTPUT}"
+
+  verify:
+    name: Verify (${{ matrix.os }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - name: Checkout Immutable Commit SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_sha }}
+
+      - name: Setup Go 1.26
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Unit, Integration, Notices, SBOM & Installer Tests
+        run: go test -count=1 ./cmd/... ./internal/... ./scripts/...
+
+      - name: Tier 1 Acceptance Tests (Serial)
+        run: go test -count=1 -p 1 ./tests/tier1/... -v
+
+      - name: Validate Installer Scripts Syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh -n scripts/install.sh
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            powershell -NoProfile -Command '$errs=$null; [System.Management.Automation.Language.Parser]::ParseFile("scripts/install.ps1",[ref]$null,[ref]$errs)|Out-Null; if($errs.Count -gt 0){$errs; exit 1}; $b=[System.IO.File]::ReadAllBytes("scripts/install.ps1"); if($b[0]-ne 0xEF -or $b[1]-ne 0xBB -or $b[2]-ne 0xBF){Write-Error "install.ps1 missing UTF-8 BOM"; exit 1}'
+          fi
+
+  verify-race-and-vuln:
+    name: Verify Race & Govulncheck (${{ matrix.os }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - name: Checkout Immutable Commit SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_sha }}
+
+      - name: Setup Go 1.26
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: true
+
+      - name: Run Race Detector Unit & Integration Suite
+        run: go test -race -count=1 ./cmd/... ./internal/... ./scripts/...
+
+      - name: Run Race Detector Tier 1 Suite (Serial)
+        run: go test -race -count=1 -p 1 ./tests/tier1/... -v
+
+      - name: Vulnerability Check (govulncheck)
+        if: matrix.os == 'ubuntu-latest'
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
+  build-packages:
+    name: Build 6 Static Binaries, Notices, Privacy & Per-Target SBOMs
+    needs: [prepare, verify, verify-race-and-vuln]
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - name: Checkout Immutable Commit SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_sha }}
+
+      - name: Setup Go 1.26
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: true
+
+      - name: Build, Generate Notices & 6 SBOMs, Verify Privacy & Package Archives
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BUILD_SHA: ${{ needs.prepare.outputs.checkout_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          targets=(
+            "windows:amd64:.exe:zip"
+            "windows:arm64:.exe:zip"
+            "darwin:arm64::tar.gz"
+            "darwin:amd64::tar.gz"
+            "linux:amd64::tar.gz"
+            "linux:arm64::tar.gz"
+          )
+
+          LDFLAGS="-s -w -X main.version=${VERSION} -X github.com/ilkerkarakaya/keepneuro/internal/schema.AppVersion=${VERSION}"
+
+          for entry in "${targets[@]}"; do
+            IFS=':' read -r GOOS GOARCH EXT FMT <<< "${entry}"
+
+            STAGE="$(mktemp -d)"
+            BIN="${STAGE}/kn${EXT}"
+            echo "Building ${GOOS}/${GOARCH} (${TAG})..."
+            CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
+              go build -trimpath -ldflags="${LDFLAGS}" -o "${BIN}" ./cmd/kn
+            test -f "${BIN}"
+
+            # Privacy & -trimpath residue check
+            for pat in '/Users/' '/home/' 'C:\Users\' 'C:/Users/' "${GITHUB_WORKSPACE}"; do
+              if [ -n "${pat}" ] && grep -aFq "${pat}" "${BIN}"; then
+                echo "ERROR: leaked host path pattern in ${GOOS}/${GOARCH} binary: ${pat}" >&2
+                exit 1
+              fi
+            done
+
+            # Collect verbatim third-party OSS licenses/notices directly from this target binary's buildinfo
+            go run ./scripts/gen-notices \
+              -binary "${BIN}" \
+              -out "${STAGE}/THIRD_PARTY_NOTICES.txt" \
+              -licenses-dir "${STAGE}/licenses" \
+              -mod-dir "${GITHUB_WORKSPACE}"
+            test -s "${STAGE}/THIRD_PARTY_NOTICES.txt"
+            test -d "${STAGE}/licenses"
+
+            # Generate deterministic target-specific CycloneDX 1.5 SBOM for this exact binary
+            SBOM_FILE="dist/kn_${VERSION}_${GOOS}_${GOARCH}.cdx.json"
+            go run ./scripts/gen-sbom \
+              -binary "${BIN}" \
+              -version "${VERSION}" \
+              -goos "${GOOS}" \
+              -goarch "${GOARCH}" \
+              -commit "${BUILD_SHA}" \
+              -out "${SBOM_FILE}"
+            test -s "${SBOM_FILE}"
+
+            cp LICENSE "${STAGE}/LICENSE"
+            cp docs/RELEASE_README.md "${STAGE}/README.md"
+
+            ARCHIVE="kn_${VERSION}_${GOOS}_${GOARCH}.${FMT}"
+            if [ "${FMT}" = "zip" ]; then
+              (cd "${STAGE}" && zip -qr "${GITHUB_WORKSPACE}/dist/${ARCHIVE}" "kn${EXT}" LICENSE THIRD_PARTY_NOTICES.txt README.md licenses)
+              unzip -tq "dist/${ARCHIVE}"
+            else
+              tar -C "${STAGE}" -czf "dist/${ARCHIVE}" "kn${EXT}" LICENSE THIRD_PARTY_NOTICES.txt README.md licenses
+              TAR_LIST="$(tar -tzf "dist/${ARCHIVE}")"
+              grep -qx "kn" <<< "${TAR_LIST}"
+              grep -qx "THIRD_PARTY_NOTICES.txt" <<< "${TAR_LIST}"
+            fi
+            rm -rf "${STAGE}"
+          done
+
+          (cd dist && LC_ALL=C sha256sum kn_* > SHA256SUMS.txt)
+          go run ./scripts/gen-manifests \
+            -version "${VERSION}" \
+            -repo "${GITHUB_REPOSITORY}" \
+            -sums dist/SHA256SUMS.txt \
+            -homebrew-out dist/keepneuro.rb \
+            -scoop-out dist/keepneuro.json
+          test -s dist/keepneuro.rb
+          test -s dist/keepneuro.json
+          (cd dist && LC_ALL=C sha256sum kn_* keepneuro.rb keepneuro.json > SHA256SUMS.txt)
+          EXPECTED_FILES=15
+          ACTUAL_FILES="$(find dist -maxdepth 1 -type f | wc -l | tr -d ' ')"
+          if [ "${ACTUAL_FILES}" -ne "${EXPECTED_FILES}" ]; then
+            echo "ERROR: expected ${EXPECTED_FILES} dist files (6 archives + 6 SBOMs + keepneuro.rb + keepneuro.json + SHA256SUMS.txt), got ${ACTUAL_FILES}" >&2
+            exit 1
+          fi
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload Packaged Artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keepneuro-${{ needs.prepare.outputs.tag }}
+          path: dist/*
+          if-no-files-found: error
+
+  smoke-packaged-binaries:
+    name: Smoke-Test Packaged Archive (${{ matrix.os }})
+    needs: [prepare, build-packages]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Download Packaged Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: keepneuro-${{ needs.prepare.outputs.tag }}
+          path: dist
+
+      - name: Verify Checksum, Notices, Unpack & Execute Packaged Binary
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          UNPACK="$(mktemp -d)"
+          trap 'rm -rf "${UNPACK}"' EXIT
+          case "${RUNNER_OS}" in
+            Linux)
+              OS_NAME="linux"
+              ARCH_NAME="amd64"
+              [ "$(uname -m)" = "aarch64" ] && ARCH_NAME="arm64"
+              ARCHIVE="kn_${VERSION}_${OS_NAME}_${ARCH_NAME}.tar.gz"
+              awk -v f="${ARCHIVE}" 'NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && ($2 == f || $2 == ("*" f)) { c++; print } END { exit (c == 1 ? 0 : 1) }' dist/SHA256SUMS.txt > /dev/null
+              (cd dist && awk -v f="${ARCHIVE}" 'NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && ($2 == f || $2 == ("*" f)) { print }' SHA256SUMS.txt | sha256sum -c -)
+              tar -xzf "dist/${ARCHIVE}" -C "${UNPACK}"
+              BIN="${UNPACK}/kn"
+              BIN_SHA="$(sha256sum "${BIN}" | awk '{ print tolower($1) }')"
+              ;;
+            macOS)
+              OS_NAME="darwin"
+              ARCH_NAME="arm64"
+              [ "$(uname -m)" = "x86_64" ] && ARCH_NAME="amd64"
+              ARCHIVE="kn_${VERSION}_${OS_NAME}_${ARCH_NAME}.tar.gz"
+              awk -v f="${ARCHIVE}" 'NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && ($2 == f || $2 == ("*" f)) { c++; print } END { exit (c == 1 ? 0 : 1) }' dist/SHA256SUMS.txt > /dev/null
+              (cd dist && awk -v f="${ARCHIVE}" 'NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && ($2 == f || $2 == ("*" f)) { print }' SHA256SUMS.txt | shasum -a 256 -c -)
+              tar -xzf "dist/${ARCHIVE}" -C "${UNPACK}"
+              BIN="${UNPACK}/kn"
+              BIN_SHA="$(shasum -a 256 "${BIN}" | awk '{ print tolower($1) }')"
+              ;;
+            Windows)
+              OS_NAME="windows"
+              ARCH_NAME="amd64"
+              ARCHIVE="kn_${VERSION}_${OS_NAME}_${ARCH_NAME}.zip"
+              awk -v f="${ARCHIVE}" 'NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && ($2 == f || $2 == ("*" f)) { c++; print } END { exit (c == 1 ? 0 : 1) }' dist/SHA256SUMS.txt > /dev/null
+              (cd dist && awk -v f="${ARCHIVE}" 'NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && ($2 == f || $2 == ("*" f)) { print }' SHA256SUMS.txt | sha256sum -c -)
+              ARCHIVE_WIN="$(cygpath -w "dist/${ARCHIVE}")"
+              UNPACK_WIN="$(cygpath -w "${UNPACK}")"
+              powershell -NoProfile -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${ARCHIVE_WIN}', '${UNPACK_WIN}')"
+              BIN="${UNPACK}/kn.exe"
+              BIN_SHA="$(sha256sum "${BIN}" | awk '{ print tolower($1) }')"
+              ;;
+          esac
+          SBOM_NAME="kn_${VERSION}_${OS_NAME}_${ARCH_NAME}.cdx.json"
+          SBOM_FILE="dist/${SBOM_NAME}"
+          test -s "${SBOM_FILE}"
+          awk -v f="${SBOM_NAME}" 'NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && ($2 == f || $2 == ("*" f)) { c++; print } END { exit (c == 1 ? 0 : 1) }' dist/SHA256SUMS.txt > /dev/null
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            (cd dist && awk -v f="${SBOM_NAME}" 'NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && ($2 == f || $2 == ("*" f)) { print }' SHA256SUMS.txt | shasum -a 256 -c -)
+          else
+            (cd dist && awk -v f="${SBOM_NAME}" 'NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && ($2 == f || $2 == ("*" f)) { print }' SHA256SUMS.txt | sha256sum -c -)
+          fi
+          SBOM_BIN_SHA="$(jq -er '.metadata.component.hashes[0].content' "${SBOM_FILE}")"
+          SBOM_OS="$(jq -er '.metadata.component.properties[] | select(.name=="keepneuro:target_os") | .value' "${SBOM_FILE}")"
+          SBOM_ARCH="$(jq -er '.metadata.component.properties[] | select(.name=="keepneuro:target_arch") | .value' "${SBOM_FILE}")"
+          if [ "${SBOM_BIN_SHA}" != "${BIN_SHA}" ] || [ "${SBOM_OS}" != "${OS_NAME}" ] || [ "${SBOM_ARCH}" != "${ARCH_NAME}" ]; then
+            echo "ERROR: SBOM ${SBOM_FILE} mismatch (sha=${SBOM_BIN_SHA} vs ${BIN_SHA}, target=${SBOM_OS}/${SBOM_ARCH} vs ${OS_NAME}/${ARCH_NAME})" >&2
+            exit 1
+          fi
+          # On Linux runner, also statically verify ALL 6 packaged archives + ALL 6 per-target SBOMs + SHA256SUMS.txt.
+          if [ "${RUNNER_OS}" = "Linux" ]; then
+            for target in linux:amd64:tar.gz:kn linux:arm64:tar.gz:kn darwin:amd64:tar.gz:kn darwin:arm64:tar.gz:kn windows:amd64:zip:kn.exe windows:arm64:zip:kn.exe; do
+              IFS=: read -r T_OS T_ARCH T_EXT T_BIN <<< "${target}"
+              T_ARC="kn_${VERSION}_${T_OS}_${T_ARCH}.${T_EXT}"
+              T_SBOM_NAME="kn_${VERSION}_${T_OS}_${T_ARCH}.cdx.json"
+              T_SBOM="dist/${T_SBOM_NAME}"
+              awk -v f="${T_ARC}" 'NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && ($2 == f || $2 == ("*" f)) { c++; print } END { exit (c == 1 ? 0 : 1) }' dist/SHA256SUMS.txt > /dev/null
+              (cd dist && awk -v f="${T_ARC}" 'NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && ($2 == f || $2 == ("*" f)) { print }' SHA256SUMS.txt | sha256sum -c -)
+              awk -v f="${T_SBOM_NAME}" 'NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && ($2 == f || $2 == ("*" f)) { c++; print } END { exit (c == 1 ? 0 : 1) }' dist/SHA256SUMS.txt > /dev/null
+              (cd dist && awk -v f="${T_SBOM_NAME}" 'NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && ($2 == f || $2 == ("*" f)) { print }' SHA256SUMS.txt | sha256sum -c -)
+              T_DIR="${UNPACK}/verify_${T_OS}_${T_ARCH}"
+              mkdir -p "${T_DIR}"
+              if [ "${T_EXT}" = "zip" ]; then
+                unzip -q "dist/${T_ARC}" -d "${T_DIR}"
+              else
+                tar -xzf "dist/${T_ARC}" -C "${T_DIR}"
+              fi
+              test -s "${T_DIR}/${T_BIN}"
+              test -s "${T_DIR}/LICENSE"
+              test -s "${T_DIR}/THIRD_PARTY_NOTICES.txt"
+              test -s "${T_DIR}/README.md"
+              test -d "${T_DIR}/licenses"
+              T_BIN_SHA="$(sha256sum "${T_DIR}/${T_BIN}" | awk '{ print tolower($1) }')"
+              T_SBOM_SHA="$(jq -er '.metadata.component.hashes[0].content' "${T_SBOM}")"
+              T_SBOM_OS="$(jq -er '.metadata.component.properties[] | select(.name=="keepneuro:target_os") | .value' "${T_SBOM}")"
+              T_SBOM_ARCH="$(jq -er '.metadata.component.properties[] | select(.name=="keepneuro:target_arch") | .value' "${T_SBOM}")"
+              if [ "${T_SBOM_SHA}" != "${T_BIN_SHA}" ] || [ "${T_SBOM_OS}" != "${T_OS}" ] || [ "${T_SBOM_ARCH}" != "${T_ARCH}" ]; then
+                echo "ERROR: 6-target SBOM check failed for ${T_ARC}: sbom=(${T_SBOM_SHA} ${T_SBOM_OS}/${T_SBOM_ARCH}) actual=(${T_BIN_SHA} ${T_OS}/${T_ARCH})" >&2
+                exit 1
+              fi
+            done
+            # Also verify Homebrew formula and Scoop manifest checksums, URLs, and archive digests.
+            for mf in keepneuro.rb keepneuro.json; do
+              test -s "dist/${mf}"
+              awk -v f="${mf}" 'NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && ($2 == f || $2 == ("*" f)) { c++; print } END { exit (c == 1 ? 0 : 1) }' dist/SHA256SUMS.txt > /dev/null
+              (cd dist && awk -v f="${mf}" 'NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && ($2 == f || $2 == ("*" f)) { print }' SHA256SUMS.txt | sha256sum -c -)
+            done
+            grep -q '^class Keepneuro < Formula$' dist/keepneuro.rb
+            grep -Fq "version \"${VERSION}\"" dist/keepneuro.rb
+            for hb_spec in darwin:arm64:on_macos:on_arm darwin:amd64:on_macos:on_intel linux:arm64:on_linux:on_arm linux:amd64:on_linux:on_intel; do
+              IFS=: read -r HB_OS HB_ARCH HB_OS_BLK HB_ARCH_BLK <<< "${hb_spec}"
+              HB_ARC="kn_${VERSION}_${HB_OS}_${HB_ARCH}.tar.gz"
+              HB_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/${HB_ARC}"
+              HB_SHA="$(awk -v f="${HB_ARC}" '$2 == f || $2 == ("*" f) { print tolower($1); exit }' dist/SHA256SUMS.txt)"
+              awk -v os_blk="${HB_OS_BLK}" -v arch_blk="${HB_ARCH_BLK}" -v want_url="${HB_URL}" -v want_sha="${HB_SHA}" '
+                $0 ~ ("^  " os_blk " do$") { in_os = 1; next }
+                in_os && /^  end$/ { in_os = 0; in_arch = 0; next }
+                in_os && $0 ~ ("^    " arch_blk " do$") { in_arch = 1; next }
+                in_arch && /^    end$/ { in_arch = 0; next }
+                in_arch && index($0, "url \"" want_url "\"") { got_url = 1 }
+                in_arch && index($0, "sha256 \"" want_sha "\"") { got_sha = 1 }
+                END { exit (got_url && got_sha ? 0 : 1) }
+              ' dist/keepneuro.rb
+            done
+            test "$(jq -er '.version' dist/keepneuro.json)" = "${VERSION}"
+            test "$(jq -er '.bin' dist/keepneuro.json)" = "kn.exe"
+            WIN64_SHA="$(awk -v f="kn_${VERSION}_windows_amd64.zip" '$2 == f || $2 == ("*" f) { print tolower($1); exit }' dist/SHA256SUMS.txt)"
+            WINARM_SHA="$(awk -v f="kn_${VERSION}_windows_arm64.zip" '$2 == f || $2 == ("*" f) { print tolower($1); exit }' dist/SHA256SUMS.txt)"
+            test "$(jq -er '.architecture["64bit"].hash' dist/keepneuro.json)" = "${WIN64_SHA}"
+            test "$(jq -er '.architecture.arm64.hash' dist/keepneuro.json)" = "${WINARM_SHA}"
+            test "$(jq -er '.architecture["64bit"].url' dist/keepneuro.json)" = "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/kn_${VERSION}_windows_amd64.zip"
+            test "$(jq -er '.architecture.arm64.url' dist/keepneuro.json)" = "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/kn_${VERSION}_windows_arm64.zip"
+          fi
+          test -s "${UNPACK}/LICENSE"
+          test -s "${UNPACK}/THIRD_PARTY_NOTICES.txt"
+          test -s "${UNPACK}/README.md"
+          test -d "${UNPACK}/licenses"
+          grep -q "modernc.org/sqlite" "${UNPACK}/THIRD_PARTY_NOTICES.txt"
+          test "$("${BIN}" --version)" = "kn ${VERSION}"
+          PROJ="${UNPACK}/proj"
+          STATE_DIR="${UNPACK}/state"
+          mkdir -p "${PROJ}" "${STATE_DIR}"
+          printf '# ADR-001\n\nUse WAL mode.\n' > "${PROJ}/adr.md"
+          PROJ_ARG="${PROJ}"
+          STATE_ARG="${STATE_DIR}"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            PROJ_ARG="$(cygpath -w "${PROJ}")"
+            STATE_ARG="$(cygpath -w "${STATE_DIR}")"
+          fi
+          KEEPNEURO_STATE_DIR="${STATE_ARG}" "${BIN}" init --root "${PROJ_ARG}" --harness claude >/dev/null
+          RECALL_OUT="$(KEEPNEURO_STATE_DIR="${STATE_ARG}" "${BIN}" recall "ADR-001 WAL" --root "${PROJ_ARG}")"
+          grep -q "WAL" <<< "${RECALL_OUT}"
+          DOCTOR_OUT="$(KEEPNEURO_STATE_DIR="${STATE_ARG}" "${BIN}" doctor --root "${PROJ_ARG}")"
+          grep -q "healthy=true" <<< "${DOCTOR_OUT}"
+          KEEPNEURO_STATE_DIR="${STATE_ARG}" "${BIN}" deinit --root "${PROJ_ARG}" --apply >/dev/null
+          # Also smoke-test default v2.6.0 in-repo project mode (.brain/.local/) with isolated machine stateBase.
+          PROJ_LOCAL="${UNPACK}/proj-local"
+          LOCAL_HOME="${UNPACK}/home-local"
+          LOCAL_DATA="${UNPACK}/data-local"
+          mkdir -p "${PROJ_LOCAL}" "${LOCAL_HOME}" "${LOCAL_DATA}"
+          printf '# ADR-002\n\nUse in-repo .brain/.local storage.\n' > "${PROJ_LOCAL}/adr2.md"
+          PROJ_LOCAL_ARG="${PROJ_LOCAL}"
+          LOCAL_HOME_ARG="${LOCAL_HOME}"
+          LOCAL_DATA_ARG="${LOCAL_DATA}"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            PROJ_LOCAL_ARG="$(cygpath -w "${PROJ_LOCAL}")"
+            LOCAL_HOME_ARG="$(cygpath -w "${LOCAL_HOME}")"
+            LOCAL_DATA_ARG="$(cygpath -w "${LOCAL_DATA}")"
+          fi
+          env -u KEEPNEURO_STATE_DIR HOME="${LOCAL_HOME_ARG}" USERPROFILE="${LOCAL_HOME_ARG}" LOCALAPPDATA="${LOCAL_DATA_ARG}" XDG_DATA_HOME="${LOCAL_DATA_ARG}" "${BIN}" init --root "${PROJ_LOCAL_ARG}" --harness none >/dev/null
+          test -f "${PROJ_LOCAL}/.brain/.local/index.sqlite3"
+          LOCAL_DOC="$(env -u KEEPNEURO_STATE_DIR HOME="${LOCAL_HOME_ARG}" USERPROFILE="${LOCAL_HOME_ARG}" LOCALAPPDATA="${LOCAL_DATA_ARG}" XDG_DATA_HOME="${LOCAL_DATA_ARG}" "${BIN}" doctor --root "${PROJ_LOCAL_ARG}" --json)"
+          jq -e '.healthy == true and .trusted == true and .state_mode == "project"' <<< "${LOCAL_DOC}" >/dev/null
+          LOCAL_REC="$(env -u KEEPNEURO_STATE_DIR HOME="${LOCAL_HOME_ARG}" USERPROFILE="${LOCAL_HOME_ARG}" LOCALAPPDATA="${LOCAL_DATA_ARG}" XDG_DATA_HOME="${LOCAL_DATA_ARG}" "${BIN}" recall "ADR-002 .brain/.local" --root "${PROJ_LOCAL_ARG}" --strict)"
+          grep -q "ADR-002" <<< "${LOCAL_REC}"
+          env -u KEEPNEURO_STATE_DIR HOME="${LOCAL_HOME_ARG}" USERPROFILE="${LOCAL_HOME_ARG}" LOCALAPPDATA="${LOCAL_DATA_ARG}" XDG_DATA_HOME="${LOCAL_DATA_ARG}" "${BIN}" deinit --root "${PROJ_LOCAL_ARG}" --apply >/dev/null
+
+  publish-release:
+    name: Attest & Publish Immutable GitHub Release
+    needs: [prepare, build-packages, smoke-packaged-binaries]
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Packaged Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: keepneuro-${{ needs.prepare.outputs.tag }}
+          path: dist
+
+      - name: Attest Build Provenance
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/kn_*
+            dist/keepneuro.rb
+            dist/keepneuro.json
+            dist/SHA256SUMS.txt
+
+      - name: Publish Immutable GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          resolve_remote_tag_commit() {
+            local ref_json obj_type obj_sha
+            ref_json="$(gh api "repos/${GH_REPO}/git/ref/tags/${TAG}")" || return 1
+            obj_type="$(printf '%s' "${ref_json}" | jq -er '.object.type')" || return 1
+            obj_sha="$(printf '%s' "${ref_json}" | jq -er '.object.sha')" || return 1
+            while [ "${obj_type}" = "tag" ]; do
+              ref_json="$(gh api "repos/${GH_REPO}/git/tags/${obj_sha}")" || return 1
+              obj_type="$(printf '%s' "${ref_json}" | jq -er '.object.type')" || return 1
+              obj_sha="$(printf '%s' "${ref_json}" | jq -er '.object.sha')" || return 1
+            done
+            if [ "${obj_type}" != "commit" ] || [ -z "${obj_sha}" ]; then
+              echo "ERROR: remote tag ${TAG} did not resolve to a commit (type=${obj_type})" >&2
+              return 1
+            fi
+            printf '%s' "${obj_sha}"
+          }
+          REMOTE_TAG_SHA="$(resolve_remote_tag_commit)"
+          if [ "${REMOTE_TAG_SHA}" != "${GITHUB_SHA}" ]; then
+            echo "ERROR: remote tag ${TAG} points to ${REMOTE_TAG_SHA}, expected built commit ${GITHUB_SHA}" >&2
+            exit 1
+          fi
+          VIEW_OUT=""
+          if VIEW_OUT="$(gh release view "${TAG}" --repo "${GH_REPO}" 2>&1)"; then
+            echo "ERROR: release ${TAG} already exists in ${GH_REPO}; refusing to mutate published assets" >&2
+            exit 1
+          elif ! printf '%s' "${VIEW_OUT}" | grep -qi "release not found"; then
+            echo "ERROR: gh release view failed unexpectedly for ${GH_REPO}: ${VIEW_OUT}" >&2
+            exit 1
+          fi
+
+          # Verify exact expected manifest of 15 release assets before creating draft.
+          EXPECTED_ASSETS=(
+            "kn_${VERSION}_windows_amd64.zip"
+            "kn_${VERSION}_windows_arm64.zip"
+            "kn_${VERSION}_darwin_arm64.tar.gz"
+            "kn_${VERSION}_darwin_amd64.tar.gz"
+            "kn_${VERSION}_linux_amd64.tar.gz"
+            "kn_${VERSION}_linux_arm64.tar.gz"
+            "kn_${VERSION}_windows_amd64.cdx.json"
+            "kn_${VERSION}_windows_arm64.cdx.json"
+            "kn_${VERSION}_darwin_arm64.cdx.json"
+            "kn_${VERSION}_darwin_amd64.cdx.json"
+            "kn_${VERSION}_linux_amd64.cdx.json"
+            "kn_${VERSION}_linux_arm64.cdx.json"
+            "keepneuro.rb"
+            "keepneuro.json"
+            "SHA256SUMS.txt"
+          )
+          for asset in "${EXPECTED_ASSETS[@]}"; do
+            if [ ! -s "dist/${asset}" ]; then
+              echo "ERROR: missing required release asset dist/${asset}" >&2
+              exit 1
+            fi
+          done
+
+          DRAFT_FILE="$(mktemp)"
+          DRAFT_ID=""
+          PUBLISHED=0
+          CLEANED=0
+          cleanup_own_draft() {
+            if [ "${PUBLISHED}" -ne 0 ] || [ "${CLEANED}" -ne 0 ]; then
+              return 0
+            fi
+            if [ -z "${DRAFT_ID}" ] && [ -s "${DRAFT_FILE}" ]; then
+              local parsed_id
+              parsed_id="$(jq -er '.id // empty' "${DRAFT_FILE}" 2>/dev/null || true)"
+              if [[ "${parsed_id}" =~ ^[0-9]+$ ]]; then
+                DRAFT_ID="${parsed_id}"
+              fi
+            fi
+            if [ -n "${DRAFT_ID}" ]; then
+              if gh api -X DELETE "repos/${GH_REPO}/releases/${DRAFT_ID}" >/dev/null 2>&1; then
+                DRAFT_ID=""
+                CLEANED=1
+              else
+                echo "WARNING: failed deleting own draft ${DRAFT_ID}; preserving ID for EXIT retry" >&2
+              fi
+            fi
+          }
+          cleanup_on_exit() {
+            cleanup_own_draft
+            rm -f "${DRAFT_FILE}"
+          }
+          trap 'cleanup_on_exit' EXIT
+          trap 'cleanup_own_draft; exit 143' TERM
+          trap 'cleanup_own_draft; exit 130' INT
+
+          gh api -X POST "repos/${GH_REPO}/releases" \
+            -f tag_name="${TAG}" \
+            -f target_commitish="${GITHUB_SHA}" \
+            -f name="KeepNeuro ${TAG}" \
+            -F draft=true \
+            -F prerelease="${PRERELEASE}" \
+            -F generate_release_notes=true > "${DRAFT_FILE}"
+          DRAFT_ID="$(jq -er '.id' "${DRAFT_FILE}")"
+          if ! [[ "${DRAFT_ID}" =~ ^[0-9]+$ ]]; then
+            echo "ERROR: unexpected draft release id for ${TAG}" >&2
+            exit 1
+          fi
+          UPLOAD_BASE=""
+          if ! UPLOAD_BASE="$(jq -er '.upload_url | sub("\\{.*$"; "")' "${DRAFT_FILE}")" || [ -z "${UPLOAD_BASE}" ]; then
+            echo "ERROR: unexpected draft release upload_url for ${TAG}; deleting own draft ${DRAFT_ID}" >&2
+            exit 1
+          fi
+          for asset in "${EXPECTED_ASSETS[@]}"; do
+            if ! gh api -X POST "${UPLOAD_BASE}" \
+              -H "Content-Type: application/octet-stream" \
+              -f name="${asset}" \
+              --input "dist/${asset}" >/dev/null; then
+              echo "ERROR: failed uploading asset ${asset} to draft ${DRAFT_ID}; deleting own draft" >&2
+              exit 1
+            fi
+          done
+          PRE_PUB_SHA=""
+          if ! PRE_PUB_SHA="$(resolve_remote_tag_commit)" || [ "${PRE_PUB_SHA}" != "${GITHUB_SHA}" ]; then
+            echo "ERROR: remote tag ${TAG} verification failed before publish (got=${PRE_PUB_SHA:-error}, built=${GITHUB_SHA}); deleting own draft ${DRAFT_ID}" >&2
+            exit 1
+          fi
+          # Disable destructive auto-delete BEFORE sending PATCH draft=false so a lost HTTP response
+          # after GitHub already flipped draft=false can NEVER trigger DELETE on a live release.
+          PUBLISHED=1
+          if ! gh api -X PATCH "repos/${GH_REPO}/releases/${DRAFT_ID}" -F draft=false >/dev/null; then
+            echo "INCIDENT: publish PATCH failed for release ${TAG} (id=${DRAFT_ID}); auto-delete is disabled to protect a potentially live release. Inspect release state manually." >&2
+            exit 1
+          fi
+          POST_TAG_SHA=""
+          if ! POST_TAG_SHA="$(resolve_remote_tag_commit)" || [ "${POST_TAG_SHA}" != "${GITHUB_SHA}" ]; then
+            echo "INCIDENT: release ${TAG} (id=${DRAFT_ID}) is published, but post-publish tag verification failed (got=${POST_TAG_SHA:-error}, built=${GITHUB_SHA}). Manual inspection required." >&2
+            exit 1
+          fi

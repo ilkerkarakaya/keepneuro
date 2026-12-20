@@ -1,0 +1,26 @@
+{
+  "name": "keepneuro",
+  "version": "2.6.0",
+  "description": "Local, SHA-256-verified project memory and deterministic consistency checking for Claude Code — single pure-Go static binary with no startup memory dump and zero outbound network calls.",
+  "author": {
+    "name": "ilkerkarakaya",
+    "url": "https://github.com/ilkerkarakaya"
+  },
+  "homepage": "https://github.com/ilkerkarakaya/keepneuro",
+  "repository": "https://github.com/ilkerkarakaya/keepneuro",
+  "license": "MIT",
+  "keywords": [
+    "ai-memory",
+    "agent-memory",
+    "claude-code",
+    "claude-code-plugin",
+    "project-memory",
+    "bm25",
+    "fts5",
+    "sqlite",
+    "provenance",
+    "verified",
+    "local-first",
+    "developer-tools"
+  ]
+}
