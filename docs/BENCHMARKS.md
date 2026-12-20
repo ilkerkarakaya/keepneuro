@@ -6,17 +6,17 @@ KeepNeuro follows a **zero-makeup benchmark policy** ([docs/VISION.md](VISION.md
 
 ---
 
-## 1. Current Release Deterministic & 3-OS Storage Performance (`v2.6.0` @ `dfad87ea`)
+## 1. Current Release Deterministic & 3-OS Storage Performance (`v2.6.0` @ `4c6b9b32`)
 
-### 3-OS GitHub Actions CI Tier-1 Measurements (CI Run `50066036406`, Go `1.26.12`, `CGO_ENABLED=0`)
+### 3-OS GitHub Actions CI Tier-1 Measurements (CI Run `50647800012`, Go `1.26.12`, `CGO_ENABLED=0`)
 
-Measured across all 3 desktop operating systems using the compiled-binary 9-test Tier-1 acceptance suite ([tests/tier1/](../tests/tier1/)) — fresh-process latency measured **after OS page-cache warmup** — also verified end-to-end across all 6 release targets, CycloneDX 1.5 SBOMs, notices, and 3-OS packaged `.brain/.local/` smoke tests in Release dry-run `50066311577` (`11/11` jobs PASS):
+Measured across all 3 desktop operating systems using the compiled-binary 9-test Tier-1 acceptance suite ([tests/tier1/](../tests/tier1/)) — fresh-process latency measured **after OS page-cache warmup** — also verified end-to-end across all 6 release targets, CycloneDX 1.5 SBOMs, Homebrew/Scoop manifests, notices, and 3-OS packaged `.brain/.local/` smoke tests in Release dry-run `50647818991` (`11/11` jobs PASS):
 
 | Platform | `.brain/.local/` `ALL50 p95` | `.brain/.local/` `HIT p95` | `.brain/.local/` `MISS p95` | `external` `ALL50 p95` | 2,000-File Scale `ALL p95` (`init+sync`) | Symlink Escape Gate | Race + Vuln (`-race` / `govulncheck`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Linux (`ubuntu-latest`)** | **`14.48 ms`** | `15.55 ms` | `5.62 ms` | `14.12 ms` | `12.53 ms` (`1.025 s`) | **PASS** | **PASS** *(0 races, 0 vulns)* |
-| **macOS (`macos-latest` arm64)** | **`14.35 ms`** | `14.40 ms` | `9.28 ms` | `13.10 ms` | `12.32 ms` (`483 ms`) | **PASS** | **PASS** *(`-race` 0 races)* |
-| **Windows (`windows-latest`)** | **`28.88 ms`** | `29.30 ms` | `14.77 ms` | `26.99 ms` | `20.60 ms` (`1.766 s`) | **PASS** | — *(Windows static `CGO=0`)* |
+| **Linux (`ubuntu-latest`)** | **`9.58 ms`** | `9.91 ms` | `3.82 ms` | `9.75 ms` | `9.11 ms` (`605 ms`) | **PASS** | **PASS** *(0 races, 0 vulns)* |
+| **macOS (`macos-latest` arm64)** | **`12.77 ms`** | `12.80 ms` | `8.18 ms` | `13.55 ms` | `11.83 ms` (`499 ms`) | **PASS** | **PASS** *(`-race` 0 races)* |
+| **Windows (`windows-latest`)** | **`23.00 ms`** | `25.27 ms` | `13.17 ms` | `21.73 ms` | `19.90 ms` (`2.087 s`) | **PASS** | — *(Windows static `CGO=0`)* |
 
 ### Controlled Same-Window 3-Arm Storage-Mode Comparison (Windows 11, Go `1.26.3`, `25×` Fresh-Process Spawns/Category)
 
@@ -34,7 +34,7 @@ Executed sequentially in the same 20-second window on the same host (warm OS pag
 
 ## 2. Live Multi-Arm LLM Evaluation — `v2.5.0` Public 7-Arm Subset (Pre-Public Commit `96df0214`, `910` Public Windows 11 Sessions)
 
-> **Version continuity & scope disclosure:** Prior to squashing pre-public development history into the clean `v2.6.0` public root commit (`dfad87ea`), `internal/retrieval` was verified **byte-identical** between pre-public `v2.5.0` (`96df0214`) and `v2.6.0` (`dfad87ea`) — Git tree SHA `942920d8b7e5c83aff1bad5f6e004ba3374bf073` (verifiable at `dfad87ea` via `git rev-parse dfad87ea:internal/retrieval`). The live LLM evaluation below was executed on the frozen `v2.5.0` binary and **was not re-run on `v2.6.0`**. Results below present the **7-arm public subset** (`65` tasks × `7` public arms = `455` sessions per harness, `910` sessions across both harnesses; one private internal prototype arm from the original run is omitted from public presentation, while original global Holm-adjusted `p`-values from the full experiment are preserved unmodified). **Claude Code, VS Code Copilot, Cursor, and `v2.6.0` live LLM effectiveness: `Not measured`.**
+> **Version continuity & scope disclosure:** Prior to squashing pre-public development history into the clean `v2.6.0` public root commit (`4c6b9b32`), `internal/retrieval` was verified **byte-identical** between pre-public `v2.5.0` (`96df0214`) and `v2.6.0` (`4c6b9b32`) — Git tree SHA `942920d8b7e5c83aff1bad5f6e004ba3374bf073` (verifiable via `git rev-parse 4c6b9b32:internal/retrieval` or `git rev-parse v2.6.0:internal/retrieval`). The live LLM evaluation below was executed on the frozen `v2.5.0` binary and **was not re-run on `v2.6.0`**. Results below present the **7-arm public subset** (`65` tasks × `7` public arms = `455` sessions per harness, `910` sessions across both harnesses; one private internal prototype arm from the original run is omitted from public presentation, while original global Holm-adjusted `p`-values from the full experiment are preserved unmodified). **Claude Code, VS Code Copilot, Cursor, and `v2.6.0` live LLM effectiveness: `Not measured`.**
 
 Evaluated on the sealed `heldout-v1` suite (`30` positive tasks + `35` negative prompts, `0` failed/timed-out/inconclusive sessions) using default hooks-only mode on `.brain/` layout:
 

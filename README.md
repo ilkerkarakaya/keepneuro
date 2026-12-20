@@ -196,13 +196,13 @@ Evaluated on the sealed `heldout-v1` suite (`30` positive tasks + `35` negative 
 
 ### 2. Verified 3-OS fresh-process hook latency — `v2.6.0`
 
-Compiled-binary 9-test Tier-1 acceptance suite ([tests/tier1/](tests/tier1/)), measuring fresh OS process spawns **after OS page-cache warmup** (`CI Run 50066036406` · `Release dry-run 50066311577`):
+Compiled-binary 9-test Tier-1 acceptance suite ([tests/tier1/](tests/tier1/)), measuring fresh OS process spawns **after OS page-cache warmup** (`CI Run 50647800012` · `Release dry-run 50647818991`):
 
 | Platform (`v2.6.0`) | `.brain/.local/` `ALL50 p95` | `.brain/.local/` `HIT p95` | `external` `ALL50 p95` | 2,000-file scale `ALL p95` | Race + `govulncheck` |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Linux (`ubuntu-latest`)** | **`14.48 ms`** | `15.55 ms` | `14.12 ms` | `12.53 ms` | **PASS** *(0 races, 0 vulns)* |
-| **macOS (`macos-latest` arm64)** | **`14.35 ms`** | `14.40 ms` | `13.10 ms` | `12.32 ms` | **PASS** *(0 races)* |
-| **Windows (`windows-latest`)** | **`28.88 ms`** | `29.30 ms` | `26.99 ms` | `20.60 ms` | — *(static `CGO=0`)* |
+| **Linux (`ubuntu-latest`)** | **`9.58 ms`** | `9.91 ms` | `9.75 ms` | `9.11 ms` | **PASS** *(0 races, 0 vulns)* |
+| **macOS (`macos-latest` arm64)** | **`12.77 ms`** | `12.80 ms` | `13.55 ms` | `11.83 ms` | **PASS** *(0 races)* |
+| **Windows (`windows-latest`)** | **`23.00 ms`** | `25.27 ms` | `21.73 ms` | `19.90 ms` | — *(static `CGO=0`)* |
 
 *Local native runs enforce `<= 75 ms` p95 and `<= 250 ms` max; shared GitHub Actions CI runners enforce the `<= 250 ms` max watchdog while logging exact `p95` measurements (see [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for single-retry measurement details). All 3 OSes pass `0 / 300` negative prompt leaks, `100%` Tier-1 `kn check` precision (`TP=10, FP=0, TN=8, FN=0`), and symlink-escape rejection.*
 
