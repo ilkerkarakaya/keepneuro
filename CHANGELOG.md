@@ -2,7 +2,7 @@
 
 All notable changes to KeepNeuro are documented in this file.
 
-## [2.6.0] - 2026-12-17
+## [2.6.0] - 2026-12-20
 
 ### Added
 - **Hardened Hybrid In-Repo `.brain/.local/` Storage (`workspace/registry.go`, `workspace/fileid_{windows,unix}.go`, `index/sqlite.go`, `index/store.go`, `telemetry/usage.go`, `memory/autonomy.go`, `adapter/init.go`):** Per-project working runtime state (`index.sqlite3`, `usage.sqlite3`, HMAC-SHA256 authenticated `pending-events.jsonl`, HMAC-SHA256 + anti-rollback `auto-journal.json`, and working locks) now lives inside `.brain/.local/` (auto-ignored by `.brain/.local/.gitignore` and hard-excluded from indexing) so deleting a local project folder leaves `0 MB` of orphaned index bloat on disk.
