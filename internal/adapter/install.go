@@ -1,6 +1,7 @@
 package adapter
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/security"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 	"github.com/ilkerkarakaya/keepneuro/skills"
@@ -1159,6 +1161,95 @@ func displaySkillPath(t skillTarget, projectScope bool) string {
 		return t.relPath
 	}
 	return t.targetPath
+}
+
+// PlatformInstallStatus summarizes global hook and /kn skill status for one assistant platform.
+type PlatformInstallStatus struct {
+	Platform    string `json:"platform"`
+	HookMode    string `json:"hook_mode"` // "global", "plugin", "none", or "n/a"
+	HookPath    string `json:"hook_path,omitempty"`
+	SkillStatus string `json:"skill_status"` // "up-to-date", "outdated", "custom", or "missing"
+	SkillPath   string `json:"skill_path,omitempty"`
+}
+
+// InstallStatusReport summarizes the active kn binary and connected assistant integrations (read-only).
+type InstallStatusReport struct {
+	Version   string                  `json:"version"`
+	Binary    string                  `json:"binary,omitempty"`
+	OnPath    string                  `json:"on_path,omitempty"`
+	Scope     string                  `json:"scope"`
+	Platforms []PlatformInstallStatus `json:"platforms"`
+}
+
+// InstallStatus inspects active global (or --project) hooks and /kn skill status without mutating any files.
+func InstallStatus(opts InstallOpts) (InstallStatusReport, error) {
+	scope := "global"
+	canonRoot := ""
+	if opts.Project {
+		scope = "project"
+		r, err := workspace.ResolveRoot(opts.Root)
+		if err != nil {
+			return InstallStatusReport{}, err
+		}
+		canonRoot = r
+	}
+	platforms := opts.Platforms
+	if len(platforms) == 0 {
+		platforms = []string{"all"}
+	}
+	normPlatforms, err := normalizeInstallPlatforms(platforms)
+	if err != nil {
+		return InstallStatusReport{}, err
+	}
+	exePath := ""
+	if exe, eerr := os.Executable(); eerr == nil && strings.TrimSpace(exe) != "" {
+		exePath = filepath.Clean(exe)
+	}
+	onPath := ""
+	if lp, lerr := initLookPathFn("kn"); lerr == nil && strings.TrimSpace(lp) != "" {
+		onPath = filepath.Clean(lp)
+	}
+	rep := InstallStatusReport{
+		Version: schema.AppVersion,
+		Binary:  exePath,
+		OnPath:  onPath,
+		Scope:   scope,
+	}
+	desired := skills.KnSkillMD
+	for _, p := range normPlatforms {
+		st := PlatformInstallStatus{
+			Platform:    p,
+			HookMode:    "n/a",
+			SkillStatus: "missing",
+		}
+		if !opts.Project && (p == "claude" || p == "codex" || p == "antigravity") {
+			st.HookMode = "none"
+			if _, hp, herr := globalHookTargetPath(p); herr == nil {
+				st.HookPath = hp
+			}
+			if isGlobalHookActive(p) {
+				st.HookMode = "global"
+			} else if p == "claude" && isClaudePluginEnabled() {
+				st.HookMode = "plugin"
+			}
+		}
+		if t, terr := resolveSkillTarget(p, opts.Project, canonRoot); terr == nil {
+			st.SkillPath = displaySkillPath(t, opts.Project)
+			if checkPathChainNoSymlink(t.baseDir, t.targetPath) == nil {
+				if raw, rerr := readBoundedRegularSkillFile(t.targetPath); rerr == nil {
+					if bytes.Equal(raw, desired) {
+						st.SkillStatus = "up-to-date"
+					} else if bytes.Contains(raw, []byte("keepneuro-managed-skill")) {
+						st.SkillStatus = "outdated"
+					} else {
+						st.SkillStatus = "custom"
+					}
+				}
+			}
+		}
+		rep.Platforms = append(rep.Platforms, st)
+	}
+	return rep, nil
 }
 
 func pruneEmptySkillDirsInRoot(rh *os.Root, relFile string, pruneEmptyParent bool) {

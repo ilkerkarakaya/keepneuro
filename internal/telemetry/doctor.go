@@ -30,6 +30,8 @@ const (
 
 // DoctorReport holds strictly read-only health and telemetry diagnostics for a project.
 type DoctorReport struct {
+	Version            string            `json:"version,omitempty"`
+	Binary             string            `json:"binary,omitempty"`
 	ProjectRoot        string            `json:"project_root"`
 	ProjectID          string            `json:"project_id"`
 	StateMode          string            `json:"state_mode,omitempty"`
@@ -62,7 +64,11 @@ func RunDoctor(ctx context.Context, projectRoot, stateDir string) (DoctorReport,
 	if workspace.IsProjectLocalStateDir(cleanState, canonRoot) {
 		stateMode = string(workspace.StateModeProject)
 	}
-	rep := DoctorReport{ProjectRoot: canonRoot, ProjectID: workspace.ProjectID(canonRoot), StateMode: stateMode, StateDir: cleanState, Trusted: workspace.IsTrusted(cleanState, canonRoot)}
+	exePath := ""
+	if exe, eerr := os.Executable(); eerr == nil && strings.TrimSpace(exe) != "" {
+		exePath = filepath.Clean(exe)
+	}
+	rep := DoctorReport{Version: schema.AppVersion, Binary: exePath, ProjectRoot: canonRoot, ProjectID: workspace.ProjectID(canonRoot), StateMode: stateMode, StateDir: cleanState, Trusted: workspace.IsTrusted(cleanState, canonRoot)}
 	if !rep.Trusted {
 		rep.Issues = append(rep.Issues, "project is not trusted")
 	}

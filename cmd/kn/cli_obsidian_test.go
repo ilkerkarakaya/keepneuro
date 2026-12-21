@@ -101,3 +101,66 @@ func TestSummarizeAndOrderCheckFindingsHighlightsArchiveSkewAndRootDocs(t *testi
 		t.Fatalf("expected active root AGENTS.md finding prioritized first, got %+v", ordered[0])
 	}
 }
+
+func TestCLIStatusVersionAndInstallStatus(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "localdata"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "localdata"))
+	t.Setenv("KEEPNEURO_STATE_DIR", filepath.Join(home, "state"))
+
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("# Demo\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errBuf bytes.Buffer
+	// 1) Read-only `kn install --status` works before any install and returns JSON cleanly.
+	code := run([]string{"install", "--status", "--platform", "claude,codex"}, strings.NewReader(""), &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("kn install --status failed (%d): %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "kn "+appVersion()) || !strings.Contains(out.String(), "claude") || !strings.Contains(out.String(), "skill=missing") {
+		t.Fatalf("unexpected install --status output:\n%s", out.String())
+	}
+
+	// 2) Install skills for claude, then verify `--status` reports skill=up-to-date.
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"install", "--platform", "claude", "--skills-only"}, strings.NewReader(""), &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("kn install --skills-only failed (%d): %s", code, errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"install", "--status", "--platform", "claude"}, strings.NewReader(""), &out, &errBuf)
+	if code != 0 || !strings.Contains(out.String(), "skill=up-to-date") {
+		t.Fatalf("expected skill=up-to-date after install (%d, err=%s):\n%s", code, errBuf.String(), out.String())
+	}
+
+	// 3) Conflicting flags with --status must fail with exit code 2.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"install", "--status", "--uninstall"}, strings.NewReader(""), &out, &errBuf); code != 2 {
+		t.Fatalf("expected exit 2 for --status --uninstall, got %d", code)
+	}
+
+	// 4) Initialize repo and verify `kn status` prints version banner + healthy=true.
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"init", "--root", repo, "--harness", "none"}, strings.NewReader(""), &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("kn init failed (%d): %s", code, errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"status", "--root", repo}, strings.NewReader(""), &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("kn status failed (%d): %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "kn "+appVersion()) || !strings.Contains(out.String(), "healthy=true") {
+		t.Fatalf("expected version banner + healthy=true in kn status:\n%s", out.String())
+	}
+}

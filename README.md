@@ -5,7 +5,7 @@
 <br/>
 
 [![CI](https://github.com/ilkerkarakaya/keepneuro/actions/workflows/ci.yml/badge.svg)](https://github.com/ilkerkarakaya/keepneuro/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v2.6.1-f5a623.svg)](https://github.com/ilkerkarakaya/keepneuro/releases/tag/v2.6.1)
+[![Release](https://img.shields.io/badge/release-v2.6.2-f5a623.svg)](https://github.com/ilkerkarakaya/keepneuro/releases/tag/v2.6.2)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950.svg)](LICENSE)
 [![Go 1.26+](https://img.shields.io/badge/Go-1.26%2B-5aa9ff.svg)](go.mod)
 [![Offline](https://img.shields.io/badge/runtime-100%25_local-3ed6b4.svg)](SECURITY.md)
@@ -33,22 +33,30 @@ Every morning, your coding assistant starts from scratch — forgetting the arch
 
 ## Quick start
 
-### 1. Install `kn`
+### 1. Install or upgrade `kn`
 
-**macOS & Linux:**
+**macOS & Linux (Homebrew — easiest upgrades via `brew upgrade keepneuro`):**
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/main/scripts/install.sh | sh
+brew install ilkerkarakaya/tap/keepneuro
 ```
 
-**Windows (PowerShell 5.1+):**
+**Windows (Scoop — easiest upgrades via `scoop update keepneuro`):**
 ```powershell
+scoop bucket add ilkerkarakaya https://github.com/ilkerkarakaya/scoop-bucket
+scoop install keepneuro
+```
+
+**Direct checksum-verified installer (no package manager required):**
+```sh
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/main/scripts/install.sh | sh
+```
+```powershell
+# Windows (PowerShell 5.1+)
 irm https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/main/scripts/install.ps1 | iex
 ```
 
-**Windows (Scoop):**
-```powershell
-scoop install https://github.com/ilkerkarakaya/keepneuro/releases/latest/download/keepneuro.json
-```
+*(One global `kn` binary powers every repository on your machine — upgrading `kn` once immediately upgrades all projects. Check your active version & connected assistants anytime with `kn status` or `kn install --status`, or type `/kn update` inside your AI assistant.)*
 
 ### 2. Connect your AI assistant once
 
@@ -81,9 +89,9 @@ L6: tls_min_version: "1.3"
 <details>
 <summary><b>More setup options:</b> 1-message agent install, Claude Code plugin, VS Code / Cursor / Windsurf MCP, Homebrew, source build, and clean uninstall</summary>
 
-**1-message install inside your coding agent** *(pinned `v2.6.1` via [install.md](install.md))*:
+**1-message install inside your coding agent** *(pinned `v2.6.2` via [install.md](install.md))*:
 ```text
-Read https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.6.1/install.md and install KeepNeuro (kn) for this repository. Verify SHA-256 (and GitHub attestation if gh is available), connect it to my active agent/IDE with minimal repo footprint, then prove it works with kn status --json, kn doctor, and a sample kn recall.
+Read https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.6.2/install.md and install KeepNeuro (kn) for this repository. Verify SHA-256 (and GitHub attestation if gh is available), connect it to my active agent/IDE with minimal repo footprint, then prove it works with kn status --json, kn doctor, and a sample kn recall.
 ```
 
 **Claude Code native plugin** *(pairs with `kn` on `PATH`)*:
@@ -102,9 +110,10 @@ kn init --harness none --ide windsurf   # prints ready mcp_config.json snippet
 ```
 *(In MCP-only IDEs, the host assistant chooses when to call `kn_recall`; native hooks in Claude Code, Codex CLI, and Antigravity run automatically on prompt submit.)*
 
-**Homebrew & build from source:**
-- A Homebrew formula (`keepneuro.rb`), per-target SBOMs, `SHA256SUMS.txt`, and GitHub OIDC attestations ship on every [GitHub Release](https://github.com/ilkerkarakaya/keepneuro/releases/tag/v2.6.1).
-- Source build (Go 1.26+): `git clone https://github.com/ilkerkarakaya/keepneuro.git && cd keepneuro && git checkout v2.6.1 && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o kn ./cmd/kn`
+**Homebrew, Scoop & build from source:**
+- Official taps/buckets: `brew install ilkerkarakaya/tap/keepneuro` (`brew upgrade keepneuro`) and `scoop bucket add ilkerkarakaya https://github.com/ilkerkarakaya/scoop-bucket && scoop install keepneuro` (`scoop update keepneuro`).
+- Release archives, `keepneuro.rb`, `keepneuro.json`, per-target CycloneDX SBOMs, `SHA256SUMS.txt`, and GitHub OIDC attestations ship on every [GitHub Release](https://github.com/ilkerkarakaya/keepneuro/releases/tag/v2.6.2).
+- Source build (Go 1.26+): `git clone https://github.com/ilkerkarakaya/keepneuro.git && cd keepneuro && git checkout v2.6.2 && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o kn ./cmd/kn`
 
 **Clean uninstall (never deletes your `.brain/` Markdown):**
 ```sh
@@ -234,7 +243,7 @@ Hooks run silently in the background. Whenever you want direct control — in yo
 
 | Command | Inside your assistant | What it does |
 | :--- | :--- | :--- |
-| `kn install` | — | Connect global hooks & `/kn` skill to your AI assistants (`--platform`, `--project`, `--uninstall`) |
+| `kn install` | — | Connect global hooks & `/kn` skill (`--status` to inspect version & connected assistants, `--uninstall`) |
 | `kn init` | `/kn init` | Create `.brain/`, wire your assistant/IDE (`--local`, `--bootstrap`, `--ide`), and build the index |
 | `kn ingest` | `/kn ingest [path]` | Distill existing docs, PDFs, or code into verified `.brain/wiki/` pages |
 | `kn recall "<query>"` | `/kn recall <query>` | Search code, PDFs, Word docs, and memory with live `path:line` citations |
@@ -242,7 +251,8 @@ Hooks run silently in the background. Whenever you want direct control — in yo
 | `kn check` | `/kn check` | Catch doc/code drift before you commit (`--staged`, `--changed`, `--strict`) |
 | `kn ignore <dir>` | `/kn ignore <dir>` | Exclude archive/noisy folders (`--archives` for detected dirs) and re-sync in one step |
 | `kn obsidian` | `/kn obsidian` | Manually refresh `.brain/.obsidian/` graph colors & `.brain/_kn_map.md` (also runs automatically) |
-| `kn status` | `/kn status` | Check health, token-tax audit (`--tax`), delivery receipts (`--receipts`), or undo (`--undo-last`) |
+| `kn status` | `/kn status` | Show active `kn` version, binary, hooks, health, `--tax`, `--receipts`, or `--undo-last` |
+| — | `/kn update` | Upgrade global `kn` via Homebrew/Scoop or checksum-verified installer and refresh `/kn` skills |
 
 ---
 

@@ -101,13 +101,48 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		dryRun := fs.Bool("dry-run", false, "preview planned changes without writing files")
 		uninstall := fs.Bool("uninstall", false, "remove KeepNeuro-managed /kn skills (and global hooks unless --skills-only/--project)")
 		force := fs.Bool("force", false, "replace a pre-existing unmanaged SKILL.md after saving a backup")
+		showStatus := fs.Bool("status", false, "show installed kn version, binary path, and connected global hooks/skills (read-only)")
 		asJSON := fs.Bool("json", false, "emit machine-readable JSON")
-		if !parseArgs(fs, rest, "project", "hooks-only", "skills-only", "dry-run", "uninstall", "force", "json") {
+		if !parseArgs(fs, rest, "project", "hooks-only", "skills-only", "dry-run", "uninstall", "force", "status", "json") {
 			return 2
 		}
 		if len(fs.Args()) > 0 {
-			fmt.Fprintln(stderr, "usage: kn install [--platform LIST] [--project] [--root DIR] [--hooks-only|--skills-only] [--binary PATH] [--dry-run] [--uninstall] [--force] [--json]")
+			fmt.Fprintln(stderr, "usage: kn install [--status] [--platform LIST] [--project] [--root DIR] [--hooks-only|--skills-only] [--binary PATH] [--dry-run] [--uninstall] [--force] [--json]")
 			return 2
+		}
+		if *showStatus {
+			if *uninstall || *dryRun || *force || *hooksOnly || *skillsOnly || strings.TrimSpace(*binary) != "" {
+				fmt.Fprintln(stderr, "install: --status cannot be combined with write flags (--uninstall, --dry-run, --force, --hooks-only, --skills-only, --binary)")
+				return 2
+			}
+			stRep, err := adapter.InstallStatus(adapter.InstallOpts{
+				Platforms: splitCSV(*platforms),
+				Project:   *project,
+				Root:      *root,
+			})
+			if err != nil {
+				return fail(stderr, sub, err)
+			}
+			if *asJSON {
+				return emitJSON(stdout, stderr, stRep)
+			}
+			pathNote := "not on PATH"
+			if stRep.OnPath != "" {
+				pathNote = "on PATH"
+			}
+			if stRep.Binary != "" {
+				fmt.Fprintf(stdout, "kn %s (%s) | bin=%s\n", appVersion(), pathNote, stRep.Binary)
+			} else {
+				fmt.Fprintf(stdout, "kn %s (%s)\n", appVersion(), pathNote)
+			}
+			for _, p := range stRep.Platforms {
+				fmt.Fprintf(stdout, "  %-12s hooks=%-6s skill=%-10s", p.Platform, p.HookMode, p.SkillStatus)
+				if p.SkillStatus != "missing" && p.SkillPath != "" {
+					fmt.Fprintf(stdout, " (%s)", p.SkillPath)
+				}
+				fmt.Fprintln(stdout)
+			}
+			return 0
 		}
 		rep, err := adapter.Install(adapter.InstallOpts{
 			Platforms:  splitCSV(*platforms),
@@ -896,6 +931,7 @@ func runStatus(ctx context.Context, rest []string, stdout, stderr io.Writer, inc
 		if *asJSON {
 			return emitJSON(stdout, stderr, rep)
 		}
+		printStatusVersionBanner(stdout, rep)
 		fmt.Fprintf(stdout, "healthy=%v trusted=%v files=%d passages=%d symbols=%d auto_memories=%d\n",
 			rep.Healthy, rep.Trusted, rep.IndexStats.Files, rep.IndexStats.Passages, rep.IndexStats.Symbols, rep.AutoMemoryCount)
 		fmt.Fprintf(stdout, "usage: sessions=%d injected=%d abstained=%d tokens=%d\n",
@@ -940,6 +976,7 @@ func runStatus(ctx context.Context, rest []string, stdout, stderr io.Writer, inc
 			Records       []recordSummary `json:"records,omitempty"`
 		}{DoctorReport: rep, ActiveRecords: activeCount, Records: summaries})
 	}
+	printStatusVersionBanner(stdout, rep)
 	fmt.Fprintf(stdout, "healthy=%v trusted=%v files=%d passages=%d symbols=%d records=%d (active=%d auto=%d)\n",
 		rep.Healthy, rep.Trusted, rep.IndexStats.Files, rep.IndexStats.Passages, rep.IndexStats.Symbols, len(summaries), activeCount, rep.AutoMemoryCount)
 	fmt.Fprintf(stdout, "usage: sessions=%d injected=%d abstained=%d tokens=%d\n",
@@ -967,6 +1004,35 @@ func runStatus(ctx context.Context, rest []string, stdout, stderr io.Writer, inc
 		fmt.Fprintf(stdout, "warning: %s\n", w)
 	}
 	return 0
+}
+
+func printStatusVersionBanner(stdout io.Writer, rep telemetry.DoctorReport) {
+	var meta []string
+	if strings.TrimSpace(rep.StateMode) != "" {
+		meta = append(meta, "mode="+rep.StateMode)
+	}
+	if len(rep.HookSources) > 0 {
+		keys := make([]string, 0, len(rep.HookSources))
+		for k := range rep.HookSources {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		pairs := make([]string, 0, len(keys))
+		for _, k := range keys {
+			pairs = append(pairs, k+":"+rep.HookSources[k])
+		}
+		meta = append(meta, "hooks="+strings.Join(pairs, ","))
+	}
+	ver := appVersion()
+	if len(meta) > 0 && strings.TrimSpace(rep.Binary) != "" {
+		fmt.Fprintf(stdout, "kn %s (%s) | bin=%s\n", ver, strings.Join(meta, " "), rep.Binary)
+	} else if len(meta) > 0 {
+		fmt.Fprintf(stdout, "kn %s (%s)\n", ver, strings.Join(meta, " "))
+	} else if strings.TrimSpace(rep.Binary) != "" {
+		fmt.Fprintf(stdout, "kn %s | bin=%s\n", ver, rep.Binary)
+	} else {
+		fmt.Fprintf(stdout, "kn %s\n", ver)
+	}
 }
 
 func truncateCLIString(s string, maxRunes int) string {

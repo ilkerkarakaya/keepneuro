@@ -2,6 +2,13 @@
 
 All notable changes to KeepNeuro are documented in this file.
 
+## [2.6.2] - 2026-12-21
+
+### Added
+- **Active Version, Binary & Hook Visibility in `kn status` / `kn doctor` (`internal/telemetry/doctor.go`, `cmd/kn/main.go`):** `kn status` and `kn doctor` now print a concise top banner showing exact `kn <version>`, `mode`, active `hooks` per harness, and the active binary path (`version` and `binary` fields also included in `--json` output) so users can immediately see which KeepNeuro version and assistants are active in any repository.
+- **Global Assistant Dashboard (`kn install --status`, `internal/adapter/install.go`, `cmd/kn/main.go`):** Strictly read-only status view reporting active `kn` version, binary path, `PATH` resolution, and per-platform global hook and `/kn` skill state (`up-to-date`, `outdated`, `custom`, `missing`), with `--json` support.
+- **Verified `/kn update` Workflow & Package Manager Distribution (`skills/kn/SKILL.md`, `README.md`, `install.md`):** Added `/kn update` inside the `/kn` skill (zero outbound network code in the `kn` binary; upgrades via Homebrew `brew upgrade keepneuro`, Scoop `scoop update keepneuro`, or the checksum/OIDC-verified installer, then refreshes `/kn` skills across all platforms) and documented official `ilkerkarakaya/homebrew-tap` and `ilkerkarakaya/scoop-bucket` channels.
+
 ## [2.6.1] - 2026-12-21
 
 ### Added

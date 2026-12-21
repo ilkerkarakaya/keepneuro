@@ -1,6 +1,6 @@
 ---
 name: kn
-description: Run KeepNeuro verified project memory commands (/kn init, /kn ignore, /kn ingest, /kn recall, /kn remember, /kn check, /kn obsidian, /kn status).
+description: Run KeepNeuro verified project memory commands (/kn init, /kn ignore, /kn ingest, /kn recall, /kn remember, /kn check, /kn obsidian, /kn status, /kn update).
 disable-model-invocation: true
 ---
 <!-- keepneuro-managed-skill -->
@@ -15,7 +15,7 @@ Parse the first token after `/kn`:
 
 | Invocation | Action |
 | :--- | :--- |
-| `/kn` *(no args)* | Display this concise command table (`init`, `ignore`, `ingest`, `recall`, `remember`, `check`, `obsidian`, `status`) and stop. |
+| `/kn` *(no args)* | Display this concise command table (`init`, `ignore`, `ingest`, `recall`, `remember`, `check`, `obsidian`, `status`, `update`) and stop. |
 | `/kn init [flags]` | Run `kn init` (pass through flags such as `--local`, `--global-hooks`, `--bootstrap`, `--ide <name>`), then run `kn status --json` to confirm `"healthy": true` and `"trusted": true`. If archive folders are detected, offer `kn ignore --archives`. |
 | `/kn ignore [paths...]` | Run `kn ignore --archives` (or `kn ignore <paths...>`) to exclude noisy archive/backup folders in `.brain/.brain-ignore` and immediately re-sync. |
 | `/kn ingest [paths...]` | Run the grounded distillation workflow below to distill existing docs, specs, PDFs, DOCX, or code folders into SHA-256-pinned `.brain/wiki/*.md` pages and durable `.brain/memory/` records. |
@@ -23,7 +23,8 @@ Parse the first token after `/kn`:
 | `/kn remember <text>` | Run `kn remember "<text>"` with `--kind decision\|solved\|rule` and `--evidence <paths>` whenever source files back the claim. |
 | `/kn check [flags]` | Run `kn check` (supports `--staged`, `--changed`, `--strict`) and report findings with both cited file ranges, highlighting root instruction drift (`AGENTS.md`, `CLAUDE.md`) and any archive-folder noise tips. |
 | `/kn obsidian [flags]` | Run `kn obsidian` (supports `--dry-run`, `--force`, `--json`) to configure `.brain/.obsidian/` graph colors/plugins and refresh the `.brain/_kn_map.md` vault hub, then tell the user to open `<project>/.brain/` as an Obsidian vault. |
-| `/kn status` | Run `kn status --json` and `kn doctor`; summarize health, `state_mode`, indexed counts, active memory records, and any warnings. |
+| `/kn status` | Run `kn status` (shows active `kn` version, binary path, mode, connected hooks, indexed counts, and memory records) and `kn install --status` when checking global assistant integrations. |
+| `/kn update` | Upgrade the single global `kn` binary via the verified workflow below (`brew upgrade keepneuro`, `scoop update keepneuro`, or SHA-256/OIDC-verified installer), refresh `/kn` skills across all assistants, and verify `kn version` + `kn status`. |
 
 ## Grounded Distillation Workflow (`/kn ingest [paths...]`)
 
@@ -49,3 +50,14 @@ Use this when distilling an existing repository, documentation tree, PDF, or DOC
    - Run `kn check` and explicitly flag any version/number contradictions between root instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) and the freshly distilled `.brain/wiki/` pages (propose edits; do not overwrite root files without user approval).
    - Verify `.brain/.obsidian/` and `.brain/_kn_map.md` (auto-refreshed by `init`, `ignore`, `ingest --apply`, and `remember`; run `kn obsidian --force` only if custom refresh is needed).
    - Run `kn status` and summarize created `.brain/wiki/*.md` pages, saved `.brain/memory/` records, root drift alerts, and any truncated/skipped files.
+
+## Verified Upgrade Workflow (`/kn update`)
+
+KeepNeuro's `kn` binary makes zero outbound network calls; upgrades run via your package manager or the official checksum-verified installer:
+
+1. **Inspect current installation:** Run `kn version` and `kn install --status`.
+2. **Upgrade the single global binary** *(automatically updates every repository on the machine)*:
+   - **Homebrew (macOS/Linux):** If `kn` is managed by Homebrew, run `brew upgrade keepneuro`.
+   - **Scoop (Windows):** If `kn` is managed by Scoop, run `scoop update keepneuro`.
+   - **Official installer (default):** Download `scripts/install.ps1` (Windows) or `scripts/install.sh` (macOS/Linux) from `https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/main/scripts/` into a fresh temp directory, run it (enforces `SHA256SUMS.txt` and atomic rollback; also verify the release archive with `gh attestation verify` when `gh` is available), and remove the temp directory.
+3. **Refresh assistant skills & verify:** Run `kn install --skills-only --force`, then run `kn version` and `kn status` to confirm the updated version and active hooks.
