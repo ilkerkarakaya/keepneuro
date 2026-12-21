@@ -4,7 +4,7 @@ package schema
 const SchemaVersion = 2
 
 // AppVersion is the canonical CLI and MCP release version, overridable via -ldflags.
-var AppVersion = "2.6.0"
+var AppVersion = "2.6.1"
 
 // LineRange identifies a 1-based inclusive line span within a relative file path.
 type LineRange struct {

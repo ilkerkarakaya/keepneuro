@@ -1,6 +1,6 @@
 ---
 name: kn
-description: Run KeepNeuro verified project memory commands (/kn init, /kn ingest, /kn recall, /kn remember, /kn check, /kn status).
+description: Run KeepNeuro verified project memory commands (/kn init, /kn ignore, /kn ingest, /kn recall, /kn remember, /kn check, /kn obsidian, /kn status).
 disable-model-invocation: true
 ---
 <!-- keepneuro-managed-skill -->
@@ -15,19 +15,21 @@ Parse the first token after `/kn`:
 
 | Invocation | Action |
 | :--- | :--- |
-| `/kn` *(no args)* | Display this concise command table (`init`, `ingest`, `recall`, `remember`, `check`, `status`) and stop. |
-| `/kn init [flags]` | Run `kn init` (pass through flags such as `--local`, `--global-hooks`, `--bootstrap`, `--ide <name>`), then run `kn status --json` to confirm `"healthy": true` and `"trusted": true`. |
-| `/kn ingest [paths...]` | Run the grounded distillation workflow below to distill existing docs, specs, PDFs, DOCX, or code folders into SHA-256-pinned `.brain/wiki/*.md` pages. |
+| `/kn` *(no args)* | Display this concise command table (`init`, `ignore`, `ingest`, `recall`, `remember`, `check`, `obsidian`, `status`) and stop. |
+| `/kn init [flags]` | Run `kn init` (pass through flags such as `--local`, `--global-hooks`, `--bootstrap`, `--ide <name>`), then run `kn status --json` to confirm `"healthy": true` and `"trusted": true`. If archive folders are detected, offer `kn ignore --archives`. |
+| `/kn ignore [paths...]` | Run `kn ignore --archives` (or `kn ignore <paths...>`) to exclude noisy archive/backup folders in `.brain/.brain-ignore` and immediately re-sync. |
+| `/kn ingest [paths...]` | Run the grounded distillation workflow below to distill existing docs, specs, PDFs, DOCX, or code folders into SHA-256-pinned `.brain/wiki/*.md` pages and durable `.brain/memory/` records. |
 | `/kn recall <query>` | Run `kn recall "<query>" --strict` and cite exact `path:Lstart-Lend` lines returned. If strict mode abstains, retry once with `kn recall "<query>" --json` to inspect `verified` flags and note any unverified results honestly. |
 | `/kn remember <text>` | Run `kn remember "<text>"` with `--kind decision\|solved\|rule` and `--evidence <paths>` whenever source files back the claim. |
-| `/kn check [flags]` | Run `kn check` (supports `--staged`, `--changed`, `--strict`) and report every finding with both cited file ranges. |
-| `/kn status` | Run `kn status --json` and `kn doctor`; summarize health, `state_mode`, indexed counts, and any warnings. |
+| `/kn check [flags]` | Run `kn check` (supports `--staged`, `--changed`, `--strict`) and report findings with both cited file ranges, highlighting root instruction drift (`AGENTS.md`, `CLAUDE.md`) and any archive-folder noise tips. |
+| `/kn obsidian [flags]` | Run `kn obsidian` (supports `--dry-run`, `--force`, `--json`) to configure `.brain/.obsidian/` graph colors/plugins and refresh the `.brain/_kn_map.md` vault hub, then tell the user to open `<project>/.brain/` as an Obsidian vault. |
+| `/kn status` | Run `kn status --json` and `kn doctor`; summarize health, `state_mode`, indexed counts, active memory records, and any warnings. |
 
 ## Grounded Distillation Workflow (`/kn ingest [paths...]`)
 
-Use this when distilling an existing repository, documentation tree, PDF, or DOCX into `.brain/wiki/*.md`:
+Use this when distilling an existing repository, documentation tree, PDF, or DOCX into `.brain/wiki/*.md` and `.brain/memory/`:
 
-1. **Verify initialization:** Run `kn status --json`. If the repository is not initialized yet, run `kn init` first.
+1. **Verify initialization & check archive noise first:** Run `kn status --json`. If the repository is not initialized yet, run `kn init` first. Inspect top-level folders for obvious archive, backup, or old-version directories (e.g. `archive/`, `old/`, `99_*_Arsiv/`). If unignored archive folders exist, offer to run `kn ignore --archives` (or `kn ignore <dir>`) before `--prepare` (never exclude user folders without consent), and pass active live paths to `--prepare`.
 2. **Check the exact apply contract:** Run `kn ingest --schema` if you need the exact JSON schema and limits (`schema_version: 2`, max `128` items, max `32` evidence entries/item, max `8 MiB` JSON).
 3. **Prepare bounded source packages:** Run:
    ```sh
@@ -35,11 +37,15 @@ Use this when distilling an existing repository, documentation tree, PDF, or DOC
    ```
    *(Omit `<paths...>` to default to `.`, or target specific high-value folders like `docs/` or `specs/` to avoid scanning noise.)*
 4. **Paginate & inspect truncation:** If the returned JSON has `"truncated": true` and `"next_offset": N`, run the next page with `--offset N`. Check per-source `"truncated": true` flags and `"skipped"` counts; always disclose any partially extracted or skipped files in your final summary (never claim exhaustive coverage if sources were truncated or skipped).
-5. **Emit verified batch JSON:** Synthesize concise, high-signal wiki pages under `.brain/wiki/<topic>.md` into a temporary JSON file (outside `.brain/`, e.g. OS temp dir). Every item MUST include:
+5. **Emit verified batch JSON (with Obsidian cross-links):** Synthesize concise, high-signal wiki pages under `.brain/wiki/<topic>.md` into a temporary JSON file (outside `.brain/`, e.g. OS temp dir). Every item MUST include:
    - `"schema_version": 2`
    - `"target_rel_path": ".brain/wiki/<name>.md"`
-   - `"title"`, `"kind"` (e.g. `"wiki"`), and `"body"`
+   - `"title"`, `"kind"` (e.g. `"wiki"`), and `"body"` — place key numbers, rules, and decisions in concise bullet lines (`<= 120` chars per bullet) directly under each section heading so tight `320`-token hook turns surface exact facts immediately. When distilling 2+ related wiki pages, end each page with a concise `Related: [[wiki/<other-a>]] [[wiki/<other-b>]]` footer so Obsidian Graph View connects topics cleanly.
    - `"evidence"`: one or more grounded objects with exact `"path"`, `"sha256"` (from `source_sha`), verbatim `"excerpt"` present in that span, and either `"line_start"`/`"line_end"` (1-based lines for code/text, or 1-based paragraph range for `.docx`) or `"page"` (1-based page number for `.pdf`).
-6. **Apply atomically & clean up:** Run `kn ingest --apply <tmp-json-path>`, then delete `<tmp-json-path>`.
-   - If `kn ingest --apply` reports that files were written but incremental index sync failed, run `kn sync` instead of blindly re-applying.
-7. **Verify:** Run `kn status` and summarize created `.brain/wiki/*.md` files, cited sources, and any truncated/skipped files.
+6. **Apply atomically & populate `.brain/memory/`:**
+   - Run `kn ingest --apply <tmp-json-path>`, then delete `<tmp-json-path>`. If incremental index sync failed after file writes, run `kn sync` instead of blindly re-applying.
+   - When the sources establish clear project-wide decisions, hard rules, or recurring solved pitfalls, persist them with `kn remember --kind decision|rule|solved --evidence <paths>` using concise bullet lines so `.brain/memory/` is active on day one (never fabricate records on minimal/empty repos or copy secrets).
+7. **Check root drift & verify auto-refreshed Obsidian vault:**
+   - Run `kn check` and explicitly flag any version/number contradictions between root instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) and the freshly distilled `.brain/wiki/` pages (propose edits; do not overwrite root files without user approval).
+   - Verify `.brain/.obsidian/` and `.brain/_kn_map.md` (auto-refreshed by `init`, `ignore`, `ingest --apply`, and `remember`; run `kn obsidian --force` only if custom refresh is needed).
+   - Run `kn status` and summarize created `.brain/wiki/*.md` pages, saved `.brain/memory/` records, root drift alerts, and any truncated/skipped files.

@@ -1148,7 +1148,8 @@ func foldPathForOS(relSlash string) string {
 }
 
 func isCachePath(relSlash string) bool {
-	return schema.IsAnyBrainCachePath(relSlash) || schema.IsAnyBrainLocalPath(relSlash)
+	return schema.IsAnyBrainCachePath(relSlash) || schema.IsAnyBrainLocalPath(relSlash) ||
+		schema.IsAnyBrainObsidianPath(relSlash) || schema.IsAnyBrainObsidianMapPath(relSlash)
 }
 
 func isDerivedPath(relSlash string) bool {

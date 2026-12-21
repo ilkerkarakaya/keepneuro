@@ -354,19 +354,47 @@ func (cp *checkPolicy) isExcluded(rel string, allowMissing bool) bool {
 	return excluded
 }
 
+func isIgnorableUnitlessClaim(ent, rawAttr, na, srcKind string) bool {
+	// Array-indexed entries (e.g. kaynaklar[1].yil, items[0].id) refer to distinct positional
+	// records across files, never the same cross-document specification constant.
+	if strings.ContainsRune(ent, '[') || strings.ContainsRune(ent, ']') {
+		return true
+	}
+	// Tiny 1-2 character identifiers (e.g. sz, S, w, h, x, y, i, n) are almost always local
+	// loop/geometry variables rather than project-wide constants.
+	if len(na) <= 2 {
+		return true
+	}
+	// Document-local bibliographic/frontmatter metadata ordinals vary intentionally per file.
+	switch na {
+	case "id", "no", "konuno", "surum", "version", "schemaversion",
+		"yil", "year", "date", "page", "sayfa", "index", "order", "sira",
+		"count", "total", "toplam", "toplamkaynak", "line", "step":
+		return true
+	}
+	lowRaw := strings.NewReplacer("İ", "i", "I", "i", "ı", "i", "Ş", "s", "ş", "s", "Ğ", "g", "ğ", "g", "Ü", "u", "ü", "u", "Ö", "o", "ö", "o", "Ç", "c", "ç", "c").Replace(strings.TrimSpace(rawAttr))
+	lowRaw = strings.ToLower(lowRaw)
+	for _, suf := range []string{"_no", "-no", "_id", "-id", "_count", "-count", "_year", "-year", "_yil", "-yil", "_index", "-index", "_page", "-page", "_sayfa", "-sayfa"} {
+		if strings.HasSuffix(lowRaw, suf) {
+			return true
+		}
+	}
+	return false
+}
+
 func checkNumericUnit(ctx context.Context, db *sql.DB, pol *checkPolicy) ([]Finding, error) {
 	type rec struct {
-		path, svc, ent, attr, scope, raw string
-		ls, le                           int
-		nv                               float64
+		path, svc, ent, attr, scope, raw, srcKind string
+		ls, le                                    int
+		nv                                        float64
 	}
 	type gKey struct{ key, scope, unit string }
 	groups, order := map[gKey][]rec{}, []gKey{}
-	err := queryEach(ctx, db, `SELECT c.file_path, c.entity, c.attribute, c.scope, c.value_raw, c.unit_raw, c.line_start, c.line_end, f.scope, f.sha256
+	err := queryEach(ctx, db, `SELECT c.file_path, c.entity, c.attribute, c.scope, c.value_raw, c.unit_raw, c.line_start, c.line_end, c.source_kind, f.scope, f.sha256
 		FROM claims c JOIN files f ON f.path = c.file_path WHERE c.source_kind IN ('structured','table','code') AND LOWER(f.record_status) NOT IN ('superseded','deprecated') ORDER BY c.file_path, c.line_start, c.id`, func(r *sql.Rows) error {
-		var p, ent, attr, cSc, vRaw, uRaw, fSc, fSHA string
+		var p, ent, attr, cSc, vRaw, uRaw, srcKind, fSc, fSHA string
 		var ls, le int
-		if err := r.Scan(&p, &ent, &attr, &cSc, &vRaw, &uRaw, &ls, &le, &fSc, &fSHA); err != nil {
+		if err := r.Scan(&p, &ent, &attr, &cSc, &vRaw, &uRaw, &ls, &le, &srcKind, &fSc, &fSHA); err != nil {
 			return err
 		}
 		if pol.isExcludedInput(p) || !pol.isFileSHAValid(p, fSHA) {
@@ -377,6 +405,9 @@ func checkNumericUnit(ctx context.Context, db *sql.DB, pol *checkPolicy) ([]Find
 			return nil
 		}
 		if nv, bu, ok := NormalizeValue(vRaw, uRaw); ok {
+			if bu == "" && isIgnorableUnitlessClaim(ent, attr, na, srcKind) {
+				return nil
+			}
 			sc := normScope(cSc)
 			if sc == "" {
 				sc = normScope(fSc)
@@ -387,7 +418,7 @@ func checkNumericUnit(ctx context.Context, db *sql.DB, pol *checkPolicy) ([]Find
 			if _, ex := groups[gk]; !ex {
 				order = append(order, gk)
 			}
-			groups[gk] = append(groups[gk], rec{p, monorepoServiceRoot(p), ent, attr, sc, strings.TrimSpace(vRaw + " " + uRaw), ls, le, nv})
+			groups[gk] = append(groups[gk], rec{p, monorepoServiceRoot(p), ent, attr, sc, strings.TrimSpace(vRaw + " " + uRaw), srcKind, ls, le, nv})
 		}
 		return nil
 	})
@@ -406,6 +437,11 @@ func checkNumericUnit(ctx context.Context, db *sql.DB, pol *checkPolicy) ([]Find
 		}
 		for _, cur := range items {
 			if base, ok := baseBySvc[cur.svc]; ok {
+				// Distinct functions inside the same code file often reuse local numeric variable
+				// names (e.g. texture sizes or offsets); only flag code contradictions across files.
+				if base.path == cur.path && base.srcKind == "code" && cur.srcKind == "code" {
+					continue
+				}
 				if !ValuesEqual(base.nv, cur.nv) && (base.path != cur.path || base.ls != cur.ls) {
 					out = append(out, Finding{"numeric_unit", "error", base.ent + "." + base.attr, base.scope, fmt.Sprintf("conflicting %s.%s (%s vs %s)", base.ent, base.attr, base.raw, cur.raw), EvidenceRef{base.path, base.ls, base.le, base.raw}, EvidenceRef{cur.path, cur.ls, cur.le, cur.raw}})
 				}

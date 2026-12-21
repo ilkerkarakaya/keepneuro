@@ -53,7 +53,11 @@ func TestRunHookAlwaysExitsZero(t *testing.T) {
 func TestCLIEndToEndSmoke(t *testing.T) {
 	root := t.TempDir()
 	stateBase := t.TempDir()
+	fakeHome := t.TempDir()
 	t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("USERPROFILE", fakeHome)
+	t.Setenv("CODEX_HOME", filepath.Join(fakeHome, ".codex"))
 
 	srcDir := filepath.Join(root, "pkg")
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {

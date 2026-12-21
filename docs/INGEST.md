@@ -15,7 +15,7 @@ After running `kn install` once and `kn init` in your project, simply type insid
 /kn ingest docs/
 ```
 
-The lightweight `/kn` skill automatically runs `kn ingest --prepare`, handles pagination (`--offset`), synthesizes grounded `.brain/wiki/*.md` notes with exact `sha256` and `line_start..line_end` / `page` evidence, applies them atomically with `kn ingest --apply`, removes temporary JSON files, and discloses any truncated or skipped inputs.
+The lightweight `/kn` skill automatically checks for unignored archive/backup folders first, runs `kn ingest --prepare`, handles pagination (`--offset`), synthesizes grounded `.brain/wiki/*.md` notes with exact `sha256` evidence and `Related: [[...]]` Obsidian cross-links, applies them atomically with `kn ingest --apply`, extracts critical project-wide decisions/rules into `.brain/memory/` via `kn remember`, runs `kn check` to flag stale root `AGENTS.md`/`CLAUDE.md` drift, refreshes `.brain/_kn_map.md` if Obsidian is configured, removes temporary JSON files, and discloses any truncated or skipped inputs.
 
 ---
 

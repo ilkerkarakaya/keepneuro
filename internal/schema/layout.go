@@ -23,6 +23,8 @@ const (
 	BrainIgnoreFile = ".brain-ignore"
 	// BrainLocalDir is the per-project git-ignored local runtime workspace inside the brain directory.
 	BrainLocalDir = ".local"
+	// BrainObsidianDir is the optional Obsidian vault configuration directory inside the brain directory.
+	BrainObsidianDir = ".obsidian"
 
 	maxProbeConfigBytes = 64 << 10
 )
@@ -85,6 +87,16 @@ func BrainLocalRel(brainDir string) string {
 	return normalizeBrainDirName(brainDir) + "/" + BrainLocalDir
 }
 
+// BrainObsidianRel returns "<brainDir>/.obsidian".
+func BrainObsidianRel(brainDir string) string {
+	return normalizeBrainDirName(brainDir) + "/" + BrainObsidianDir
+}
+
+// BrainObsidianMapRel returns "<brainDir>/_kn_map.md" (KeepNeuro-managed Obsidian vault map).
+func BrainObsidianMapRel(brainDir string) string {
+	return normalizeBrainDirName(brainDir) + "/_kn_map.md"
+}
+
 func cleanSlashLower(p string) string {
 	s := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(p)), "./")
 	s = strings.TrimSuffix(s, "/")
@@ -145,6 +157,19 @@ func IsAnyBrainLocalPath(rel string) bool {
 	low := cleanSlashLower(rel)
 	return low == DefaultBrainDir+"/"+BrainLocalDir || strings.HasPrefix(low, DefaultBrainDir+"/"+BrainLocalDir+"/") ||
 		low == LegacyBrainDir+"/"+BrainLocalDir || strings.HasPrefix(low, LegacyBrainDir+"/"+BrainLocalDir+"/")
+}
+
+// IsAnyBrainObsidianPath reports whether rel is .brain/.obsidian(/...) or brain/.obsidian(/...).
+func IsAnyBrainObsidianPath(rel string) bool {
+	low := cleanSlashLower(rel)
+	return low == DefaultBrainDir+"/"+BrainObsidianDir || strings.HasPrefix(low, DefaultBrainDir+"/"+BrainObsidianDir+"/") ||
+		low == LegacyBrainDir+"/"+BrainObsidianDir || strings.HasPrefix(low, LegacyBrainDir+"/"+BrainObsidianDir+"/")
+}
+
+// IsAnyBrainObsidianMapPath reports whether rel is .brain/_kn_map.md or brain/_kn_map.md.
+func IsAnyBrainObsidianMapPath(rel string) bool {
+	low := cleanSlashLower(rel)
+	return low == DefaultBrainDir+"/_kn_map.md" || low == LegacyBrainDir+"/_kn_map.md"
 }
 
 // IsAnyBrainConfigPath reports whether rel is .brain/config.yaml or brain/config.yaml.

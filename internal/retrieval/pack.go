@@ -128,26 +128,23 @@ func PackHitsWithOptions(candidates []schema.RecallHitV2, queryTerms []string, b
 		return nil, 0
 	}
 
-	// Pass 2: redistribute unused tokens from complete hits to any truncated hits.
-	totalUsed := renderedEnvelopeTokens(kept, withEnvelopeHeader, headerText)
-	leftover := budgetTokens - totalUsed
-	if leftover >= 16 {
-		var truncIdx []int
-		for i := range kept {
-			if kept[i].truncated {
-				truncIdx = append(truncIdx, i)
-			}
+	// Pass 2: greedily redistribute leftover tokens to highest-ranked truncated hits first so
+	// a top hit missing a key factual line by a few tokens recovers immediately.
+	for i := range kept {
+		if !kept[i].truncated {
+			continue
 		}
-		if len(truncIdx) > 0 {
-			bonus := leftover / len(truncIdx)
-			if bonus >= 12 {
-				for _, idx := range truncIdx {
-					cand := kept[idx]
-					renderPreparedHit(&cand, cand.usedTokens+bonus)
-					if cand.block != "" {
-						kept[idx] = cand
-					}
-				}
+		leftover := budgetTokens - renderedEnvelopeTokens(kept, withEnvelopeHeader, headerText)
+		if leftover < 8 {
+			break
+		}
+		cand := kept[i]
+		renderPreparedHit(&cand, cand.usedTokens+leftover)
+		if cand.block != "" && cand.usedTokens > kept[i].usedTokens {
+			prev := kept[i]
+			kept[i] = cand
+			if renderedEnvelopeTokens(kept, withEnvelopeHeader, headerText) > budgetTokens {
+				kept[i] = prev
 			}
 		}
 	}
@@ -348,11 +345,76 @@ func prepareCandidate(c schema.RecallHitV2, qTerms []string) preparedHit {
 	return p
 }
 
+func isCrossLinkFooterLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return false
+	}
+	noBullet := strings.TrimSpace(strings.TrimLeft(trimmed, "-*•># "))
+	noBullet = strings.TrimLeft(noBullet, "*_` ")
+	folded := foldTextForLineMatch(noBullet)
+	hasWikiLink := strings.Contains(trimmed, "[[") && strings.Contains(trimmed, "]]")
+	if strings.HasPrefix(folded, "related:") || strings.HasPrefix(folded, "ilgili:") || strings.HasPrefix(folded, "see also:") {
+		if hasWikiLink {
+			return true
+		}
+	}
+	if strings.HasPrefix(trimmed, "#") && (folded == "ilgili sayfalar" || folded == "related" || folded == "related pages" || folded == "see also") {
+		return true
+	}
+	if hasWikiLink {
+		stripped := stripWikilinkTargets(noBullet, false)
+		alnum := 0
+		for _, r := range stripped {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r >= 0x80 {
+				alnum++
+			}
+		}
+		if alnum < 4 {
+			return true
+		}
+	}
+	return false
+}
+
+// stripWikilinkTargets removes Obsidian [[target]] or [[target|alias]] path slugs before
+// line scoring so cross-link footers never hijack query matching from factual lines.
+// When keepAlias is true, [[target|alias]] keeps the visible alias text.
+func stripWikilinkTargets(s string, keepAlias bool) string {
+	if !strings.Contains(s, "[[") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		open := strings.Index(s[i:], "[[")
+		if open < 0 {
+			b.WriteString(s[i:])
+			break
+		}
+		b.WriteString(s[i : i+open])
+		innerStart := i + open + 2
+		closeRel := strings.Index(s[innerStart:], "]]")
+		if closeRel < 0 {
+			b.WriteString(s[i+open:])
+			break
+		}
+		inner := s[innerStart : innerStart+closeRel]
+		if keepAlias {
+			if pipe := strings.IndexByte(inner, '|'); pipe >= 0 && pipe+1 < len(inner) {
+				b.WriteString(inner[pipe+1:])
+			}
+		}
+		i = innerStart + closeRel + 2
+	}
+	return b.String()
+}
+
 func scoreLine(line string, qTerms []string) int {
-	if len(qTerms) == 0 {
+	if len(qTerms) == 0 || isCrossLinkFooterLine(line) {
 		return 0
 	}
-	low := foldTextForLineMatch(line)
+	low := foldTextForLineMatch(stripWikilinkTargets(line, true))
 	sc := 0
 	for _, t := range qTerms {
 		if strings.Contains(low, t) {
@@ -377,6 +439,13 @@ func truncationNotice(path string, origStart, origEnd, page int) string {
 		return fmt.Sprintf("... [truncated - read %s#p%d]", path, page)
 	}
 	return fmt.Sprintf("... [truncated - read %s]", path)
+}
+
+func compactNumberedTruncationNotice(origStart, origEnd int, fallback string) string {
+	if origStart > 0 && origEnd >= origStart {
+		return fmt.Sprintf("... [truncated - read L%d-L%d]", origStart, origEnd)
+	}
+	return fallback
 }
 
 func renderPreparedHit(p *preparedHit, budgetTokens int) {
@@ -411,10 +480,16 @@ func renderNumberedHit(p *preparedHit, budgetTokens int) {
 		return
 	}
 
-	// Evidence-centered window selection: pick highest-scoring lines + +/-1 neighbors + heading line.
+	// Evidence-centered window selection: pick highest-scoring factual lines first, then
+	// heading orientation and immediate +/-1 context neighbors (never padding with unrelated lines).
 	n := len(p.lines)
 	truncTag := truncationNotice(p.raw.Path, p.origStart, p.origEnd, p.raw.Page)
+	compactTruncTag := compactNumberedTruncationNotice(p.origStart, p.origEnd, truncTag)
 	selected := make([]bool, n)
+
+	isHeading := func(idx int) bool {
+		return strings.HasPrefix(strings.TrimSpace(p.lines[idx].text), "#")
+	}
 
 	// Rank indices by match score descending (ties broken by earlier line).
 	ranked := make([]int, n)
@@ -425,10 +500,6 @@ func renderNumberedHit(p *preparedHit, budgetTokens int) {
 		return p.lines[ranked[i]].score > p.lines[ranked[j]].score
 	})
 
-	// Build prioritized candidate line order:
-	// 1) Heading/first line (keeps doc/section/symbol identity clear),
-	// 2) Best matching lines + their immediate +/-1 context neighbors,
-	// 3) Remaining lines in document order.
 	var order []int
 	queued := make([]bool, n)
 	push := func(idx int) {
@@ -438,23 +509,52 @@ func renderNumberedHit(p *preparedHit, budgetTokens int) {
 		}
 	}
 	hasMatch := p.lines[ranked[0]].score > 0
+	hasFactualMatch := false
 	if hasMatch {
-		// Top evidence lines first, plus heading line for orientation.
-		if strings.HasPrefix(strings.TrimSpace(p.lines[0].text), "#") || p.lines[0].score > 0 {
-			push(0)
-		}
+		// 1) Prioritize all scored non-heading factual lines first so tight turn budgets
+		// never let a heading steal space from the actual matched claim.
 		for _, idx := range ranked {
 			if p.lines[idx].score <= 0 {
 				break
 			}
-			push(idx)
-			push(idx + 1)
-			push(idx - 1)
+			if !isHeading(idx) {
+				hasFactualMatch = true
+				push(idx)
+			}
 		}
-		push(0)
-	}
-	for i := 0; i < n; i++ {
-		push(i)
+		// 2) Add scored heading lines and section heading line 0 for orientation.
+		for _, idx := range ranked {
+			if p.lines[idx].score <= 0 {
+				break
+			}
+			if isHeading(idx) {
+				push(idx)
+			}
+		}
+		if isHeading(0) {
+			push(0)
+		}
+		// 3) Add immediate +/-1 context neighbors of matched lines (skipping Obsidian link footers).
+		for _, idx := range ranked {
+			if p.lines[idx].score <= 0 {
+				break
+			}
+			if idx+1 < n && !isCrossLinkFooterLine(p.lines[idx+1].text) {
+				push(idx + 1)
+			}
+			if idx-1 >= 0 && !isCrossLinkFooterLine(p.lines[idx-1].text) {
+				push(idx - 1)
+			}
+		}
+	} else {
+		for i := 0; i < n; i++ {
+			if !isCrossLinkFooterLine(p.lines[i].text) {
+				push(i)
+			}
+		}
+		for i := 0; i < n; i++ {
+			push(i)
+		}
 	}
 
 	buildBlock := func(sel []bool) (schema.RecallHitV2, string, int) {
@@ -477,7 +577,7 @@ func renderNumberedHit(p *preparedHit, budgetTokens int) {
 		if len(bodyLines) == 0 {
 			return p.raw, "", 0
 		}
-		bodyLines = append(bodyLines, truncTag)
+		bodyLines = append(bodyLines, compactTruncTag)
 		h := p.raw
 		h.LineStart, h.LineEnd = visStart, visEnd
 		h.Snippet = strings.Join(bodyLines, "\n")
@@ -495,6 +595,22 @@ func renderNumberedHit(p *preparedHit, budgetTokens int) {
 			bestHit, bestBlk, bestTok = h, blk, tok
 		} else {
 			selected[idx] = false
+		}
+	}
+
+	if bestBlk != "" && hasMatch {
+		hasMatchedSelected := false
+		hasFactualSelected := false
+		for i := 0; i < n; i++ {
+			if selected[i] && p.lines[i].score > 0 {
+				hasMatchedSelected = true
+				if !isHeading(i) {
+					hasFactualSelected = true
+				}
+			}
+		}
+		if !hasMatchedSelected || (hasFactualMatch && !hasFactualSelected) {
+			bestBlk = ""
 		}
 	}
 
@@ -610,6 +726,24 @@ func FormatStrictEnvelopeWithHeader(res schema.RecallResultV2, compact bool) str
 	return header + "\n\n" + strings.Join(blocks, "\n\n")
 }
 
+func isPathDerivedRecordID(recordID, filePath string) bool {
+	id := strings.TrimSpace(recordID)
+	p := strings.TrimSpace(filePath)
+	if id == "" || p == "" {
+		return false
+	}
+	if id == p {
+		return true
+	}
+	if strings.HasPrefix(id, p) && len(id) > len(p) {
+		switch id[len(p)] {
+		case ':', '#':
+			return true
+		}
+	}
+	return false
+}
+
 func formatHitHeader(h schema.RecallHitV2) string {
 	loc := h.Path
 	if h.LineStart > 0 && h.LineEnd >= h.LineStart {
@@ -617,8 +751,10 @@ func formatHitHeader(h schema.RecallHitV2) string {
 	} else if h.Page > 0 {
 		loc = fmt.Sprintf("%s#p%d", h.Path, h.Page)
 	}
-	if safeID := sanitizeHeaderRecordID(h.RecordID); safeID != "" && safeID != loc {
-		return fmt.Sprintf("[%s | %s]", safeID, loc)
+	if !isPathDerivedRecordID(h.RecordID, h.Path) {
+		if safeID := sanitizeHeaderRecordID(h.RecordID); safeID != "" && safeID != loc {
+			return fmt.Sprintf("[%s | %s]", safeID, loc)
+		}
 	}
 	return fmt.Sprintf("[%s]", loc)
 }
@@ -686,6 +822,9 @@ func trimCleanUTF8(s string, maxBytes int) string {
 	}
 	sub := s[:cut]
 	if idx := strings.LastIndexAny(sub, " \t\n"); idx >= cut/2 {
+		sub = sub[:idx]
+	} else if idx > 0 && cut < len(s) && ((s[cut] >= '0' && s[cut] <= '9') || s[cut] == '.' || s[cut] == ',') {
+		// Never split a numeric token in half on PDF/DOCX/plain-text truncation.
 		sub = sub[:idx]
 	}
 	return strings.TrimRight(sub, " \t\n.,;:")

@@ -21,7 +21,7 @@ import (
 )
 
 var defaultIgnorePatterns = []string{
-	".git/", "node_modules/", ".venv/", "venv/", "__pycache__/",
+	".git/", ".obsidian/", "node_modules/", ".venv/", "venv/", "__pycache__/",
 	"dist/", "build/", "target/", ".next/", "vendor/",
 	".claude/", ".codex/", ".agents/", ".mcp.json",
 	".cursor/skills/", ".github/skills/", ".gemini/skills/", ".windsurf/skills/",
@@ -1498,9 +1498,10 @@ func (m *IgnoreMatcher) Match(relPath string, isDir bool) bool {
 	if p == "" || p == "." || p == ".." || strings.HasPrefix(p, "../") {
 		return false
 	}
-	// Hard-exclude per-project local runtime storage (.brain/.local/ and brain/.local/):
+	// Hard-exclude per-project local runtime storage (.brain/.local/), Obsidian vault settings
+	// (.brain/.obsidian/), and generated Obsidian navigation hub (.brain/_kn_map.md):
 	// never re-openable via negation rules in .gitignore or .brain-ignore.
-	if schema.IsAnyBrainLocalPath(p) {
+	if schema.IsAnyBrainLocalPath(p) || schema.IsAnyBrainObsidianPath(p) || schema.IsAnyBrainObsidianMapPath(p) {
 		return true
 	}
 	if m.caseInsensitive {
@@ -1546,9 +1547,10 @@ func (m *IgnoreMatcher) matchDirForNestedWalk(relPath string) bool {
 	if p == "" || p == "." || p == ".." || strings.HasPrefix(p, "../") {
 		return false
 	}
-	// Hard-exclude per-project local runtime storage (.brain/.local/ and brain/.local/):
+	// Hard-exclude per-project local runtime storage (.brain/.local/), Obsidian vault settings
+	// (.brain/.obsidian/), and generated Obsidian navigation hub (.brain/_kn_map.md):
 	// never re-openable via negation rules in .gitignore or .brain-ignore.
-	if schema.IsAnyBrainLocalPath(p) {
+	if schema.IsAnyBrainLocalPath(p) || schema.IsAnyBrainObsidianPath(p) || schema.IsAnyBrainObsidianMapPath(p) {
 		return true
 	}
 	if m.caseInsensitive {

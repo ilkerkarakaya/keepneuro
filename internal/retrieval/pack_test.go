@@ -261,3 +261,146 @@ func TestPackHitsDynamicRollingFairShareTurkishAndIdempotentNumbering(t *testing
 		t.Fatalf("DOCX hit must not receive synthetic source line prefixes: %+v", dxPacked)
 	}
 }
+
+func TestPackHits_TightBudgetPrioritizesMatchedLineOverBareHeading(t *testing.T) {
+	// Line 1 is a markdown heading that fits in a tight budget; line 5 holds the actual matched fact.
+	// When budget fits only one of the two lines, the packer must deliver the matched fact line rather
+	// than wasting the slot on a bare heading.
+	hit := schema.RecallHitV2{
+		RecordID: "wiki-finance", RecordSHA: "s6", Path: ".brain/wiki/finance.md", LineStart: 1, LineEnd: 6,
+		Snippet: strings.Join([]string{
+			"# Comprehensive Multi-Phase Project Financing Overview And Historical Summary Notes",
+			"Background paragraph with general context.",
+			"Additional narrative line.",
+			"More overview notes.",
+			"External investment cap is 19.00M TL (342960 EUR) and internal self-build is 14.10M TL.",
+			"Closing note.",
+		}, "\n"),
+		Score: 0.95,
+	}
+	// Budget 65 tokens (without envelope header) is enough for header + truncTag + L5,
+	// but NOT enough for both L1 heading AND L5 simultaneously.
+	packed, used := PackHitsWithQuery([]schema.RecallHitV2{hit}, []string{"external", "investment", "19.00m", "342960"}, 65, 1, nil, false, true)
+	if len(packed) != 1 {
+		t.Fatalf("expected 1 packed hit, got %d (used=%d)", len(packed), used)
+	}
+	if !strings.Contains(packed[0].Snippet, "L5: External investment cap is 19.00M TL") {
+		t.Fatalf("expected matched factual line L5 under tight budget, got bare/wrong snippet:\n%s", packed[0].Snippet)
+	}
+}
+
+func TestPackHits_OversizedMatchedLineNeverEmitsHeadingOnly(t *testing.T) {
+	// Line 1 is a short heading that fits alone; line 3 is a very long matched line that cannot fit in 48 tokens.
+	// The packer must fall back to the read pointer rather than emitting only the unmatched heading.
+	longMatched := "CRITICAL_BUDGET_RULE: " + strings.Repeat("detailed financial policy term ", 25)
+	hit := schema.RecallHitV2{
+		RecordID: "wiki-long", RecordSHA: "s7", Path: ".brain/wiki/rules.md", LineStart: 1, LineEnd: 3,
+		Snippet: strings.Join([]string{
+			"# Policy",
+			"Intro.",
+			longMatched,
+		}, "\n"),
+		Score: 0.95,
+	}
+	packed, _ := PackHitsWithQuery([]schema.RecallHitV2{hit}, []string{"critical_budget_rule"}, 48, 1, nil, false, true)
+	if len(packed) != 1 {
+		t.Fatalf("expected pointer fallback hit, got %d", len(packed))
+	}
+	if strings.Contains(packed[0].Snippet, "L1: # Policy") {
+		t.Fatalf("must not emit bare heading without matched fact line, got:\n%s", packed[0].Snippet)
+	}
+	if !strings.Contains(packed[0].Snippet, "read .brain/wiki/rules.md:L1-L3") {
+		t.Fatalf("expected read pointer fallback, got:\n%s", packed[0].Snippet)
+	}
+}
+
+func TestPackHits_SecondMatchedLineBeatsHeadingWhenFirstOversized(t *testing.T) {
+	// Line 1 is a short heading; line 2 is an oversized highest-scoring line that won't fit;
+	// line 3 is a concise second matched line that DOES fit. Line 3 must be selected rather
+	// than letting the unmatched heading steal its budget and triggering pointer fallback.
+	longFirst := "BUDGET_RULE_PRIMARY_ALPHA: " + strings.Repeat("verbose specification clause ", 25)
+	hit := schema.RecallHitV2{
+		RecordID: "wiki-second", RecordSHA: "s8", Path: ".brain/wiki/cap.md", LineStart: 1, LineEnd: 3,
+		Snippet: strings.Join([]string{
+			"# Long Unmatched Overview Header For Section",
+			longFirst,
+			"BUDGET_RULE cap is 19.00M TL.",
+		}, "\n"),
+		Score: 0.95,
+	}
+	packed, _ := PackHitsWithQuery([]schema.RecallHitV2{hit}, []string{"budget_rule", "primary_alpha"}, 56, 1, nil, false, true)
+	if len(packed) != 1 {
+		t.Fatalf("expected 1 packed hit, got %d", len(packed))
+	}
+	if !strings.Contains(packed[0].Snippet, "L3: BUDGET_RULE cap is 19.00M TL.") {
+		t.Fatalf("expected second fitting matched line L3, got:\n%s", packed[0].Snippet)
+	}
+}
+
+func TestPackHits_NoDuplicatePathHeaderAndWikilinkFooterNeverStealsEvidence(t *testing.T) {
+	// 1) Long Turkish passage path with path-derived RecordID must NOT repeat path in header
+	//    and must not emit mangled ASCII-stripped IDs.
+	// 2) Obsidian Related/İlgili wikilink footers must NEVER steal Hit #1 from factual lines.
+	// 3) Unrelated fallback lines must NOT leak when a matched factual line fits.
+	decision := schema.RecallHitV2{
+		RecordID:  "decision-ziraat-bankasi-0-faizli-kredi",
+		RecordSHA: "s-dec",
+		Path:      ".brain/memory/decisions/ziraat-bankasi-0-faizli-kredi.md",
+		LineStart: 25,
+		LineEnd:   29,
+		Snippet: strings.Join([]string{
+			"- **Sıfır leasing:** Finansman hattında leasing tamamen çıkarılmıştır.",
+			"- **Ziraat `%0` kredi (`19,00 M TL`):** `2` yıl ödemesiz + `5 × 3,80 M TL` taksit.",
+			"- **Enflasyonlu erken kapatma:** OVP bazında `4,25`, gıda bazında `4,07` yılda borç sıfırlanır.",
+			"- **EBRD GEFF yeşil hat:** Çatı GES ve soğuk depo kapsama girer.",
+			"- İlgili: [[wiki/ziraat-sifir-faizli-kredi-ve-geff]] · [[wiki/finans-butce-ve-oz-yapim]]",
+		}, "\n"),
+		Score:    0.92,
+		Verified: true,
+	}
+	passage := schema.RecallHitV2{
+		RecordID:  "PROJE BİLGİ GİRİŞLERİ/09_Ziraat_Kredi_Ozeti.md:L1-L8",
+		RecordSHA: "s-pas",
+		Path:      "PROJE BİLGİ GİRİŞLERİ/09_Ziraat_Kredi_Ozeti.md",
+		LineStart: 1,
+		LineEnd:   8,
+		Snippet: strings.Join([]string{
+			"# 09 — Ziraat Bankası %0 Faizli Kredi",
+			"- **Kapsam:** 19,00 M TL kredi, sıfır leasing, 4,25 yılda erken kapatma.",
+			"- **Not:** Ek bilgi satırı üçüncü sırada yer alır ve genel açıklama içerir.",
+			"- **Detay 4:** " + strings.Repeat("uzun ek aciklama metni ", 6),
+			"- **Detay 5:** " + strings.Repeat("daha fazla ek detay metni ", 6),
+			"- **Detay 6:** " + strings.Repeat("ek aciklama paragrafi ", 6),
+			"- **Detay 7:** " + strings.Repeat("baska bir ilgisiz satir ", 6),
+			"- **Ek:** Alakasız sekizinci satır.",
+		}, "\n"),
+		Score:    0.85,
+		Verified: true,
+	}
+
+	packed, used := PackHitsWithQuery(
+		[]schema.RecallHitV2{decision, passage},
+		[]string{"ziraat", "sifir", "faizli", "kredi", "erken", "kapatma", "leasing"},
+		240, 2, nil, true, true,
+	)
+	if len(packed) != 2 {
+		t.Fatalf("expected 2 packed hits, got %d (used=%d)", len(packed), used)
+	}
+	env := FormatStrictEnvelope(schema.RecallResultV2{Hits: packed})
+	// Decision hit must deliver factual Ziraat/leasing lines, NOT only the İlgili wikilink footer.
+	if !strings.Contains(packed[0].Snippet, "Sıfır leasing") && !strings.Contains(packed[0].Snippet, "Ziraat `%0` kredi") {
+		t.Fatalf("expected factual decision lines in Hit #1, got:\n%s", packed[0].Snippet)
+	}
+	if strings.Contains(packed[0].Snippet, "[[wiki/ziraat-sifir-faizli-kredi-ve-geff]]") &&
+		!strings.Contains(packed[0].Snippet, "Sıfır leasing") {
+		t.Fatalf("Obsidian wikilink footer hijacked Hit #1:\n%s", packed[0].Snippet)
+	}
+	// Turkish passage header must NOT duplicate path or emit mangled ASCII-stripped ID.
+	if strings.Contains(env, "PROJE BLG") || strings.Contains(env, "09_Ziraat_Kredi_Ozeti.md:L1-L8 | PROJE") {
+		t.Fatalf("header duplicated or mangled Turkish passage path:\n%s", env)
+	}
+	// Distant unrelated line 8 must not leak into a query-matched truncated passage hit.
+	if strings.Contains(packed[1].Snippet, "Alakasız sekizinci satır") {
+		t.Fatalf("unrelated line leaked into matched passage hit:\n%s", packed[1].Snippet)
+	}
+}

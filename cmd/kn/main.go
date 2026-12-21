@@ -61,8 +61,10 @@ Core commands:
 
 Maintenance & advanced:
   sync        Incrementally or fully sync the project index and queued events
+  ignore      Exclude folders/patterns (or --archives) in .brain/.brain-ignore and re-sync
   supersede   Mark an older memory record as superseded by a newer record ID
   ingest      Prepare a bounded ingest package, emit --schema, or apply verified ingest JSON
+  obsidian    Configure or refresh .brain/.obsidian/ graph colors & .brain/_kn_map.md vault hub
   doctor      Alias for 'status' health diagnostics
   deinit      Preview or cleanly remove KeepNeuro-owned configs and local state
   version     Print the KeepNeuro CLI version
@@ -225,6 +227,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if len(rep.BootstrappedRecords) > 0 {
 			fmt.Fprintf(stdout, "bootstrapped: %d records (%s)\n", len(rep.BootstrappedRecords), strings.Join(rep.BootstrappedRecords, ", "))
 		}
+		if len(rep.SuggestedIgnores) > 0 {
+			fmt.Fprintf(stdout, "hint: archive/backup dirs detected (%s) — run 'kn ignore --archives' to exclude them and re-sync cleanly\n",
+				strings.Join(rep.SuggestedIgnores, ", "))
+		}
 		for _, w := range rep.Warnings {
 			fmt.Fprintf(stdout, "warning: %s\n", w)
 		}
@@ -237,6 +243,83 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if rep.WindsurfMCPMsg != "" {
 			fmt.Fprintln(stdout, rep.WindsurfMCPMsg)
 		}
+		return 0
+	case "obsidian":
+		fs := newFS(sub, stderr)
+		root := fs.String("root", ".", "project root directory")
+		force := fs.Bool("force", false, "overwrite existing .obsidian/ settings or custom _kn_map.md")
+		dryRun := fs.Bool("dry-run", false, "preview planned Obsidian vault files without writing")
+		asJSON := fs.Bool("json", false, "emit machine-readable JSON")
+		if !parseArgs(fs, rest, "force", "dry-run", "json") {
+			return 2
+		}
+		if len(fs.Args()) > 0 {
+			fmt.Fprintln(stderr, "usage: kn obsidian [--root DIR] [--force] [--dry-run] [--json]")
+			return 2
+		}
+		rep, err := adapter.SetupObsidian(*root, adapter.ObsidianOpts{
+			Force:  *force,
+			DryRun: *dryRun,
+		})
+		if err != nil {
+			return fail(stderr, sub, err)
+		}
+		if *asJSON {
+			return emitJSON(stdout, stderr, rep)
+		}
+		if *dryRun {
+			fmt.Fprintf(stdout, "obsidian dry-run: vault=%s (wiki=%d decisions=%d solved=%d clusters=%d)\n",
+				rep.VaultPath, rep.WikiPages, rep.DecisionCount, rep.SolvedCount, rep.SharedClusters)
+		} else {
+			fmt.Fprintf(stdout, "obsidian vault ready: %s (wiki=%d decisions=%d solved=%d clusters=%d)\n",
+				rep.VaultPath, rep.WikiPages, rep.DecisionCount, rep.SolvedCount, rep.SharedClusters)
+		}
+		for _, p := range rep.Written {
+			fmt.Fprintf(stdout, "  written: %s\n", p)
+		}
+		for _, p := range rep.Preserved {
+			fmt.Fprintf(stdout, "  preserved: %s\n", p)
+		}
+		for _, w := range rep.Warnings {
+			fmt.Fprintf(stdout, "warning: %s\n", w)
+		}
+		fmt.Fprintf(stdout, "open in Obsidian: Open folder as vault -> %s (press Ctrl+G / Cmd+G for Graph View)\n", rep.VaultPath)
+		return 0
+	case "ignore":
+		fs := newFS(sub, stderr)
+		root := fs.String("root", ".", "project root directory")
+		archives := fs.Bool("archives", false, "exclude all detected archive/backup folders automatically")
+		asJSON := fs.Bool("json", false, "emit machine-readable JSON")
+		if !parseArgs(fs, rest, "archives", "json") {
+			return 2
+		}
+		if !*archives && len(fs.Args()) == 0 {
+			fmt.Fprintln(stderr, "usage: kn ignore [--archives] [--root DIR] [--json] [paths...]")
+			return 2
+		}
+		rep, err := adapter.AddBrainIgnorePaths(*root, adapter.IgnorePathsOpts{
+			Paths:    fs.Args(),
+			Archives: *archives,
+		})
+		if err != nil {
+			return fail(stderr, sub, err)
+		}
+		if len(rep.Added) > 0 {
+			srep, serr := adapter.SyncWorkspaceWithOpts(ctx, *root, adapter.SyncOpts{Full: true})
+			if serr != nil {
+				return fail(stderr, sub, fmt.Errorf("updated %s but re-sync failed: %w", rep.IgnoreFile, serr))
+			}
+			rep.Indexed = srep.IndexStats.Indexed + srep.IndexStats.Skipped
+			adapter.RefreshObsidianQuiet(rep.ProjectRoot)
+		}
+		if *asJSON {
+			return emitJSON(stdout, stderr, rep)
+		}
+		if len(rep.Added) == 0 {
+			fmt.Fprintf(stdout, "no new ignore rules added (%s)\n", rep.IgnoreFile)
+			return 0
+		}
+		fmt.Fprintf(stdout, "ignored %s in %s (re-indexed=%d)\n", strings.Join(rep.Added, ", "), rep.IgnoreFile, rep.Indexed)
 		return 0
 	case "sync":
 		fs := newFS(sub, stderr)
@@ -257,6 +340,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail(stderr, sub, err)
 		}
+		adapter.RefreshObsidianQuiet(*root)
 		if *asJSON {
 			return emitJSON(stdout, stderr, rep)
 		}
@@ -383,6 +467,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		} else {
 			syncPathBestEffort(ctx, canonRoot, stateDir, rel)
 		}
+		adapter.RefreshObsidianQuiet(canonRoot)
 		if *asJSON {
 			out := map[string]string{"path": rel, "id": newID}
 			if oldID != "" {
@@ -419,6 +504,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			_, _ = st.Sync(ctx, canonRoot, false)
 			_ = st.Close()
 		}
+		adapter.RefreshObsidianQuiet(canonRoot)
 		if *asJSON {
 			return emitJSON(stdout, stderr, map[string]string{"superseded_id": oldID, "superseded_by": newID})
 		}
@@ -494,6 +580,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			if serr := syncPathsStrict(ctx, canonRoot, stateDir, syncRels, expectedSHA); serr != nil {
 				return fail(stderr, sub, fmt.Errorf("applied %d file(s) but incremental index sync failed (run 'kn sync'): %w", len(applied), serr))
 			}
+			adapter.RefreshObsidianQuiet(canonRoot)
 			for _, target := range applied {
 				fmt.Fprintln(stdout, target.AbsPath)
 			}
@@ -1038,7 +1125,13 @@ func runCheck(ctx context.Context, rest []string, stdout, stderr io.Writer) int 
 		}
 	} else {
 		fmt.Fprintf(stdout, "checked=%d findings=%d\n", rep.CheckedFiles, len(rep.Findings))
-		for _, f := range rep.Findings {
+		resolvedRoot, _ := workspace.ResolveRoot(*root)
+		brainRel := schema.ActiveBrainDirOrDefault(resolvedRoot)
+		ordered, tips := summarizeAndOrderCheckFindings(rep.Findings, brainRel)
+		for _, tip := range tips {
+			fmt.Fprintf(stdout, "tip: %s\n", tip)
+		}
+		for _, f := range ordered {
 			loc := formatEvidenceRef(f.EvidenceA)
 			if b := formatEvidenceRef(f.EvidenceB); b != "" {
 				if loc != "" {
@@ -1926,6 +2019,114 @@ func formatEvidenceRef(ref consistency.EvidenceRef) string {
 		return fmt.Sprintf("%s:%d", ref.Path, ref.LineStart)
 	}
 	return ref.Path
+}
+
+func topLevelFolderOf(p string) string {
+	norm := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(p)), "./")
+	if idx := strings.IndexByte(norm, '/'); idx > 0 {
+		return norm[:idx]
+	}
+	return ""
+}
+
+func isRootInstructionDoc(p string) bool {
+	norm := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(p)), "./")
+	if strings.ContainsRune(norm, '/') {
+		return false
+	}
+	switch strings.ToLower(norm) {
+	case "agents.md", "claude.md", "gemini.md", "readme.md", ".cursorrules":
+		return true
+	default:
+		return false
+	}
+}
+
+func escapeCheckIgnoreDir(dir string) string {
+	trimmed := strings.TrimSuffix(strings.TrimPrefix(dir, "/"), "/")
+	var b strings.Builder
+	b.Grow(len(trimmed) + 4)
+	b.WriteByte('/')
+	for _, r := range trimmed {
+		switch r {
+		case '\\', '[', ']', '*', '?':
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	b.WriteByte('/')
+	return b.String()
+}
+
+// summarizeAndOrderCheckFindings detects archive/noise folder skew in human `kn check` output
+// and stably brings active root-instruction and non-dominant findings to the top without altering
+// JSON output or strict exit status.
+func summarizeAndOrderCheckFindings(findings []consistency.Finding, brainRel string) ([]consistency.Finding, []string) {
+	if len(findings) == 0 {
+		return nil, nil
+	}
+	ordered := append([]consistency.Finding(nil), findings...)
+	folderCounts := map[string]int{}
+	for _, f := range findings {
+		aDir := topLevelFolderOf(f.EvidenceA.Path)
+		bDir := topLevelFolderOf(f.EvidenceB.Path)
+		if aDir != "" {
+			folderCounts[aDir]++
+		}
+		if bDir != "" && bDir != aDir {
+			folderCounts[bDir]++
+		}
+	}
+	type dirCount struct {
+		dir   string
+		count int
+	}
+	var dominant []dirCount
+	dominantSet := map[string]bool{}
+	if len(findings) >= 10 {
+		for dir, cnt := range folderCounts {
+			if cnt*10 >= len(findings)*4 {
+				dominant = append(dominant, dirCount{dir: dir, count: cnt})
+				dominantSet[dir] = true
+			}
+		}
+		sort.Slice(dominant, func(i, j int) bool {
+			if dominant[i].count != dominant[j].count {
+				return dominant[i].count > dominant[j].count
+			}
+			return dominant[i].dir < dominant[j].dir
+		})
+	}
+	var tips []string
+	for i, d := range dominant {
+		if i >= 3 {
+			break
+		}
+		tips = append(tips, fmt.Sprintf("%d/%d findings involve '%s/' — if this is an archive or generated folder, run 'kn ignore %s' (or add '%s' to %s/.brain-ignore)",
+			d.count, len(findings), d.dir, d.dir, escapeCheckIgnoreDir(d.dir), brainRel))
+	}
+	if len(dominantSet) > 0 {
+		findingRank := func(f consistency.Finding) int {
+			aDir := topLevelFolderOf(f.EvidenceA.Path)
+			bDir := topLevelFolderOf(f.EvidenceB.Path)
+			inDom := dominantSet[aDir] || dominantSet[bDir]
+			hasRootDoc := isRootInstructionDoc(f.EvidenceA.Path) || isRootInstructionDoc(f.EvidenceB.Path)
+			switch {
+			case !inDom && hasRootDoc:
+				return 0
+			case !inDom:
+				return 1
+			case hasRootDoc:
+				return 2
+			default:
+				return 3
+			}
+		}
+		sort.SliceStable(ordered, func(i, j int) bool {
+			return findingRank(ordered[i]) < findingRank(ordered[j])
+		})
+	}
+	return ordered, tips
 }
 
 func syncPathBestEffort(ctx context.Context, canonRoot, stateDir, relPath string) {

@@ -86,6 +86,7 @@ type InitReport struct {
 	WindsurfMCPMsg      string            `json:"windsurf_mcp_snippet,omitempty"`
 	ModifiedFiles       []string          `json:"modified_files"`
 	BootstrappedRecords []string          `json:"bootstrapped_records,omitempty"`
+	SuggestedIgnores    []string          `json:"suggested_ignores,omitempty"`
 	Warnings            []string          `json:"warnings,omitempty"`
 	IndexFiles          int               `json:"index_files"`
 }
@@ -398,11 +399,12 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 		}
 	}
 	defCfg := schema.DefaultConfig()
+	archiveCandidates := detectArchiveCandidateDirs(canonRoot)
 	var modified []string
 	for _, f := range [][2]string{
 		{schema.BrainConfigRel(brainDir), fmt.Sprintf("schema_version: %d\ntoken_budget_turn: %d\ntoken_budget_session: %d\nrecall_budget_open: %d\nautonomy: %s\nmax_auto_per_session: %d\nstrict_floor: %.2f\n",
 			schema.SchemaVersion, defCfg.TokenBudgetTurn, defCfg.TokenBudgetSession, defCfg.RecallBudgetOpen, defCfg.Autonomy, defCfg.MaxAutoPerSession, defCfg.StrictFloor)},
-		{schema.BrainIgnoreRel(brainDir), ".git/\nnode_modules/\ndist/\nbuild/\n*.lock\n"},
+		{schema.BrainIgnoreRel(brainDir), buildDefaultBrainIgnore(archiveCandidates)},
 	} {
 		abs, err := resolveNoSymlink(canonRoot, f[0])
 		if err != nil {
@@ -1119,8 +1121,167 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 	if syncStats.Errors > 0 {
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("initial index completed with %d unreadable/skipped file error(s); run 'kn doctor' or 'kn sync --full' for details", syncStats.Errors))
 	}
+	if len(archiveCandidates) > 0 {
+		if m, merr := workspace.NewIgnoreMatcher(canonRoot); merr == nil {
+			for _, cand := range archiveCandidates {
+				rawDir := strings.TrimSuffix(strings.TrimPrefix(cand, "/"), "/")
+				if !m.Match(rawDir, true) {
+					rep.SuggestedIgnores = append(rep.SuggestedIgnores, escapeBrainIgnoreRule(cand))
+				}
+			}
+		} else {
+			for _, cand := range archiveCandidates {
+				rep.SuggestedIgnores = append(rep.SuggestedIgnores, escapeBrainIgnoreRule(cand))
+			}
+		}
+	}
 	rep.ModifiedFiles, rep.IndexFiles = modified, syncStats.Indexed+syncStats.Skipped
+	RefreshObsidianQuiet(canonRoot)
 	return rep, nil
+}
+
+// buildDefaultBrainIgnore formats the initial .brain/.brain-ignore file with
+// conservative defaults plus commented archive/backup suggestions (never
+// silently auto-excluding user directories).
+func buildDefaultBrainIgnore(suggested []string) string {
+	var b strings.Builder
+	b.WriteString(".git/\n.obsidian/\nnode_modules/\ndist/\nbuild/\n*.lock\n")
+	if len(suggested) > 0 {
+		b.WriteString("\n# Suggested archive/backup folders detected at init (uncomment to exclude from recall & kn check):\n")
+		for _, dir := range suggested {
+			b.WriteString("# ")
+			b.WriteString(escapeBrainIgnoreRule(dir))
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
+// escapeBrainIgnoreRule anchors a top-level directory entry to root ("/<name>/") and
+// escapes gitignore glob metacharacters so brackets/wildcards in folder names never
+// cause over-broad matching or malformed-glob parse errors.
+func escapeBrainIgnoreRule(dir string) string {
+	trimmed := strings.TrimSuffix(strings.TrimPrefix(dir, "/"), "/")
+	var b strings.Builder
+	b.Grow(len(trimmed) + 4)
+	b.WriteByte('/')
+	for _, r := range trimmed {
+		switch r {
+		case '\\', '[', ']', '*', '?':
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	b.WriteByte('/')
+	return b.String()
+}
+
+// detectArchiveCandidateDirs inspects top-level non-symlink directories under
+// canonRoot and returns sorted "<name>/" suggestions for likely archive, old-version,
+// or backup folders using token-boundary matching (so "gold", "folder", "scaffold",
+// or "preview" never false-match).
+func detectArchiveCandidateDirs(canonRoot string) []string {
+	entries, err := os.ReadDir(canonRoot)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() || e.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		name := e.Name()
+		if name == "" || strings.HasPrefix(name, ".") {
+			continue
+		}
+		// Avoid characters that could inject comments/newlines into .brain-ignore.
+		if strings.ContainsAny(name, "\r\n#") {
+			continue
+		}
+		low := foldArchiveDirName(name)
+		switch low {
+		case "node_modules", "dist", "build", "target", "vendor", "venv", "__pycache__", "brain":
+			continue
+		}
+		if isArchiveCandidateName(low) {
+			out = append(out, name+"/")
+		}
+	}
+	slices.Sort(out)
+	if len(out) > 16 {
+		out = out[:16]
+	}
+	return out
+}
+
+func foldArchiveDirName(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch r {
+		case 'İ', 'I', 'ı':
+			b.WriteByte('i')
+		case 'Ş', 'ş':
+			b.WriteByte('s')
+		case 'Ğ', 'ğ':
+			b.WriteByte('g')
+		case 'Ü', 'ü':
+			b.WriteByte('u')
+		case 'Ö', 'ö':
+			b.WriteByte('o')
+		case 'Ç', 'ç':
+			b.WriteByte('c')
+		default:
+			if r >= 'A' && r <= 'Z' {
+				b.WriteRune(r + ('a' - 'A'))
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
+}
+
+func splitDirTokens(folded string) []string {
+	var toks []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			toks = append(toks, cur.String())
+			cur.Reset()
+		}
+	}
+	for _, r := range folded {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			cur.WriteRune(r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	return toks
+}
+
+func isArchiveCandidateName(folded string) bool {
+	if strings.HasPrefix(folded, "99_") || strings.HasPrefix(folded, "99-") {
+		return true
+	}
+	toks := splitDirTokens(folded)
+	for _, tok := range toks {
+		switch tok {
+		case "archive", "archives", "archived", "arsiv", "arsivi", "arsivler",
+			"backup", "backups", "bak", "yedek", "yedekler", "yedegi",
+			"old", "eski", "legacy", "deprecated", "obsolete",
+			"onceki", "prev", "previous", "history":
+			return true
+		}
+		if strings.HasPrefix(tok, "arsiv") || strings.HasPrefix(tok, "archive") ||
+			strings.HasPrefix(tok, "backup") || strings.HasPrefix(tok, "yedek") ||
+			strings.HasPrefix(tok, "onceki") || strings.HasPrefix(tok, "deprecated") {
+			return true
+		}
+	}
+	return false
 }
 
 func acquireLifecycleLock(stateDir, canonRoot string) (func(), error) {

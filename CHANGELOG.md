@@ -2,6 +2,22 @@
 
 All notable changes to KeepNeuro are documented in this file.
 
+## [2.6.1] - 2026-12-21
+
+### Added
+- **Zero-LLM Automatic Obsidian Vault & Graph View (`kn obsidian`, `/kn obsidian`, `internal/adapter/obsidian.go`):** Automatically configures `.brain/.obsidian/graph.json` (color groups for `_kn_map`, `wiki/`, `memory/decisions/`, `memory/solved/`, `memory/rules`, `showOrphans: true`), enables Graph View in `.brain/.obsidian/core-plugins.json`, installs a subtle CSS snippet, and keeps `.brain/_kn_map.md` (linking eligible non-ignored wiki/memory notes and shared-source clusters via `[[wikilinks]]`) automatically refreshed on `kn init`, `kn ignore`, `kn sync`, `kn remember`, `kn supersede`, and `kn ingest --apply`. Pre-validates all destinations (`os.OpenRoot`, symlink/junction rejection), preserves existing user configs and any user-authored `index.md`, filters ignored evidence paths, uses UTF-8-safe rune truncation on labels, and excludes `.obsidian/` + `.brain/_kn_map.md` from indexing (`0` hook token overhead).
+- **One-Command Archive Exclusion (`kn ignore`, `/kn ignore`) & `kn check` Concentration Summary:** `kn init` detects top-level archive/backup directories (e.g. `archive/`, `old/`, `eski/`, `yedek/`, `99_*`) with word-boundary matching, writes commented root-anchored `/<dir>/` suggestions into `.brain/.brain-ignore`, and prints a 1-line `kn ignore --archives` hint; `kn ignore [--archives] [paths...]` appends deduplicated escaped rules via `os.OpenRoot`, re-indexes cleanly (`kn sync --full`), and refreshes Obsidian in one step; `kn check` highlights dominant noise folders (`>= 40%` when `>= 10` findings) with a `kn ignore` tip and prioritizes active root instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) while keeping `--json` and `--strict` unchanged.
+- **Upgraded `/kn` Skill & Onboarding (`skills/kn/SKILL.md`):** Added `/kn ignore` and `/kn obsidian`, guided concise bullet formatting for tight 320-token hook turns, automatic Obsidian refresh, `.brain/memory/` capture during `/kn ingest`, and root instruction drift checks.
+
+### Fixed
+- **Tight-Budget Hook Evidence Packing (`internal/retrieval/pack.go`):**
+  - Eliminated duplicate-path headers (`[path:L1-L4 | path:L1-L1]`) and non-ASCII Turkish ID mangling by structurally omitting path-derived passage `RecordID`s before ASCII sanitization (preserving named memory IDs).
+  - Compacted multi-line numbered truncation tags to `... [truncated - read Lstart-Lend]` (preserving full `path:Lstart-Lend` on pointer-only fallbacks), reclaiming ~45–65 tokens per hit on deep paths.
+  - Prevented Obsidian `Related:` / `İlgili:` wikilink footers from hijacking line scoring by stripping `[[...]]` target slugs before scoring and zeroing pure cross-link footer lines.
+  - Prioritized matched non-heading factual lines ahead of `#` headings, stopped unrelated document-order lines from leaking into matched hits, greedily redistributed leftover tokens to top truncated hits first, and prevented splitting numeric tokens mid-value on plain-text/PDF/DOCX truncation.
+- **`kn check` Noise Elimination (`internal/consistency/check.go`):** Filtered unitless array-indexed claims (`kaynaklar[1].yil`), 1–2 char local identifiers, document-local metadata ordinals (`konu_no`, `surum`, `toplam_kaynak`, `*_no`, `*_id`, `*_year`, `*_yil`, etc.), and same-file code local-var collisions while preserving cross-file numeric/unit contradiction detection (`100%` Tier-1 precision).
+- **Read-Only `kn recall` & Global-Hook Test Isolation (`cmd/kn/main.go`, `cmd/kn/main_test.go`, `internal/adapter/init_test.go`):** Kept `kn recall` strictly read-only and isolated `HOME`/`USERPROFILE`/`CODEX_HOME` in unit tests so tests pass on hosts with live global KeepNeuro hooks.
+
 ## [2.6.0] - 2026-12-20
 
 ### Added

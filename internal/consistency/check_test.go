@@ -161,6 +161,28 @@ func TestRule1_NumericUnit(t *testing.T) {
 		}
 		assertTwoProofs(t, got[0])
 	})
+
+	t.Run("array_metadata_and_same_file_code_vars_ignored_real_conflict_kept", func(t *testing.T) {
+		_, store := setupIndexedProject(t, map[string]string{
+			"kb/mod01.yaml": "meta:\n  konu_no: 1\n  surum: 2\n  toplam_kaynak: 12\nkaynaklar:\n  - yil: 2021\n  - yil: 2024\n",
+			"kb/mod02.yaml": "meta:\n  konu_no: 2\n  surum: 3\n  toplam_kaynak: 18\nkaynaklar:\n  - yil: 2019\n  - yil: 2025\n",
+			"web/app_3d.js": "function a() { const sz = 10; const S = 1; return sz + S; }\nfunction b() { const sz = 24; const S = 2; return sz + S; }\n",
+			"cfg/a.yaml":    "inverter:\n  power: 58.5 kW\n",
+			"cfg/b.yaml":    "inverter:\n  power: 52.65 kW\n",
+		})
+		rep, err := Check(context.Background(), store, CheckOpts{})
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		got := filterRule(rep.Findings, "numeric_unit")
+		if len(got) != 1 {
+			t.Fatalf("expected exactly 1 real numeric_unit finding (inverter.power), got %d: %+v", len(got), got)
+		}
+		if got[0].Key != "inverter.power" {
+			t.Fatalf("expected finding key inverter.power, got %q (%+v)", got[0].Key, got[0])
+		}
+		assertTwoProofs(t, got[0])
+	})
 }
 
 func TestRule2_SymbolRef(t *testing.T) {

@@ -68,7 +68,11 @@ func TestInitAndDeinitRefuseSymlinkPaths(t *testing.T) {
 func TestInitShapesExactRestoreAndPreservesMigrateBackups(t *testing.T) {
 	root := t.TempDir()
 	stateBase := t.TempDir()
+	fakeHome := t.TempDir()
 	t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("USERPROFILE", fakeHome)
+	t.Setenv("CODEX_HOME", filepath.Join(fakeHome, ".codex"))
 
 	// Pre-populate user settings (including large integer + no trailing newline on AGENTS.md!).
 	preClaude := "{\n  \"bigId\": 9007199254740993,\n  \"permissions\": {\"allow\": [\"Bash(git status)\"]},\n  \"hooks\": {\"Stop\": [{\"id\": \"user-stop\", \"hooks\": [{\"type\": \"command\", \"command\": \"echo user\"}]}]}\n}\n"
