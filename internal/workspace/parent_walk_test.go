@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestFindTrustedAncestorFromSubdir(t *testing.T) {
@@ -101,7 +103,7 @@ func TestFindTrustedAncestorUninitializedZeroStateCreated(t *testing.T) {
 }
 
 func TestWorktreeRevokeBlocksInheritedTrustAndWriteTrustClears(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	stateBase := filepath.Join(base, "state")
 	mainRepo := filepath.Join(base, "main-repo")
 	wtRepo := filepath.Join(base, "wt-repo")

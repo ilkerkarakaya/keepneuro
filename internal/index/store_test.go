@@ -9,13 +9,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 func TestOpenSchemaAndVaultBinding(t *testing.T) {
 	rootDir := t.TempDir()
 	otherDir := t.TempDir()
-	stateBase := t.TempDir()
+	stateBase := testutil.TempDir(t)
 
 	canonRoot, err := workspace.ResolveRoot(rootDir)
 	if err != nil {
@@ -155,8 +156,8 @@ func TestOpenReadOnlyFastPathAndContracts(t *testing.T) {
 }
 
 func TestOpenTurkishVaultBinding(t *testing.T) {
-	stateDir := t.TempDir()
-	base := t.TempDir()
+	stateDir := testutil.TempDir(t)
+	base := testutil.TempDir(t)
 	trUpper := filepath.Join(base, "\u0130stanbul")     // İstanbul
 	trLowerDot := filepath.Join(base, "i\u0307stanbul") // i̇stanbul (matches ProjectID on Windows/macOS)
 	asciiUpper := filepath.Join(base, "Istanbul")       // ASCII I (must NOT match İ)
@@ -229,7 +230,7 @@ func TestSpawnBackgroundSyncValidationAndCmd(t *testing.T) {
 
 func TestStoreRefusesNewerSchemaWithoutDroppingFTS(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	st, err := Open(stateDir, root)
 	if err != nil {
 		t.Fatalf("Open initial: %v", err)
@@ -264,7 +265,7 @@ func TestStoreRefusesNewerSchemaWithoutDroppingFTS(t *testing.T) {
 
 func TestStoreQuarantinesCorruptIndexAndRebuilds(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	dbPath := filepath.Join(stateDir, "index.sqlite3")
 	if err := os.WriteFile(dbPath, []byte("not a valid sqlite database header garbage bytes"), 0o600); err != nil {
 		t.Fatal(err)
@@ -292,7 +293,7 @@ func TestStoreQuarantinesCorruptIndexAndRebuilds(t *testing.T) {
 
 func TestSyncPathsAcceptsInRootAbsolutePath(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	wikiDir := filepath.Join(root, "brain", "wiki")
 	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
 		t.Fatal(err)

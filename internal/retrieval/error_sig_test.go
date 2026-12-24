@@ -11,6 +11,7 @@ import (
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/memory"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestErrorSignaturePreservesStatusCodesUTF8AndTailPriority(t *testing.T) {
@@ -54,7 +55,7 @@ func TestErrorSignaturePreservesStatusCodesUTF8AndTailPriority(t *testing.T) {
 
 func TestFailureDejaVuMatchesNormalizedErrorAcrossMachinesAndAddresses(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(root, "pkg"), 0o755); err != nil {
 		t.Fatal(err)
 	}

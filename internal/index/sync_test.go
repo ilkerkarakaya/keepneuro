@@ -15,13 +15,14 @@ import (
 	"time"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/extract"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 func newTestProjectAndStore(t *testing.T) (string, *Store) {
 	t.Helper()
-	projDir := t.TempDir()
-	stateBase := t.TempDir()
+	projDir := testutil.TempDir(t)
+	stateBase := testutil.TempDir(t)
 	canonRoot, err := workspace.ResolveRoot(projDir)
 	if err != nil {
 		t.Fatalf("ResolveRoot: %v", err)

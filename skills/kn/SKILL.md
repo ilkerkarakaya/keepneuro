@@ -31,21 +31,21 @@ Parse the first token after `/kn`:
 Use this when distilling an existing repository, documentation tree, PDF, or DOCX into `.brain/wiki/*.md` and `.brain/memory/`:
 
 1. **Verify initialization & check archive noise first:** Run `kn status --json`. If the repository is not initialized yet, run `kn init` first. Inspect top-level folders for obvious archive, backup, or old-version directories (e.g. `archive/`, `old/`, `99_*_Arsiv/`). If unignored archive folders exist, offer to run `kn ignore --archives` (or `kn ignore <dir>`) before `--prepare` (never exclude user folders without consent), and pass active live paths to `--prepare`.
-2. **Check the exact apply contract:** Run `kn ingest --schema` if you need the exact JSON schema and limits (`schema_version: 2`, max `128` items, max `32` evidence entries/item, max `8 MiB` JSON).
+2. **Check compatibility before writing.** Run `kn ingest --schema`. Require `"apply_schema_version": 3`. If missing or different, stop and report the installed binary version. Never fall back to v2. The separate `schema_version` in this command's output describes the general format. Limit each payload to 128 items, 32 evidence entries per item and 8 MiB.
 3. **Prepare bounded source packages:** Run:
    ```sh
    kn ingest <paths...> --prepare --max-tokens 12000 --max-files 64
    ```
    *(Omit `<paths...>` to default to `.`, or target specific high-value folders like `docs/` or `specs/` to avoid scanning noise.)*
-4. **Paginate & inspect truncation:** If the returned JSON has `"truncated": true` and `"next_offset": N`, run the next page with `--offset N`. Check per-source `"truncated": true` flags and `"skipped"` counts; always disclose any partially extracted or skipped files in your final summary (never claim exhaustive coverage if sources were truncated or skipped).
-5. **Emit verified batch JSON (with Obsidian cross-links):** Synthesize concise, high-signal wiki pages under `.brain/wiki/<topic>.md` into a temporary JSON file (outside `.brain/`, e.g. OS temp dir). Every item MUST include:
-   - `"schema_version": 2`
+4. **Check every page.** Follow each `next_offset` with `--offset N`. Check single-file and per-source `truncated` even when the outer value is false. Report partial coverage, including PDF and DOCX, and skipped counts without naming filtered paths or adding repeated scan totals. Never bypass filters by reading raw files to fill gaps.
+5. **Draft the batch.** Use a private temporary JSON file outside the project. Set `"schema_version": 3` at the root. Each item in `items` inherits that version. Include these fields in each item.
    - `"target_rel_path": ".brain/wiki/<name>.md"`
    - `"title"`, `"kind"` (e.g. `"wiki"`), and `"body"` — place key numbers, rules, and decisions in concise bullet lines (`<= 120` chars per bullet) directly under each section heading so tight `320`-token hook turns surface exact facts immediately. When distilling 2+ related wiki pages, end each page with a concise `Related: [[wiki/<other-a>]] [[wiki/<other-b>]]` footer so Obsidian Graph View connects topics cleanly.
    - `"evidence"`: one or more grounded objects with exact `"path"`, `"sha256"` (from `source_sha`), verbatim `"excerpt"` present in that span, and either `"line_start"`/`"line_end"` (1-based lines for code/text, or 1-based paragraph range for `.docx`) or `"page"` (1-based page number for `.pdf`).
 6. **Apply atomically & populate `.brain/memory/`:**
-   - Run `kn ingest --apply <tmp-json-path>`, then delete `<tmp-json-path>`. If incremental index sync failed after file writes, run `kn sync` instead of blindly re-applying.
-   - When the sources establish clear project-wide decisions, hard rules, or recurring solved pitfalls, persist them with `kn remember --kind decision|rule|solved --evidence <paths>` using concise bullet lines so `.brain/memory/` is active on day one (never fabricate records on minimal/empty repos or copy secrets).
+   - Check each claim against the permitted source text. A matching hash and excerpt establish the citation. They cannot establish that a summary is correct. Stop if sources disagree.
+   - Run `kn ingest --apply <tmp-json-path>` and remove the temporary file even on failure. On `target_conflict`, stop all writes and ask the user to compare the affected pages. Never retry automatically with `--replace`. If indexing failed after publication, run `kn sync`.
+   - Only after success and user approval, use `kn remember --kind decision|rule|solved --evidence <paths>` for decisions, rules or solutions directly supported by the original evidence. Never promote a summary alone or copy secrets.
 7. **Check root drift & verify auto-refreshed Obsidian vault:**
    - Run `kn check` and explicitly flag any version/number contradictions between root instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) and the freshly distilled `.brain/wiki/` pages (propose edits; do not overwrite root files without user approval).
    - Verify `.brain/.obsidian/` and `.brain/_kn_map.md` (auto-refreshed by `init`, `ignore`, `ingest --apply`, and `remember`; run `kn obsidian --force` only if custom refresh is needed).

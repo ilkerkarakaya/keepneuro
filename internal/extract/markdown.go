@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"bytes"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -966,6 +967,38 @@ func looksLikeYAMLMapping(raw string) bool {
 	return false
 }
 
+// HasMergeConflict recognizes whole Git conflict blocks outside fenced
+// examples. Once a block starts, fences on either side cannot hide its end.
+func HasMergeConflict(data []byte) bool {
+	if !bytes.Contains(data, []byte("<<<<<<<")) {
+		return false
+	}
+	tracker := mdFenceTracker{prevBlankOrBlock: true}
+	width, separator := 0, false
+	for _, line := range splitLines(data) {
+		if width == 0 {
+			_, _, _, fence := tracker.step(line)
+			if fence || tracker.inFence || !strings.HasPrefix(line, "<<<<<<<") {
+				continue
+			}
+			n := len(line) - len(strings.TrimLeft(line, "<"))
+			if len(line) == n || line[n] == ' ' || line[n] == '\t' {
+				width = n
+			}
+			continue
+		}
+		if len(line) < width {
+			continue
+		}
+		if !separator {
+			separator = strings.Trim(line[:width], "=") == "" && strings.TrimSpace(line[width:]) == ""
+		} else if strings.Trim(line[:width], ">") == "" && (len(line) == width || line[width] == ' ' || line[width] == '\t') {
+			return true
+		}
+	}
+	return false
+}
+
 func extractMarkdown(relPath string, data []byte) (FileExtract, error) {
 	initExtractRegexes()
 	lines := splitLines(data)
@@ -973,6 +1006,10 @@ func extractMarkdown(relPath string, data []byte) (FileExtract, error) {
 	normRel := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(relPath), `\`, "/"))
 	isMemoryDoc := schema.IsAnyBrainMemoryPath(normRel) && !schema.IsAnyBrainRulesPath(normRel)
 	isDerivedDoc := isMemoryDoc || schema.IsAnyBrainWikiPath(normRel)
+	if (isDerivedDoc || schema.IsAnyBrainRulesPath(normRel)) && HasMergeConflict(data) {
+		fe.Status = StatusNoText
+		return fe, nil
+	}
 	bodyStart := 0
 	if len(lines) >= 2 && isFrontmatterOpen(lines[0]) {
 		closedAt := -1

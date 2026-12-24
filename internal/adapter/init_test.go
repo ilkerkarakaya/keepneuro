@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/retrieval"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
@@ -67,7 +68,7 @@ func TestInitAndDeinitRefuseSymlinkPaths(t *testing.T) {
 
 func TestInitShapesExactRestoreAndPreservesMigrateBackups(t *testing.T) {
 	root := t.TempDir()
-	stateBase := t.TempDir()
+	stateBase := testutil.TempDir(t)
 	fakeHome := t.TempDir()
 	t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
 	t.Setenv("HOME", fakeHome)
@@ -387,8 +388,8 @@ func TestInitAutoDetectHarnesses(t *testing.T) {
 }
 
 func TestInitRollbackOnFailureLeavesZeroPartialFiles(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("KEEPNEURO_STATE_DIR", t.TempDir())
+	root := testutil.TempDir(t)
+	t.Setenv("KEEPNEURO_STATE_DIR", testutil.TempDir(t))
 	// Trigger failure mid-Init when reaching .codex/hooks.json (after brain/ and .claude/ are created).
 	writeTestFile(t, filepath.Join(root, ".codex", "hooks.json"), `{}`)
 	orig := initLstatFn

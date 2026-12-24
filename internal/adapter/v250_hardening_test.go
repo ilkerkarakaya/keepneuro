@@ -18,13 +18,14 @@ import (
 	"github.com/ilkerkarakaya/keepneuro/internal/retrieval"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/telemetry"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestDeinitGlobalHooksHandsOffRoutingToClaudePlugin(t *testing.T) {
 	home := t.TempDir()
-	stateBase := t.TempDir()
+	stateBase := testutil.TempDir(t)
 	proj := t.TempDir()
 	if err := os.WriteFile(filepath.Join(proj, "README.md"), []byte("# Demo\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -70,8 +71,8 @@ func TestDeinitGlobalHooksHandsOffRoutingToClaudePlugin(t *testing.T) {
 }
 
 func TestInitMergesHookSourcesAndPreservesEditedIDEEntry(t *testing.T) {
-	stateBase := t.TempDir()
-	proj := t.TempDir()
+	stateBase := testutil.TempDir(t)
+	proj := testutil.TempDir(t)
 	if err := os.WriteFile(filepath.Join(proj, "main.go"), []byte("package main\nfunc main(){}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func TestInitMergesHookSourcesAndPreservesEditedIDEEntry(t *testing.T) {
 }
 
 func TestClaudePostToolUseBashFailureResponseDoesNotQueuePass(t *testing.T) {
-	stateBase := t.TempDir()
+	stateBase := testutil.TempDir(t)
 	proj := t.TempDir()
 	if err := os.WriteFile(filepath.Join(proj, "main.go"), []byte("package main\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -183,7 +184,7 @@ func TestClaudePostToolUseBashFailureResponseDoesNotQueuePass(t *testing.T) {
 }
 
 func TestOpenCodeAndDotMCPPreserveEditedEntries(t *testing.T) {
-	stateBase := t.TempDir()
+	stateBase := testutil.TempDir(t)
 	proj := t.TempDir()
 	if err := os.WriteFile(filepath.Join(proj, "main.go"), []byte("package main\nfunc main(){}\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -235,7 +236,7 @@ func TestOpenCodeAndDotMCPPreserveEditedEntries(t *testing.T) {
 }
 
 func TestEvidenceGuardIgnoresMalformedInvalidSentinelHashes(t *testing.T) {
-	stateBase := t.TempDir()
+	stateBase := testutil.TempDir(t)
 	proj := t.TempDir()
 	srcPath := filepath.Join(proj, "src", "policy.go")
 	if err := os.MkdirAll(filepath.Dir(srcPath), 0o755); err != nil {
@@ -296,7 +297,7 @@ func TestMCPCapWireOutputRespectsTightBudgetEvenWithZeroHits(t *testing.T) {
 }
 
 func TestDeinitPreservesUnmanagedLockAndReclaimFilesInStateDir(t *testing.T) {
-	stateBase := t.TempDir()
+	stateBase := testutil.TempDir(t)
 	proj := t.TempDir()
 	if err := os.WriteFile(filepath.Join(proj, "main.go"), []byte("package main\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -351,8 +352,8 @@ func TestGlobalHooksIdempotentSecondCustomStateDirTrackedOnDeinit(t *testing.T) 
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "xdg-state"))
 	t.Setenv("LOCALAPPDATA", filepath.Join(home, "localappdata"))
 
-	state1 := t.TempDir()
-	state2 := t.TempDir()
+	state1 := testutil.TempDir(t)
+	state2 := testutil.TempDir(t)
 	proj1 := t.TempDir()
 	proj2 := t.TempDir()
 	if err := os.WriteFile(filepath.Join(proj1, "a.go"), []byte("package a\n"), 0o644); err != nil {
@@ -388,7 +389,7 @@ type failingWriter struct{}
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
 
 func TestHandleHookUnreservesTurnOnStdoutWriteError(t *testing.T) {
-	stateBase := t.TempDir()
+	stateBase := testutil.TempDir(t)
 	proj := t.TempDir()
 	docPath := filepath.Join(proj, "docs", "broker.md")
 	if err := os.MkdirAll(filepath.Dir(docPath), 0o755); err != nil {
@@ -429,7 +430,7 @@ func TestHandleHookUnreservesTurnOnStdoutWriteError(t *testing.T) {
 }
 
 func TestHandleHookConcurrentSessionBudgetNeverExceeded(t *testing.T) {
-	stateBase := t.TempDir()
+	stateBase := testutil.TempDir(t)
 	proj := t.TempDir()
 	docA := filepath.Join(proj, "docs", "alpha.md")
 	docB := filepath.Join(proj, "docs", "beta.md")
@@ -516,7 +517,7 @@ func TestHandleHookConcurrentSessionBudgetNeverExceeded(t *testing.T) {
 }
 
 func TestHandleHookSHARevertABANeverEmitsUnrecordedOutput(t *testing.T) {
-	stateBase := t.TempDir()
+	stateBase := testutil.TempDir(t)
 	proj := t.TempDir()
 	docPath := filepath.Join(proj, "docs", "broker.md")
 	if err := os.MkdirAll(filepath.Dir(docPath), 0o755); err != nil {
@@ -623,7 +624,7 @@ func (w *deadlineBlockingWriter) Write(p []byte) (int, error) {
 }
 
 func TestHandleHookBlockedStdoutRespectsWatchdogAndRollsBack(t *testing.T) {
-	stateBase := t.TempDir()
+	stateBase := testutil.TempDir(t)
 	proj := t.TempDir()
 	docPath := filepath.Join(proj, "docs", "broker.md")
 	if err := os.MkdirAll(filepath.Dir(docPath), 0o755); err != nil {

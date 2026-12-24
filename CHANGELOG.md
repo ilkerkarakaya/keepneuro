@@ -2,6 +2,16 @@
 
 All notable changes to KeepNeuro are documented in this file.
 
+## Unreleased · 2.7.0 development
+
+- Concurrent hooks can share one atomic queue write. Inspect `usage.queue_unconfirmed` in `kn status --json` for best-effort delivery diagnostics. See [event delivery](docs/ADAPTERS.md#checking-event-delivery) for limitations.
+- Reduce repeated configuration reads for single-directory projects and avoid resolving memory ownership on ordinary edits. Live ignore rules still apply at query time.
+
+- Review [ingest upgrade guidance](docs/INGEST.md) before using the new skill. Apply v3 protects manual edits and keeps one previous version per changed wiki page. Legacy v2 input remains supported.
+- Automatic rules now require an explicit `Rule:` or `Kural:` prefix. Existing rules remain available. Claude test results require an explicit success signal.
+- Resolve merge conflicts before using managed memory. Check `status --json` or `doctor --json` for stale or unreadable records and incomplete evidence checks.
+- Initialize the project before manual writes. Superseding a Markdown record preserves custom frontmatter and comments. Independent Helm charts have separate service scopes.
+
 ## [2.6.2] - 2026-12-21
 
 ### Added

@@ -12,11 +12,12 @@ import (
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/memory"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 func TestInitSuggestsArchiveDirsWithoutFalsePositives(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	repo := filepath.Join(base, "repo")
 	t.Setenv("KEEPNEURO_STATE_DIR", filepath.Join(base, "state"))
 
@@ -91,7 +92,7 @@ func TestInitSuggestsArchiveDirsWithoutFalsePositives(t *testing.T) {
 }
 
 func TestSetupObsidianGeneratesGraphConfigAndHubExcludedFromIndex(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	repo := filepath.Join(base, "repo")
 	stateDir := filepath.Join(base, "state")
 	t.Setenv("KEEPNEURO_STATE_DIR", stateDir)
@@ -293,7 +294,7 @@ func TestSetupObsidianRejectsSymlinkTarget(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation requires elevated privilege on standard Windows accounts")
 	}
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	repo := filepath.Join(base, "repo")
 	t.Setenv("KEEPNEURO_STATE_DIR", filepath.Join(base, "state"))
 	if err := os.MkdirAll(repo, 0o755); err != nil {

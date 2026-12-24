@@ -14,13 +14,14 @@ import (
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/memory"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 func setupTestProject(t *testing.T, trusted bool) (root, stateDir string, bgCalls *[]string) {
 	t.Helper()
-	root = t.TempDir()
-	stateBase := t.TempDir()
+	root = testutil.TempDir(t)
+	stateBase := testutil.TempDir(t)
 	t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
 
 	for _, dir := range []string{"brain/memory/decisions", "brain/memory/solved", "brain/wiki", "internal/auth"} {
@@ -201,7 +202,7 @@ func TestClaudeFailEditPassStopWritesSolvedRecord(t *testing.T) {
 
 	failPayload := `{"session_id":"cl-e2e","tool_name":"Bash","tool_input":{"command":"go test ./internal/auth -run TestNewTokenBug"},"error":"FAIL TestOtherHelper: assertion failed","cwd":` + mustJSON(t, root) + `}`
 	editPayload := `{"session_id":"cl-e2e","tool_name":"Edit","tool_input":{"file_path":"internal/auth/token.go"},"cwd":` + mustJSON(t, root) + `}`
-	passPayload := `{"session_id":"cl-e2e","tool_name":"Bash","tool_input":{"command":"go test ./internal/auth -run TestNewTokenBug"},"cwd":` + mustJSON(t, root) + `}`
+	passPayload := `{"session_id":"cl-e2e","tool_name":"Bash","tool_input":{"command":"go test ./internal/auth -run TestNewTokenBug"},"tool_response":{"exit_code":0},"cwd":` + mustJSON(t, root) + `}`
 	stopPayload := `{"session_id":"cl-e2e"}`
 
 	var out bytes.Buffer
@@ -298,7 +299,7 @@ func TestHandleHookWatchdogTimeout(t *testing.T) {
 }
 
 func TestPendingEventsBoundedAndSanitizesSecrets(t *testing.T) {
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	var seed strings.Builder
 	for i := 0; i < MaxPendingEvents-2; i++ {
 		seed.WriteString(`{"schema_version":2,"event_type":"post_tool_use","harness":"claude","session_id":"s-cap","timestamp":"2026-01-01T00:00:00Z"}` + "\n")
@@ -337,7 +338,7 @@ func TestPendingEventsBoundedAndSanitizesSecrets(t *testing.T) {
 func TestClaudePostToolUseQueuesEditAndPass(t *testing.T) {
 	root, stateDir, bgCalls := setupTestProject(t, true)
 	editPayload := `{"session_id":"cl-s4","tool_name":"Edit","tool_input":{"file_path":"internal/auth/token.go"},"cwd":` + mustJSON(t, root) + `}`
-	passPayload := `{"session_id":"cl-s4","tool_name":"Bash","tool_input":{"command":"go test ./internal/auth -run TestAuthWorkerRace"},"cwd":` + mustJSON(t, root) + `}`
+	passPayload := `{"session_id":"cl-s4","tool_name":"Bash","tool_input":{"command":"go test ./internal/auth -run TestAuthWorkerRace"},"tool_response":{"exit_code":0},"cwd":` + mustJSON(t, root) + `}`
 	var out bytes.Buffer
 	_ = HandleHook(context.Background(), "claude", "PostToolUse", root, strings.NewReader(editPayload), &out)
 	_ = HandleHook(context.Background(), "claude", "PostToolUse", root, strings.NewReader(passPayload), &out)
@@ -396,7 +397,7 @@ func mustJSON(t *testing.T, v any) string {
 
 func TestConcurrentSyncWorkspaceQueueDurability(t *testing.T) {
 	t.Run("exact_multiset_commit_preserves_concurrently_appended_events", func(t *testing.T) {
-		stateDir := t.TempDir()
+		stateDir := testutil.TempDir(t)
 		ev1 := schema.EventV2{EventType: "post_tool_use", Harness: "claude", SessionID: "s-race", Command: "go test -run TestOne", TestID: "TestOne", TestStatus: "pass", Timestamp: "2026-01-01T00:00:01Z"}
 		ev2 := schema.EventV2{EventType: "post_tool_use", Harness: "claude", SessionID: "s-race", Command: "go test -run TestTwo", TestID: "TestTwo", TestStatus: "pass", Timestamp: "2026-01-01T00:00:02Z"}
 		ev3 := schema.EventV2{EventType: "post_tool_use", Harness: "claude", SessionID: "s-race", Command: "go test -run TestThree", TestID: "TestThree", TestStatus: "pass", Timestamp: "2026-01-01T00:00:03Z"}

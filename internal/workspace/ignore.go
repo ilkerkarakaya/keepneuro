@@ -116,14 +116,7 @@ func NewIgnoreMatcher(root string) (*IgnoreMatcher, error) {
 	// .gitignore files so directories re-included by .brain-ignore (e.g. `!/private/`
 	// overriding `/private/` in .git/info/exclude) are walked and their nested .gitignore loaded
 	// while preserving exact root -> nested -> config.yaml -> .brain-ignore precedence.
-	brainDir, berr := resolveIgnoreBrainDirFromRoot(rh, root)
-	if berr != nil {
-		return nil, berr
-	}
-	if err := m.loadConfigExcludesFromRoot(rh, brainDir); err != nil {
-		return nil, err
-	}
-	if err := m.loadIgnoreFileFromRoot(rh, schema.BrainIgnoreRel(brainDir), "", true); err != nil {
+	if err := m.loadBrainIgnoreFiles(rh, root); err != nil {
 		return nil, err
 	}
 	m.loadNestedGitignores(root)
@@ -296,14 +289,7 @@ func NewIgnoreMatcherForRoot(rootHandle *os.Root, root string, relPaths []string
 			return nil, err
 		}
 	}
-	brainDir, berr := resolveIgnoreBrainDirFromRoot(rootHandle, root)
-	if berr != nil {
-		return nil, berr
-	}
-	if err := m.loadConfigExcludesFromRoot(rootHandle, brainDir); err != nil {
-		return nil, err
-	}
-	if err := m.loadIgnoreFileFromRoot(rootHandle, schema.BrainIgnoreRel(brainDir), "", true); err != nil {
+	if err := m.loadBrainIgnoreFiles(rootHandle, root); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -597,25 +583,50 @@ func hasIgnoreControlUnderRoot(rh *os.Root, dirName string) bool {
 	return false
 }
 
-func (m *IgnoreMatcher) loadConfigExcludesFromRoot(rh *os.Root, brainDir string) error {
-	cfgRel := schema.BrainConfigRel(brainDir)
-	data, ok, err := readSmallFileFromRoot(rh, cfgRel, 64<<10)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", cfgRel, err)
+// Read live exclusions through the directory handle on every search. In
+// the default layout the same bytes also establish the v2 marker. Retain
+// full discovery for dual, legacy, marker-only or unrecognized layouts.
+func readBrainIgnoreConfig(rh *os.Root, root string) (string, []byte, error) {
+	const dir = schema.DefaultBrainDir
+	if _, err := rh.Lstat(schema.LegacyBrainDir); errors.Is(err, os.ErrNotExist) {
+		if _, err := rh.Lstat(dir + "/.keepneuro-v2"); errors.Is(err, os.ErrNotExist) {
+			data, ok, err := readSmallFileFromRoot(rh, schema.BrainConfigRel(dir), 64<<10)
+			if err != nil {
+				return "", nil, err
+			}
+			var top map[string]any
+			if ok && yaml.Unmarshal(data, &top) == nil && schema.IsKeepNeuroConfigMap(top) {
+				return dir, data, nil
+			}
+		}
 	}
-	if !ok {
-		return nil
+	brainDir, err := resolveIgnoreBrainDirFromRoot(rh, root)
+	if err != nil {
+		return "", nil, err
+	}
+	data, _, err := readSmallFileFromRoot(rh, schema.BrainConfigRel(brainDir), 64<<10)
+	return brainDir, data, err
+}
+
+func (m *IgnoreMatcher) loadBrainIgnoreFiles(rh *os.Root, root string) error {
+	brainDir, data, err := readBrainIgnoreConfig(rh, root)
+	if err != nil {
+		return fmt.Errorf("read ignore configuration: %w", err)
 	}
 	var cfg struct {
 		Exclude []string `yaml:"exclude"`
 	}
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return fmt.Errorf("parse %s excludes: %w", cfgRel, err)
+	if len(data) > 0 {
+		if err := yaml.Unmarshal(data, &cfg); err != nil {
+			return fmt.Errorf("parse %s excludes: %w", schema.BrainConfigRel(brainDir), err)
+		}
 	}
-	if len(cfg.Exclude) == 0 {
-		return nil
+	if len(cfg.Exclude) > 0 {
+		if err := m.addTailPatterns("", cfg.Exclude); err != nil {
+			return err
+		}
 	}
-	return m.addTailPatterns("", cfg.Exclude)
+	return m.loadIgnoreFileFromRoot(rh, schema.BrainIgnoreRel(brainDir), "", true)
 }
 
 func (m *IgnoreMatcher) loadGitInfoExclude(root string) error {

@@ -4,7 +4,23 @@ KeepNeuro integrates natively with **Claude Code**, **Codex CLI**, and **Google 
 
 When `kn` is available on `PATH`, `kn init` emits portable project commands (`kn hook <harness> <event> --root .`), or with `--global-hooks` registers user-level hooks (`~/.claude/settings.json`, `$CODEX_HOME/hooks.json`, `~/.gemini/config/hooks.json`) using `--registration global` so `kn hook` automatically resolves the nearest trusted ancestor root (stopping at untrusted `.git` or `.brain/` boundaries, user home, and filesystem roots). Single-source routing (stored in machine-local `<stateBase>/trusted.json` in default `project` mode, or `<stateDir>/hook-sources.json` in `external` mode) selects which registration (`project`, `global`, or `plugin`) delivers output and queues events per harness (and automatically hands Claude routing back to an enabled plugin when `kn deinit --global-hooks --apply` removes global hooks). Note that routing controls delivery rather than preventing the host CLI from spawning registered hook processes. All hooks run under a **250 ms** internal hook deadline (fail-open on timeout), verify machine-local trust + OS file-identity bindings before `sql.Open`, and emit zero stdout (exit `0`) on miss, error, timeout, or `KEEPNEURO_OFF=1`.
 
+## Automatic memory in v2.7
+
+Automatic rule capture requires a line beginning with `Rule:` or `Kural:` and a clear, durable project instruction. For example, `Rule: In this repo always run gofmt before commit.` Existing filters for user role, quoted material, questions, code and secrets still apply. Older unprefixed prompts in the queue no longer become new rules. Existing records stay in place. Manual mode disables automatic capture. Run `kn init` before using `kn remember`.
+
+If `kn doctor` reports a missing automatic memory journal, preserve the current local files and inspect any unexpected changes. After confirming the workspace is yours, run `kn init`, then `kn sync` and `kn doctor`. Pending events can be processed after the repair. Events already lost with a deleted local folder cannot be recovered from a file scan.
+
+### Checking event delivery
+
+Hooks keep up to 1,000 recent events in `pending-events.jsonl`. Under contention, a waiting writer can offer one sanitized event to the current writer using a temporary `.kn-event-*` file in the same state directory. In project mode the file name and event are authenticated together. A writer can include up to 32 offers in one atomic queue replacement. It publishes receipts only after that replacement succeeds. A later sync or write removes abandoned offers after their expiry and a one-second grace period. Expired offers are never replayed.
+
+Use `kn status --json` or `kn doctor --json` to inspect `usage.queue_unconfirmed`. The field is omitted when zero. It counts hook publications that could not be confirmed while local telemetry was available. It contains no command, path, session ID or prompt, and does not affect the recall abstention rate. Compare it before and after a session. A missing receipt can also follow a successful write. The counter is best effort because a process timeout, a locked database or unavailable telemetry can prevent the increment.
+
+If the count increases, run a foreground `kn sync` and check the affected files with `kn recall --strict`. A scan can find file changes. It cannot reconstruct a missing sequence of failed test, edit and passing test. Verify that sequence before saving it manually. Silent hook exit alone does not establish delivery.
+
 ## Claude Code
+
+After a non-test Bash command, the hook queues a shell activity marker without storing the command. A mixed Bash and Edit turn triggers a scan for file changes on Stop. A test needs explicit successful completion to contribute to an automatic solution. Missing output alone, interruption, conflicting exit codes and indications of an active background job cannot establish success.
 
 **Managed files:** `.claude/settings.local.json` by default *(plus `.mcp.json` when `--with-mcp` is passed; both tracked in `ownership.json`)*.
 

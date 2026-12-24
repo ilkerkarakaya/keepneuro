@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
@@ -129,8 +130,8 @@ func TestEvaluateADRCandidateUsesCanonicalLFHash(t *testing.T) {
 
 func TestUndoLastAutoReconcilesCrashPendingIntentAndProtectsUserEdits(t *testing.T) {
 	t.Run("untouched_post_crash_record_reconciled_and_undone", func(t *testing.T) {
-		root := t.TempDir()
-		stateDir := t.TempDir()
+		root := testutil.TempDir(t)
+		stateDir := testutil.TempDir(t)
 		t.Setenv("KEEPNEURO_STATE_DIR", stateDir)
 
 		rec := schema.MemoryRecordV2{
@@ -186,8 +187,8 @@ func TestUndoLastAutoReconcilesCrashPendingIntentAndProtectsUserEdits(t *testing
 	})
 
 	t.Run("post_crash_user_edit_is_never_deleted_by_undo", func(t *testing.T) {
-		root := t.TempDir()
-		stateDir := t.TempDir()
+		root := testutil.TempDir(t)
+		stateDir := testutil.TempDir(t)
 		t.Setenv("KEEPNEURO_STATE_DIR", stateDir)
 
 		rec := schema.MemoryRecordV2{
@@ -244,7 +245,7 @@ func TestUndoLastAutoReconcilesCrashPendingIntentAndProtectsUserEdits(t *testing
 	})
 
 	t.Run("adr_candidate_honors_active_gitignore", func(t *testing.T) {
-		root := t.TempDir()
+		root := testutil.TempDir(t)
 		adrRel := "docs/adr/0002-private.md"
 		adrAbs := filepath.Join(root, filepath.FromSlash(adrRel))
 		if err := os.MkdirAll(filepath.Dir(adrAbs), 0o755); err != nil {

@@ -501,6 +501,8 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 		res.Abstained, res.Reason = true, "no_matches"
 		totalDropped := excludedIgnore + invalidEvHash + missingEvHash + verifySizeLimit + staleEvidence + rejected + skippedDedup
 		switch {
+		case len(verifiedCands) > 0 && budget < minimumEnvelopeBudget(withEnvelope, opts.CompactHeader):
+			res.Reason = "budget_exhausted"
 		case excludedIgnore > 0 && excludedIgnore == totalDropped:
 			res.Reason = "excluded_ignore"
 		case invalidEvHash > 0 && invalidEvHash == totalDropped:
@@ -947,6 +949,15 @@ func verifyFileFresh(root *os.Root, canonRoot, relPath, expectedSHA string, igno
 		return false, false, false
 	}
 	defer f.Close()
+	// A pre-upgrade index can contain conflicted passages with a matching SHA.
+	if schema.IsAnyBrainMemoryPath(relPath) || schema.IsAnyBrainWikiPath(relPath) {
+		data, readErr := io.ReadAll(io.LimitReader(f, maxVerifyFileBytes+1))
+		if readErr != nil || len(data) > maxVerifyFileBytes || extract.HasMergeConflict(data) {
+			return false, false, len(data) > maxVerifyFileBytes
+		}
+		sum := sha256.Sum256(data)
+		return hex.EncodeToString(sum[:]) == expectedSHA, false, false
+	}
 	h := sha256.New()
 	n, err := io.Copy(h, io.LimitReader(f, maxVerifyFileBytes+1))
 	if err != nil {

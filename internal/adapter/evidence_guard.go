@@ -49,10 +49,21 @@ func checkEditedEvidenceGuard(ctx context.Context, h hookCtx, sessionID string, 
 	}
 	normEdited := make([]string, 0, len(editedPaths))
 	seenEdit := make(map[string]bool, len(editedPaths))
+	var brainDir string
 	for _, raw := range editedPaths {
 		p := cleanCanonicalRel(raw)
-		if p == "" || schema.IsBrainPathFor(p, schema.ActiveBrainDirOrDefault(h.canonRoot)) || seenEdit[p] {
+		if p == "" || seenEdit[p] {
 			continue
+		}
+		// Ordinary edits cannot be below either memory directory. Only
+		// resolve ownership for a potential match, once per multi-file edit.
+		if schema.IsAnyBrainPath(p) {
+			if brainDir == "" {
+				brainDir = schema.ActiveBrainDirOrDefault(h.canonRoot)
+			}
+			if schema.IsBrainPathFor(p, brainDir) {
+				continue
+			}
 		}
 		seenEdit[p] = true
 		normEdited = append(normEdited, p)

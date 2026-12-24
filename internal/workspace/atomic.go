@@ -98,10 +98,13 @@ func writeFileAtomicChecked(path string, data []byte, perm fs.FileMode, syncFile
 		return errors.New("target path must not be empty")
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create parent dir: %w", err)
-	}
 	tmp, err := os.CreateTemp(dir, ".kn-tmp-*")
+	if errors.Is(err, os.ErrNotExist) {
+		if mkErr := os.MkdirAll(dir, 0700); mkErr != nil {
+			return fmt.Errorf("create parent dir: %w", mkErr)
+		}
+		tmp, err = os.CreateTemp(dir, ".kn-tmp-*")
+	}
 	if err != nil {
 		return fmt.Errorf("create temp file: %w", err)
 	}
@@ -126,8 +129,12 @@ func writeFileAtomicChecked(path string, data []byte, perm fs.FileMode, syncFile
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp file: %w", err)
 	}
-	if err := os.Chmod(tmpName, perm); err != nil {
-		return fmt.Errorf("chmod temp file: %w", err)
+	// A newly created Windows temp file already has its writable bit set.
+	// Keep explicit permissions for durable files and POSIX umasks.
+	if syncFile || runtime.GOOS != "windows" || perm != 0600 {
+		if err := os.Chmod(tmpName, perm); err != nil {
+			return fmt.Errorf("chmod temp file: %w", err)
+		}
 	}
 	if preRenameCheck != nil {
 		if err := preRenameCheck(); err != nil {
@@ -253,6 +260,11 @@ func isLockStale(lockPath string, staleAge time.Duration) bool {
 	}
 	fi, err := os.Stat(lockPath)
 	if err != nil {
+		return false
+	}
+	// Even a confirmed dead owner gets a grace period. Avoid opening a
+	// freshly created lock in every contender while its owner releases it.
+	if time.Since(fi.ModTime()) < min(staleAge, deadPIDLockGrace) {
 		return false
 	}
 	data, rerr := os.ReadFile(lockPath)

@@ -98,7 +98,7 @@ func handleAntigravityHook(ctx context.Context, h hookCtx, event string, raw []b
 		if isWriteTool(toolName) {
 			if rel := toRelPathFrom(h.canonRoot, cwd, extractToolInputPathField(toolArgs, "Path", "TargetFile", "file_path", "path")); rel != "" {
 				ev.ChangedPaths = []string{rel}
-				_ = QueueEventContext(ctx, h.stateDir, ev)
+				queueHookEvent(ctx, h.stateDir, ev)
 				return nil
 			}
 		}
@@ -123,7 +123,7 @@ func handleAntigravityHook(ctx context.Context, h hookCtx, event string, raw []b
 					ev.TestStatus = "fail"
 					ev.ErrorSummary = extractErrorSummary(errText)
 				}
-				_ = QueueEventContext(ctx, h.stateDir, ev)
+				queueHookEvent(ctx, h.stateDir, ev)
 			}
 		}
 	case "stop":

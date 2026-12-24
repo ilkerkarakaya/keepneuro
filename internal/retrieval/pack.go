@@ -49,6 +49,19 @@ func PackHitsWithQuery(candidates []schema.RecallHitV2, queryTerms []string, bud
 	return PackHitsWithOptions(candidates, queryTerms, budgetTokens, maxHits, skipIDs, withEnvelopeHeader, false, preferDistinctFiles)
 }
 
+const minBodyTokens = 20
+
+func minimumEnvelopeBudget(withHeader, compact bool) int {
+	if !withHeader {
+		return minBodyTokens
+	}
+	h := StrictEnvelopeHeader
+	if compact {
+		h = CompactEnvelopeHeader
+	}
+	return minBodyTokens + EstimateTokens(h) + 2
+}
+
 // PackHitsWithOptions supports selecting the shorter repeat-turn CompactEnvelopeHeader.
 func PackHitsWithOptions(candidates []schema.RecallHitV2, queryTerms []string, budgetTokens, maxHits int, skipIDs map[string]string, withEnvelopeHeader, compactHeader, preferDistinctFiles bool) ([]schema.RecallHitV2, int) {
 	if budgetTokens <= 0 || maxHits <= 0 || len(candidates) == 0 {
@@ -66,12 +79,9 @@ func PackHitsWithOptions(candidates []schema.RecallHitV2, queryTerms []string, b
 	if compactHeader {
 		headerText = CompactEnvelopeHeader
 	}
-	headerReserve := 0
-	if withEnvelopeHeader {
-		headerReserve = EstimateTokens(headerText) + 2
-	}
-	bodyBudget := budgetTokens - headerReserve
-	if bodyBudget < 20 {
+	minBudget := minimumEnvelopeBudget(withEnvelopeHeader, compactHeader)
+	bodyBudget := budgetTokens - minBudget + minBodyTokens
+	if budgetTokens < minBudget {
 		return nil, 0
 	}
 
@@ -750,6 +760,9 @@ func formatHitHeader(h schema.RecallHitV2) string {
 		loc = fmt.Sprintf("%s:L%d-L%d", h.Path, h.LineStart, h.LineEnd)
 	} else if h.Page > 0 {
 		loc = fmt.Sprintf("%s#p%d", h.Path, h.Page)
+	}
+	if schema.IsAnyBrainWikiPath(h.Path) {
+		loc = "summary | " + loc
 	}
 	if !isPathDerivedRecordID(h.RecordID, h.Path) {
 		if safeID := sanitizeHeaderRecordID(h.RecordID); safeID != "" && safeID != loc {

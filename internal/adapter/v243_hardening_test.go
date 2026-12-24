@@ -10,11 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 func TestAntigravityContradictoryRootPayloadsFailClosed(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome := filepath.Join(base, "home")
 	stateBase := filepath.Join(base, "state")
 	repoA := filepath.Join(fakeHome, "work", "repo-a")
@@ -143,7 +144,7 @@ QuartzBeacon listens strictly on loopback port 9417 for local metrics.
 }
 
 func TestInstallGlobalHooksFirstTargetWriteFailureAndScopedRollback(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome := filepath.Join(base, "home")
 	stateBase := filepath.Join(base, "state")
 	repo := filepath.Join(base, "repo")
@@ -251,7 +252,7 @@ func TestReadJSONAndJSONCRejectTrailingGarbageAndDuplicateKeys(t *testing.T) {
 
 func TestOpenCodeJSONCLosslessCommentPreservationInitAndDeinit(t *testing.T) {
 	t.Run("existing_mcp_block_preserves_comments_across_init_reinit_edit_and_deinit", func(t *testing.T) {
-		base := t.TempDir()
+		base := testutil.TempDir(t)
 		repo := filepath.Join(base, "repo")
 		if err := os.MkdirAll(repo, 0o755); err != nil {
 			t.Fatal(err)
@@ -307,7 +308,7 @@ func TestOpenCodeJSONCLosslessCommentPreservationInitAndDeinit(t *testing.T) {
 	})
 
 	t.Run("existing_empty_mcp_with_comment_preserves_mcp_object_on_deinit", func(t *testing.T) {
-		base := t.TempDir()
+		base := testutil.TempDir(t)
 		repo := filepath.Join(base, "repo")
 		if err := os.MkdirAll(repo, 0o755); err != nil {
 			t.Fatal(err)
@@ -342,7 +343,7 @@ func TestOpenCodeJSONCLosslessCommentPreservationInitAndDeinit(t *testing.T) {
 	})
 
 	t.Run("no_initial_mcp_key_preserves_comments_across_init_and_deinit", func(t *testing.T) {
-		base := t.TempDir()
+		base := testutil.TempDir(t)
 		repo := filepath.Join(base, "repo")
 		if err := os.MkdirAll(repo, 0o755); err != nil {
 			t.Fatal(err)
@@ -377,7 +378,7 @@ func TestOpenCodeJSONCLosslessCommentPreservationInitAndDeinit(t *testing.T) {
 }
 
 func TestDeinitRefusesUncommittedIngestTxAndWorktreeExcludeRollbackIsScoped(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	stateBase := filepath.Join(base, "state")
 	mainRepo := filepath.Join(base, "main-repo")
 	wtRepo := filepath.Join(base, "wt-repo")
@@ -470,7 +471,7 @@ func jsonQuote(s string) string {
 }
 
 func TestGlobalHooksReinitAlreadyTrustedUsesCommitToken(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome := filepath.Join(base, "home")
 	stateBase := filepath.Join(base, "state")
 	repo := filepath.Join(fakeHome, "work", "repo")
@@ -581,7 +582,7 @@ func TestGlobalHooksReinitAlreadyTrustedUsesCommitToken(t *testing.T) {
 func TestGitExcludeNoTrailingNewlineRoundTrip(t *testing.T) {
 	for _, removeFirst := range []string{"main", "wt"} {
 		t.Run("remove_"+removeFirst+"_first", func(t *testing.T) {
-			base := t.TempDir()
+			base := testutil.TempDir(t)
 			stateBase := filepath.Join(base, "state")
 			mainRepo := filepath.Join(base, "main-repo")
 			wtRepo := filepath.Join(base, "wt-repo")
@@ -662,7 +663,7 @@ func TestGitExcludeNoTrailingNewlineRoundTrip(t *testing.T) {
 }
 
 func TestLocalInitReconcilesPendingCommittedGlobalHooksTx(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome := filepath.Join(base, "home")
 	stateBase := filepath.Join(base, "state")
 	repo := filepath.Join(fakeHome, "work", "repo")
@@ -726,7 +727,7 @@ func TestLocalInitReconcilesPendingCommittedGlobalHooksTx(t *testing.T) {
 }
 
 func TestImplicitHookRejectsDeclaredWorkspaceMismatchAndWrongTypedPayload(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome := filepath.Join(base, "home")
 	stateBase := filepath.Join(base, "state")
 	repo := filepath.Join(fakeHome, "work", "trusted-parent")
@@ -860,7 +861,7 @@ func TestImplicitHookRejectsDeclaredWorkspaceMismatchAndWrongTypedPayload(t *tes
 }
 
 func TestOpenCodeConcurrentEditNotClobberedByInitRollback(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	repo := filepath.Join(base, "repo")
 	if err := os.MkdirAll(repo, 0o755); err != nil {
 		t.Fatal(err)

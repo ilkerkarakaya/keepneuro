@@ -146,7 +146,11 @@ You don't need to start from an empty repo to get value on day one:
    /kn ingest docs/        # turn specs, PDFs, and design docs into .brain/wiki/ pages
    /kn ingest .            # or distill an existing codebase incrementally
    ```
-   Your host assistant reads the sources and drafts clear summary pages into **`.brain/wiki/`**, while KeepNeuro verifies every cited line or PDF page against the live file before saving. *(Prefer scripted CLI workflows? Run `kn ingest --prepare` → agent JSON → `kn ingest --apply`. Full guide: **[docs/INGEST.md](docs/INGEST.md)**.)*
+   Your assistant drafts **`.brain/wiki/`** summaries. KeepNeuro checks citations against live sources. Review conclusions against the original text before relying on them. See the [ingest guide](docs/INGEST.md) for scripted use and conflicts.
+
+   **Upgrading to v2.7 (in development)** · Automatic rules require explicit intent at the beginning of a line, such as `Rule: In this repo always run gofmt before commit.` or `Kural: Bu projede asla global mutable state ekleme.` Existing rules and manual `kn remember` remain available. Review changes to older wiki pages before replacing them. Use the matching skill and binary together.
+
+   For an isolated test of this branch, follow the [manual pilot guide](docs/PILOT.md). Start with a disposable project copy and record retrieval results before evaluating ingest. The development build still needs latency and sustained event delivery validation.
 
 ---
 

@@ -109,16 +109,16 @@ func handleCodexHook(ctx context.Context, h hookCtx, event string, raw []byte, s
 			}
 			errBlob := strings.TrimSpace(errText + " " + respText)
 			ev.TestID, ev.TestStatus, ev.ErrorSummary = deriveTestID(cmd, errBlob), "fail", extractErrorSummary(errBlob)
-			_ = QueueEventContext(ctx, h.stateDir, ev)
+			queueHookEvent(ctx, h.stateDir, ev)
 			errQuery := strings.TrimSpace(errBlob + "\n" + cmd)
 			turnKey := "codex-err-" + strings.TrimSpace(p.TurnID) + "-" + promptHash(errQuery)[:12]
 			return writeHookAdditionalContext(stdout, "PostToolUse", deliverRecall(ctx, h, sess, turnKey, errQuery, true))
 		}
 		if isShell && hasExit && exitCode == 0 && errText == "" && isTestCommand(cmd) {
 			ev.TestID, ev.TestStatus = deriveTestID(cmd, ""), "pass"
-			_ = QueueEventContext(ctx, h.stateDir, ev)
+			queueHookEvent(ctx, h.stateDir, ev)
 		} else if len(changed) > 0 {
-			_ = QueueEventContext(ctx, h.stateDir, ev)
+			queueHookEvent(ctx, h.stateDir, ev)
 			return writeHookAdditionalContext(stdout, "PostToolUse", checkEditedEvidenceGuard(ctx, h, sess, changed))
 		}
 	case "stop":

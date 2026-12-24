@@ -6,11 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestOpenReadOnlyRejectsSchemaTooNew(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	st, err := Open(stateDir, root)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -28,7 +30,7 @@ func TestOpenReadOnlyRejectsSchemaTooNew(t *testing.T) {
 
 func TestSyncPathsInvalidatesWhenGitInfoExcludeChanges(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	gitInfo := filepath.Join(root, ".git", "info")
 	if err := os.MkdirAll(gitInfo, 0o755); err != nil {
 		t.Fatal(err)

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestValidateEvidencePathsRejectsIgnoredFiles(t *testing.T) {
@@ -37,8 +38,8 @@ func TestValidateEvidencePathsRejectsIgnoredFiles(t *testing.T) {
 }
 
 func TestAutoADRSupersedeAndUndoRestoresPriorActiveADR(t *testing.T) {
-	root := t.TempDir()
-	stateDir := t.TempDir()
+	root := testutil.TempDir(t)
+	stateDir := testutil.TempDir(t)
 	adrPath := filepath.Join(root, "docs", "adr", "0001-storage.md")
 	if err := os.MkdirAll(filepath.Dir(adrPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -99,7 +100,7 @@ func TestAutoADRSupersedeAndUndoRestoresPriorActiveADR(t *testing.T) {
 
 func TestAutoADRCrashRecoveryAndPendingUndoRefusal(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	adrPath := filepath.Join(root, "docs", "adr", "0002-queue.md")
 	if err := os.MkdirAll(filepath.Dir(adrPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -168,9 +169,12 @@ func TestAutoADRCrashRecoveryAndPendingUndoRefusal(t *testing.T) {
 }
 
 func TestExtractRuleCandidateSingleSentenceOnly(t *testing.T) {
-	// Same-line unrelated prefix must NOT leak into rule text.
-	got := ExtractRuleCandidate("Fix the login crash in auth.go. In this repo, always pass context.Context first.")
-	if got != "In this repo, always pass context.Context first." {
+	// A rule must begin a line. Text on a preceding line is not retained.
+	if ExtractRuleCandidate("Fix auth. Rule: In this repo, always pass context.Context first.") != "" {
+		t.Fatal("inline instruction became a rule")
+	}
+	got := ExtractRuleCandidate("Fix the login crash in auth.go.\nRule: In this repo, always pass context.Context first.")
+	if got != "Rule: In this repo, always pass context.Context first." {
 		t.Fatalf("unexpected extracted rule: %q", got)
 	}
 	// Multiple rule sentences in one prompt are ambiguous -> reject.
@@ -197,7 +201,7 @@ func TestExtractRuleCandidateSingleSentenceOnly(t *testing.T) {
 
 func TestAutoADRCrashRecoveryNeverAdoptsUserEditedPostHash(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	adrPath := filepath.Join(root, "docs", "adr", "0003-cache.md")
 	if err := os.MkdirAll(filepath.Dir(adrPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -266,7 +270,7 @@ func TestAutoADRCrashRecoveryNeverAdoptsUserEditedPostHash(t *testing.T) {
 
 func TestSupersedeCheckedAtRefusesConcurrentPreEditAndRuleUndoPreservesPerm(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	cfg := schema.DefaultConfig()
 	cfg.Autonomy = "auto"
 
@@ -289,7 +293,7 @@ func TestSupersedeCheckedAtRefusesConcurrentPreEditAndRuleUndoPreservesPerm(t *t
 	// 2. Auto rule undo preserves existing 0600 permissions on .brain/memory/rules.md (POSIX).
 	res, err := ProcessSessionEvents(root, stateDir, []schema.EventV2{{
 		SessionID: "s-rule", EventType: "user_prompt", MessageRole: "user",
-		Prompt: "In this repo, always validate checksums before swap.",
+		Prompt: "Rule: In this repo, always validate checksums before swap.",
 	}}, cfg)
 	if err != nil || len(res.Written) != 1 {
 		t.Fatalf("auto rule write failed: res=%+v err=%v", res, err)
@@ -316,7 +320,7 @@ func TestSupersedeCheckedAtRefusesConcurrentPreEditAndRuleUndoPreservesPerm(t *t
 
 func TestAutoADRRedactsMarkdownTablePasswordInSummary(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	adrPath := filepath.Join(root, "docs", "adr", "0004-db.md")
 	if err := os.MkdirAll(filepath.Dir(adrPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -344,20 +348,20 @@ func TestAutoADRRedactsMarkdownTablePasswordInSummary(t *testing.T) {
 
 func TestRuleUndoCrashRecoveryDoesNotDeleteEarlierRule(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	cfg := schema.DefaultConfig()
 	cfg.Autonomy = "auto"
 
 	// Commit Rule A and Rule B.
 	if res, err := ProcessSessionEvents(root, stateDir, []schema.EventV2{{
 		SessionID: "s-r1", EventType: "user_prompt", MessageRole: "user",
-		Prompt: "In this repo, always keep RuleAlphaOne intact.",
+		Prompt: "Rule: In this repo, always keep RuleAlphaOne intact.",
 	}}, cfg); err != nil || len(res.Written) != 1 {
 		t.Fatalf("commit rule A: %+v err=%v", res, err)
 	}
 	if res, err := ProcessSessionEvents(root, stateDir, []schema.EventV2{{
 		SessionID: "s-r2", EventType: "user_prompt", MessageRole: "user",
-		Prompt: "In this repo, always verify RuleBetaTwo before merge.",
+		Prompt: "Rule: In this repo, always verify RuleBetaTwo before merge.",
 	}}, cfg); err != nil || len(res.Written) != 1 {
 		t.Fatalf("commit rule B: %+v err=%v", res, err)
 	}
@@ -397,7 +401,7 @@ func TestRuleUndoCrashRecoveryDoesNotDeleteEarlierRule(t *testing.T) {
 	// cleanly instead of treating it as absent and advancing to delete an earlier valid rule.
 	if res, err := ProcessSessionEvents(root, stateDir, []schema.EventV2{{
 		SessionID: "s-r3", EventType: "user_prompt", MessageRole: "user",
-		Prompt: "In this repo, always validate RuleGammaThree on commit.",
+		Prompt: "Rule: In this repo, always validate RuleGammaThree on commit.",
 	}}, cfg); err != nil || len(res.Written) != 1 {
 		t.Fatalf("commit rule C: %+v err=%v", res, err)
 	}
@@ -435,8 +439,8 @@ func TestRuleUndoCrashRecoveryDoesNotDeleteEarlierRule(t *testing.T) {
 }
 
 func TestExecuteDurableUndoValidatesTargetBeforeRestoringPriorADRs(t *testing.T) {
-	root := t.TempDir()
-	stateDir := t.TempDir()
+	root := testutil.TempDir(t)
+	stateDir := testutil.TempDir(t)
 	priorRel := ".brain/memory/decisions/prior-adr.md"
 	newRel := ".brain/memory/decisions/new-adr.md"
 	priorPre := "---\nschema_version: 2\nid: dec-prior\nkind: decision\ntitle: Prior ADR\nstatus: active\nautonomy: auto\n---\nPrior.\n"
@@ -457,11 +461,11 @@ func TestExecuteDurableUndoValidatesTargetBeforeRestoringPriorADRs(t *testing.T)
 		t.Fatal(err)
 	}
 	entry := journalEntry{
-		Kind:          "decision",
-		RecordID:      "dec-new",
-		RelPath:       newRel,
+		Kind:           "decision",
+		RecordID:       "dec-new",
+		RelPath:        newRel,
 		IdempotencyKey: "k-new",
-		ContentSHA256: sha256Hex(newOrig),
+		ContentSHA256:  sha256Hex(newOrig),
 		Superseded: []supersededSnapshot{{
 			RecordID:   "dec-prior",
 			RelPath:    priorRel,
@@ -719,7 +723,7 @@ func TestExecuteDurableUndoValidatesTargetBeforeRestoringPriorADRs(t *testing.T)
 	if err := os.WriteFile(newAbs, []byte(newOrig), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	badStateFile := filepath.Join(t.TempDir(), "not-a-dir")
+	badStateFile := filepath.Join(testutil.TempDir(t), "not-a-dir")
 	if err := os.WriteFile(badStateFile, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -740,8 +744,8 @@ func TestExecuteDurableUndoValidatesTargetBeforeRestoringPriorADRs(t *testing.T)
 	// Sol Tur-21 P1-3: replaying an already-journaled event (e.g. crash between auto-journal commit
 	// and index sync) MUST surface both the written ADR and its superseded prior ADR in res.Touched
 	// even when skipped as duplicate_idempotency_key.
-	replayRoot := t.TempDir()
-	replayState := t.TempDir()
+	replayRoot := testutil.TempDir(t)
+	replayState := testutil.TempDir(t)
 	adrSrc := filepath.Join(replayRoot, "docs", "adr", "0009-retry.md")
 	if err := os.MkdirAll(filepath.Dir(adrSrc), 0o755); err != nil {
 		t.Fatal(err)
@@ -777,8 +781,8 @@ func TestExecuteDurableUndoValidatesTargetBeforeRestoringPriorADRs(t *testing.T)
 
 	// Sol Tur-22 P1-2: auto-journal.json monotonic Revision prevents ABA hash collision when
 	// UndoLastAuto restores Entries/WrittenKeys/SessionCounts to a previous logical state.
-	abaRoot := t.TempDir()
-	abaState := t.TempDir()
+	abaRoot := testutil.TempDir(t)
+	abaState := testutil.TempDir(t)
 	abaADR := filepath.Join(abaRoot, "docs", "adr", "0010-aba.md")
 	if err := os.MkdirAll(filepath.Dir(abaADR), 0o755); err != nil {
 		t.Fatal(err)
@@ -821,7 +825,7 @@ func TestExecuteDurableUndoValidatesTargetBeforeRestoringPriorADRs(t *testing.T)
 
 func TestAutoADRPreservesSourceEvidenceAndRedactsYAMLTitleTable(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(root, "src"), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -120,11 +120,17 @@ func LoadConfigWithLookup(projectRoot string, getenv func(string) string) (Confi
 }
 
 func readConfigYAML(projectRoot string) ([]byte, bool, string, error) {
-	// Reject ambiguous repos that contain BOTH KeepNeuro-managed .brain/ and brain/.
-	dotV2, dotV1, _ := HasKeepNeuroMarker(projectRoot, DefaultBrainDir)
-	legV2, legV1, _ := HasKeepNeuroMarker(projectRoot, LegacyBrainDir)
-	if (dotV2 || dotV1) && (legV2 || legV1) {
-		return nil, false, BrainConfigRel(DefaultBrainDir), ErrAmbiguousBrainDir
+	// Only a dual layout needs marker discovery. In a normal single layout
+	// this avoids opening and parsing the same YAML just to identify its owner.
+	// A symlink or an inconclusive stat still goes through the full checks.
+	if _, err := os.Lstat(filepath.Join(projectRoot, LegacyBrainDir)); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(projectRoot, DefaultBrainDir)); !errors.Is(err, os.ErrNotExist) {
+			dotV2, dotV1, _ := HasKeepNeuroMarker(projectRoot, DefaultBrainDir)
+			legV2, legV1, _ := HasKeepNeuroMarker(projectRoot, LegacyBrainDir)
+			if (dotV2 || dotV1) && (legV2 || legV1) {
+				return nil, false, BrainConfigRel(DefaultBrainDir), ErrAmbiguousBrainDir
+			}
+		}
 	}
 
 	for _, dirName := range []string{DefaultBrainDir, LegacyBrainDir} {

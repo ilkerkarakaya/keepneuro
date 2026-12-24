@@ -56,7 +56,7 @@ func handleClaudeHook(ctx context.Context, h hookCtx, event string, raw []byte, 
 			}
 			if len(changed) > 0 {
 				ev.ChangedPaths = changed
-				_ = QueueEventContext(ctx, h.stateDir, ev)
+				queueHookEvent(ctx, h.stateDir, ev)
 				return writeHookAdditionalContext(stdout, "PostToolUse", checkEditedEvidenceGuard(ctx, h, sess, ev.ChangedPaths))
 			}
 		} else if strings.EqualFold(strings.TrimSpace(p.ToolName), "bash") {
@@ -66,8 +66,11 @@ func handleClaudeHook(ctx context.Context, h hookCtx, event string, raw []byte, 
 				hasExplicitTopZero := p.ExitCode != nil && *p.ExitCode == 0
 				if !p.IsInterrupt && strings.TrimSpace(p.Error) == "" && (p.ExitCode == nil || *p.ExitCode == 0) && isClaudeBashResponseCleanPass(p.ToolResponse, hasExplicitTopZero) {
 					ev.Command, ev.TestID, ev.TestStatus = cmd, deriveTestID(cmd, ""), "pass"
-					_ = QueueEventContext(ctx, h.stateDir, ev)
+					queueHookEvent(ctx, h.stateDir, ev)
 				}
+			} else {
+				// Mixed Bash + Edit turns require a scan. Do not store shell input.
+				queueHookEvent(ctx, h.stateDir, ev)
 			}
 		}
 	case "posttoolusefailure":
@@ -80,7 +83,7 @@ func handleClaudeHook(ctx context.Context, h hookCtx, event string, raw []byte, 
 		} else if parsed, ok := parseExitCodeFromText(p.Error); ok && parsed != 0 {
 			code = parsed
 		}
-		_ = QueueEventContext(ctx, h.stateDir, schema.EventV2{
+		queueHookEvent(ctx, h.stateDir, schema.EventV2{
 			EventType: "post_tool_use_failure", Harness: "claude", SessionID: sess, TurnID: strings.TrimSpace(p.TurnID),
 			ToolName: p.ToolName, Command: cmd, Cwd: cwd, ExitCode: code,
 			TestID: deriveTestID(cmd, p.Error), TestStatus: "fail", ErrorSummary: extractErrorSummary(p.Error),
@@ -95,21 +98,21 @@ func handleClaudeHook(ctx context.Context, h hookCtx, event string, raw []byte, 
 	return nil
 }
 
-// isClaudeBashResponseCleanPass returns true ONLY when tool_response is omitted (PostToolUse
-// success event without response body) OR tool_response is explicit null WITH verified top-level
-// exit_code==0 OR parses as a clean JSON object carrying an explicit valid zero exit code /
-// success status with no error/interrupted/failure indicators.
+// A missing or null response requires an explicit top-level zero exit code.
+// Otherwise require an explicit success signal and reject conflicting details.
 func isClaudeBashResponseCleanPass(raw json.RawMessage, hasExplicitTopZero bool) bool {
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return true
-	}
-	if bytes.Equal(trimmed, []byte("null")) {
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return hasExplicitTopZero
 	}
 	var obj map[string]any
 	if err := json.Unmarshal(trimmed, &obj); err != nil || obj == nil {
 		return false
+	}
+	for _, key := range []string{"backgroundTaskId", "backgroundOutputPath", "backgroundCwdHint", "background_task_id"} {
+		if v, ok := obj[key]; ok && v != nil {
+			return false
+		}
 	}
 	for _, bKey := range []string{"interrupted", "is_error", "isError"} {
 		if v, ok := obj[bKey]; ok {

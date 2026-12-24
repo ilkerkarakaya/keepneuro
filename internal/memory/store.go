@@ -363,6 +363,8 @@ func LoadRecords(projectRoot string) ([]StoredRecord, error) {
 			}
 			if raw, rerr := os.ReadFile(abs); rerr != nil {
 				return nil, rerr
+			} else if extract.HasMergeConflict(raw) {
+				continue
 			} else if rec, body, perr := parseFrontmatterRecord(raw); perr == nil {
 				out = append(out, StoredRecord{rel, rec, body})
 			}
@@ -372,6 +374,9 @@ func LoadRecords(projectRoot string) ([]StoredRecord, error) {
 	if matcher.EnsurePath(rulesRel) == nil && !matcher.Match(rulesRel, false) {
 		if abs, err := safeMemoryPath(canonRoot, rulesRel); err == nil {
 			if raw, rerr := readFileRetry(abs); rerr == nil {
+				if extract.HasMergeConflict(raw) {
+					return out, nil
+				}
 				for _, b := range parseRuleBlocks(string(raw)) {
 					out = append(out, StoredRecord{rulesRel, b.rec, b.body})
 				}
@@ -542,7 +547,7 @@ func removeRecordFileLocked(projectRoot, relPath, expectedContentSHA string) err
 	if _, serr := safeMemoryPath(projectRoot, relPath); serr != nil {
 		return serr
 	}
-	quarantine := filepath.Join(filepath.Dir(abs), fmt.Sprintf(".kn-rb-%d-%s.tmp", os.Getpid(), sha256Hex(abs+"\x00"+time.Now().UTC().Format(time.RFC3339Nano))[:10]))
+	quarantine := filepath.Join(filepath.Dir(abs), fmt.Sprintf(".kn-rb-%d-%s.tmp", os.Getpid(), sha256Hex(abs + "\x00" + time.Now().UTC().Format(time.RFC3339Nano))[:10]))
 	if renErr := os.Rename(abs, quarantine); renErr != nil {
 		if errors.Is(renErr, os.ErrNotExist) {
 			return nil
@@ -603,12 +608,17 @@ func writeRuleRecordWithDigest(projectRoot string, rec schema.MemoryRecordV2, bo
 		if err != nil {
 			return err
 		}
-		var existing string
+		var existing, preHash string
 		if raw, rerr := os.ReadFile(abs); rerr == nil {
+			records, verifyErr := InspectRecords(rulesRel, raw)
+			if verifyErr != nil {
+				return fmt.Errorf("repair rules.md before adding rules: %w", verifyErr)
+			}
 			existing = string(raw)
-			for _, b := range parseRuleBlocks(existing) {
-				if rec.IdempotencyKey != "" && b.rec.IdempotencyKey == rec.IdempotencyKey {
-					outRel, outID, outSHA, created = rulesRel, b.rec.ID, "", false
+			preHash = sha256Hex(existing)
+			for _, prior := range records {
+				if rec.IdempotencyKey != "" && prior.IdempotencyKey == rec.IdempotencyKey {
+					outRel, outID, outSHA, created = rulesRel, prior.ID, "", false
 					return nil
 				}
 			}
@@ -623,13 +633,28 @@ func writeRuleRecordWithDigest(projectRoot string, rec schema.MemoryRecordV2, bo
 		if strings.TrimSpace(existing) != "" {
 			next = strings.TrimRight(existing, "\r\n") + "\n\n" + block + "\n"
 		}
-		if err := workspace.WriteFileAtomic(abs, []byte(next), existingFilePerm(abs)); err != nil {
+		if err := publishMemoryEdit(projectRoot, rulesRel, []byte(next), existingFilePerm(abs), preHash); err != nil {
 			return err
 		}
 		outRel, outID, outSHA, created = rulesRel, rec.ID, sha256Hex(block), true
 		return nil
 	})
 	return outRel, outID, outSHA, created, err
+}
+
+// An editor may change the file while a memory operation holds its own lock.
+// Check the exact bytes again at publication, including comments and CRLF.
+func publishMemoryEdit(projectRoot, rel string, data []byte, perm os.FileMode, preHash string) error {
+	canon, err := workspace.ResolveRoot(projectRoot)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(canon)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return workspace.WriteFileAtomicInRoot(root, canon, rel, data, perm, preHash == "", preHash)
 }
 
 func existingFilePerm(abs string) os.FileMode {
@@ -845,6 +870,34 @@ func splitFrontmatter(raw []byte) ([]byte, []byte, bool) {
 		pos = nextPos
 	}
 	return nil, nil, false
+}
+
+// InspectRecords decodes a single managed Markdown file without reading or
+// writing state. Unstructured wiki notes are not counted as memory records.
+func InspectRecords(rel string, raw []byte) ([]schema.MemoryRecordV2, error) {
+	if extract.HasMergeConflict(raw) {
+		return nil, errors.New("unresolved merge conflict")
+	}
+	if schema.IsAnyBrainRulesPath(rel) {
+		content := string(raw)
+		blocks := parseRuleBlocks(content)
+		if len(blocks) != strings.Count(content, "<!-- kn-rule:start ") || len(blocks) != strings.Count(content, "<!-- kn-rule:end -->") {
+			return nil, errors.New("malformed rule block")
+		}
+		out := make([]schema.MemoryRecordV2, 0, len(blocks))
+		for _, b := range blocks {
+			out = append(out, b.rec)
+		}
+		return out, nil
+	}
+	if !startsWithFrontmatterOpen(raw) {
+		return nil, nil
+	}
+	rec, _, err := parseFrontmatterRecord(raw)
+	if err != nil {
+		return nil, err
+	}
+	return []schema.MemoryRecordV2{rec}, nil
 }
 
 func parseFrontmatterRecord(raw []byte) (schema.MemoryRecordV2, string, error) {

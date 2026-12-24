@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestUsageStoreConcurrentSessionCapAndDedup(t *testing.T) {
@@ -714,7 +715,7 @@ func TestUsageStoreRecentDeliveriesSanitizationAndLegacyMigration(t *testing.T) 
 
 func TestUsageStoreReserveWithOverheadAtomicCapAndRecordIDSanitization(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(t.TempDir())
+	store, err := Open(testutil.TempDir(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

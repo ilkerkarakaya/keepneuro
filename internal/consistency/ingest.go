@@ -505,10 +505,11 @@ type ingestTxEntry struct {
 }
 
 type ingestTxRecord struct {
-	SchemaVersion int             `json:"schema_version"`
-	ProjectRoot   string          `json:"project_root"`
-	Committed     bool            `json:"committed"`
-	Entries       []ingestTxEntry `json:"entries"`
+	RetainPrevious bool            `json:"retain_previous,omitempty"`
+	SchemaVersion  int             `json:"schema_version"`
+	ProjectRoot    string          `json:"project_root"`
+	Committed      bool            `json:"committed"`
+	Entries        []ingestTxEntry `json:"entries"`
 }
 
 var ingestRemoveTxFn = os.Remove
@@ -708,6 +709,9 @@ func ValidateIngestTxForDeinit(canonRoot, stateDir string) error {
 	if !tx.Committed {
 		return fmt.Errorf("refusing deinit --apply while uncommitted ingest recovery journal exists at %q (run kn ingest --apply or inspect wiki dir first)", txPath)
 	}
+	if tx.RetainPrevious {
+		return errors.New("pending wiki backup finalization: run kn sync before deinit")
+	}
 	return nil
 }
 
@@ -723,8 +727,12 @@ func recoverInterruptedIngestTx(resolvedRoot, stateDir string) error {
 		return nil
 	}
 	if tx.Committed {
-		_ = ingestRemoveTxFn(txPath)
-		_ = os.RemoveAll(filepath.Join(stateDir, ingestBackupsDir))
+		if err := finishWikiCommit(stateDir, txPath, tx); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(txPath); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("previous committed wiki journal could not be removed")
+		}
 		return nil
 	}
 	brainDir, berr := schema.ResolveBrainDir(resolvedRoot)
@@ -759,9 +767,8 @@ func recoverInterruptedIngestTx(resolvedRoot, stateDir string) error {
 			continue
 		}
 		if e.Existed {
-			bakPath := filepath.Join(stateDir, ingestBackupsDir, e.PreHash+".bak")
-			bak, berr := os.ReadFile(bakPath)
-			if berr != nil || sha256HexBytes(bak) != e.PreHash {
+			bak, berr := readPrevious(stateDir, e.PreHash)
+			if berr != nil {
 				ioErr = true
 				errs = append(errs, fmt.Errorf("ingest recovery backup missing for %q", normRel))
 				continue
@@ -865,6 +872,15 @@ func ApplyIngestBatchLockedDetailed(projectRoot, stateDir string, payload []byte
 // project lifecycle.lock (for example, `kn ingest --apply` keeping lifecycle.lock held across
 // both wiki file publication and incremental index verification against concurrent `deinit`).
 func ApplyIngestBatchPreLockedDetailed(projectRoot, stateDir string, payload []byte) ([]AppliedIngestTarget, error) {
+	return ApplyIngestWithReplacement(projectRoot, stateDir, payload, "")
+}
+
+// ApplyIngestWithReplacement requires the same lifecycle lock as
+// ApplyIngestBatchPreLockedDetailed. replace is an explicit CLI-only choice.
+func ApplyIngestWithReplacement(projectRoot, stateDir string, payload []byte, replace string) ([]AppliedIngestTarget, error) {
+	if replace != "" && (stateDir == "" || hasTraversalSegment(filepath.ToSlash(replace)) || cleanSlash(replace) != filepath.ToSlash(replace)) {
+		return nil, errors.New("invalid replacement path")
+	}
 	if len(payload) == 0 {
 		return nil, errors.New("empty ingest payload")
 	}
@@ -896,23 +912,40 @@ func ApplyIngestBatchPreLockedDetailed(projectRoot, stateDir string, payload []b
 		}
 	}
 
-	if len(probe.Items) == 0 || string(probe.Items) == "null" {
-		target, err := ApplyIngestResultDetailed(resolvedRoot, payload)
-		if err != nil {
-			return nil, err
-		}
-		return []AppliedIngestTarget{target}, nil
-	}
-
 	var batch IngestBatchApplyPayload
-	if err := json.Unmarshal(payload, &batch); err != nil || batch.SchemaVersion != schema.SchemaVersion {
-		return nil, fmt.Errorf("invalid batch ingest payload (schema=%d, err=%v)", batch.SchemaVersion, err)
+	if len(probe.Items) == 0 {
+		var item IngestApplyPayload
+		if err := json.Unmarshal(payload, &item); err != nil {
+			return nil, fmt.Errorf("invalid ingest item: %w", err)
+		}
+		batch.SchemaVersion = item.SchemaVersion
+		batch.Items = []IngestApplyPayload{item}
+	} else if err := json.Unmarshal(payload, &batch); err != nil {
+		return nil, fmt.Errorf("invalid batch ingest payload: %w", err)
+	}
+	if batch.SchemaVersion != schema.SchemaVersion && batch.SchemaVersion != IngestApplyVersion {
+		return nil, fmt.Errorf("unsupported ingest schema_version %d", batch.SchemaVersion)
 	}
 	if len(batch.Items) == 0 {
 		return nil, errors.New("batch ingest payload requires at least one item")
 	}
 	if len(batch.Items) > maxIngestBatchItems {
 		return nil, fmt.Errorf("batch ingest payload exceeds %d-item limit", maxIngestBatchItems)
+	}
+	// An omitted v3 item version inherits its envelope. An explicit zero
+	// or null is ambiguous. Preserve legacy v2 writers that serialized zero.
+	if batch.SchemaVersion == IngestApplyVersion && len(probe.Items) > 0 {
+		var versions []struct {
+			Version json.RawMessage `json:"schema_version"`
+		}
+		if err := json.Unmarshal(probe.Items, &versions); err != nil || len(versions) != len(batch.Items) {
+			return nil, errors.New("invalid batch item versions")
+		}
+		for i, item := range versions {
+			if len(item.Version) != 0 && batch.Items[i].SchemaVersion != batch.SchemaVersion {
+				return nil, fmt.Errorf("item[%d]: version must match batch schema_version", i)
+			}
+		}
 	}
 
 	brainDir, berr := schema.ResolveBrainDir(resolvedRoot)
@@ -954,7 +987,7 @@ func ApplyIngestBatchPreLockedDetailed(projectRoot, stateDir string, payload []b
 	seenDirs := map[string]bool{}
 
 	for idx, in := range batch.Items {
-		if in.SchemaVersion != 0 && in.SchemaVersion != schema.SchemaVersion {
+		if in.SchemaVersion != 0 && in.SchemaVersion != batch.SchemaVersion {
 			return nil, fmt.Errorf("item[%d]: invalid schema_version %d", idx, in.SchemaVersion)
 		}
 		if len(in.Evidence) == 0 {
@@ -1018,26 +1051,31 @@ func ApplyIngestBatchPreLockedDetailed(projectRoot, stateDir string, payload []b
 			return nil, fmt.Errorf("item[%d]: marshal frontmatter: %w", idx, err)
 		}
 		doc := []byte(fmt.Sprintf("---\n%s---\n\n# %s\n\n%s\n", string(fm), strings.TrimSpace(in.Title), strings.TrimSpace(in.Body)))
+		doc = sealWiki(doc)
 		plans = append(plans, plannedWrite{normRel: normTarget, targetAbs: targetAbs, doc: doc, postHash: sha256HexBytes(doc)})
 	}
 
 	// Phase 2: Capture all pre-images up front and persist durable recovery intent (when stateDir set)
 	// BEFORE writing a single wiki file.
 	type writtenSnap struct {
-		rel      string
-		abs      string
-		existed  bool
-		raw      []byte
-		preHash  string
-		postHash string
-		perm     os.FileMode
+		unchanged bool
+		rel       string
+		abs       string
+		existed   bool
+		raw       []byte
+		preHash   string
+		postHash  string
+		perm      os.FileMode
 	}
 	preSnaps := make([]writtenSnap, len(plans))
+	matchReplace := replace == ""
+	var conflicts []string
 	tx := ingestTxRecord{
-		SchemaVersion: schema.SchemaVersion,
-		ProjectRoot:   resolvedRoot,
-		Committed:     false,
-		Entries:       make([]ingestTxEntry, 0, len(plans)),
+		RetainPrevious: true,
+		SchemaVersion:  schema.SchemaVersion,
+		ProjectRoot:    resolvedRoot,
+		Committed:      false,
+		Entries:        make([]ingestTxEntry, 0, len(plans)),
 	}
 	for i, p := range plans {
 		snap := writtenSnap{rel: p.normRel, abs: p.targetAbs, postHash: p.postHash, perm: 0o644}
@@ -1057,14 +1095,23 @@ func ApplyIngestBatchPreLockedDetailed(projectRoot, stateDir string, payload []b
 			if preFI != nil && preFI.Mode().Perm() != 0 {
 				snap.perm = preFI.Mode().Perm()
 			}
-			if strings.TrimSpace(stateDir) != "" {
-				bakPath := filepath.Join(stateDir, ingestBackupsDir, snap.preHash+".bak")
-				if berr := workspace.WriteFileAtomic(bakPath, raw, 0o600); berr != nil {
-					return nil, fmt.Errorf("persist ingest backup: %w", berr)
-				}
-			}
 		} else if !errors.Is(preErr, os.ErrNotExist) {
 			return nil, preErr
+		}
+		allowed := replace != "" && p.normRel == filepath.ToSlash(replace)
+		matchReplace = matchReplace || allowed
+		decision, derr := planWikiWrite(snap.raw, p.doc, snap.existed, allowed)
+		if errors.Is(derr, errWikiConflict) {
+			conflicts = append(conflicts, p.normRel)
+			continue
+		}
+		if derr != nil {
+			return nil, fmt.Errorf("wiki target %q: %w", p.normRel, derr)
+		}
+		if decision == unchangedWiki {
+			snap.unchanged = true
+			preSnaps[i] = snap
+			continue
 		}
 		preSnaps[i] = snap
 		tx.Entries = append(tx.Entries, ingestTxEntry{
@@ -1074,6 +1121,12 @@ func ApplyIngestBatchPreLockedDetailed(projectRoot, stateDir string, payload []b
 			PostHash:  snap.postHash,
 			Perm:      uint32(snap.perm),
 		})
+	}
+	if !matchReplace {
+		return nil, errors.New("--replace must identify one existing payload target")
+	}
+	if len(conflicts) > 0 {
+		return nil, fmt.Errorf("%w: review changes before replacing %q", errWikiConflict, conflicts)
 	}
 	txPath := ""
 	saveIngestTx := func() error {
@@ -1086,9 +1139,35 @@ func ApplyIngestBatchPreLockedDetailed(projectRoot, stateDir string, payload []b
 		}
 		return workspace.WriteFileAtomic(txPath, append(txBytes, '\n'), 0o600)
 	}
-	if strings.TrimSpace(stateDir) != "" {
+	if strings.TrimSpace(stateDir) != "" && len(tx.Entries) > 0 {
+		var staged []string
+		discardStaged := func() {
+			// No recovery journal yet. Only discard files this attempt staged.
+			if len(staged) == 0 {
+				return
+			}
+			dir := filepath.Join(stateDir, ingestBackupsDir)
+			if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+				return
+			}
+			for _, name := range staged {
+				_ = os.Remove(filepath.Join(dir, name))
+			}
+			_ = os.Remove(dir)
+		}
+		for _, snap := range preSnaps {
+			if !snap.existed || snap.unchanged {
+				continue
+			}
+			if err := stagePrevious(stateDir, snap.rel, snap.preHash, snap.raw); err != nil {
+				discardStaged()
+				return nil, fmt.Errorf("persist ingest backup: %w", err)
+			}
+			staged = append(staged, snap.preHash+".bak")
+		}
 		txPath = filepath.Join(stateDir, ingestTxFile)
 		if werr := saveIngestTx(); werr != nil {
+			discardStaged()
 			return nil, fmt.Errorf("persist ingest recovery tx: %w", werr)
 		}
 	}
@@ -1148,6 +1227,10 @@ func ApplyIngestBatchPreLockedDetailed(projectRoot, stateDir string, payload []b
 	targets := make([]AppliedIngestTarget, 0, len(plans))
 	for i, p := range plans {
 		snap := preSnaps[i]
+		if snap.unchanged {
+			targets = append(targets, AppliedIngestTarget{AbsPath: p.targetAbs, RelPath: p.normRel, SHA256: snap.preHash})
+			continue
+		}
 		if ingestBeforeWriteHookFn != nil {
 			if herr := ingestBeforeWriteHookFn(p.targetAbs, p.doc, snap.perm); herr != nil {
 				return nil, rollback(herr)
@@ -1173,8 +1256,9 @@ func ApplyIngestBatchPreLockedDetailed(projectRoot, stateDir string, payload []b
 			tx.Committed = false
 			return nil, rollback(fmt.Errorf("mark ingest tx committed: %w", cerr))
 		}
-		_ = ingestRemoveTxFn(txPath)
-		_ = os.RemoveAll(filepath.Join(stateDir, ingestBackupsDir))
+		if err := finishWikiCommit(stateDir, txPath, &tx); err != nil {
+			return nil, fmt.Errorf("wiki committed, backup finalization pending (preserve metadata and run kn sync): %w", err)
+		}
 	}
 	return targets, nil
 }

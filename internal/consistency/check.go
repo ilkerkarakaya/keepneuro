@@ -214,7 +214,7 @@ func monorepoServiceRoot(relPath string) string {
 		return ""
 	}
 	switch strings.ToLower(parts[0]) {
-	case "services", "apps", "packages", "cmd", "modules", "crates", "libs":
+	case "services", "apps", "packages", "cmd", "modules", "crates", "libs", "charts":
 		return strings.ToLower(parts[0] + "/" + parts[1])
 	}
 	return ""

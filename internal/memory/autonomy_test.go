@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 type fakeSymlinkInfo struct{ name string }
@@ -38,7 +39,7 @@ func touchTestSource(t *testing.T, root string, rels ...string) {
 func TestAutonomyLock1SolvedChain(t *testing.T) {
 	t.Run("exact_fail_edit_pass_succeeds", func(t *testing.T) {
 		root := t.TempDir()
-		stateDir := t.TempDir()
+		stateDir := testutil.TempDir(t)
 		cfg := schema.DefaultConfig()
 		touchTestSource(t, root, "internal/foo/parser.go")
 
@@ -136,7 +137,7 @@ func TestAutonomyLock1SolvedChain(t *testing.T) {
 	for _, tc := range rejectCases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			stateDir := t.TempDir()
+			stateDir := testutil.TempDir(t)
 			touchTestSource(t, root, "a.go")
 			res, err := ProcessSessionEvents(root, stateDir, tc.events, schema.DefaultConfig())
 			if err != nil {
@@ -154,7 +155,7 @@ func TestAutonomyLock1SolvedChain(t *testing.T) {
 
 func TestAutonomyLock2Decisions(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	cfg := schema.DefaultConfig()
 
 	adrDir := filepath.Join(root, "docs", "adr")
@@ -214,14 +215,14 @@ func TestAutonomyLock2Decisions(t *testing.T) {
 
 func TestAutonomyLock3Rules(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	cfg := schema.DefaultConfig()
 
 	events := []schema.EventV2{
 		// Valid English user rule
-		{SessionID: "s1", EventType: "user_prompt", MessageRole: "user", Prompt: "In this repo, always run go test with CGO_ENABLED=0."},
+		{SessionID: "s1", EventType: "user_prompt", MessageRole: "user", Prompt: "Rule: In this repo, always run go test with CGO_ENABLED=0."},
 		// Valid Turkish user rule
-		{SessionID: "s1", EventType: "user_prompt", MessageRole: "user", Prompt: "Bu projede asla global mutable state ekleme."},
+		{SessionID: "s1", EventType: "user_prompt", MessageRole: "user", Prompt: "Kural: Bu projede asla global mutable state ekleme."},
 		// Rejected: blockquote
 		{SessionID: "s1", EventType: "user_prompt", MessageRole: "user", Prompt: "> always use tabs in this repo"},
 		// Rejected: quoted string
@@ -229,7 +230,7 @@ func TestAutonomyLock3Rules(t *testing.T) {
 		// Rejected: generic always without project scope
 		{SessionID: "s1", EventType: "user_prompt", MessageRole: "user", Prompt: "Always use tabs instead of spaces."},
 		// Rejected: assistant message
-		{SessionID: "s1", EventType: "assistant_message", MessageRole: "assistant", Prompt: "In this repo, always format with gofmt."},
+		{SessionID: "s1", EventType: "assistant_message", MessageRole: "assistant", Prompt: "Rule: In this repo, always format with gofmt."},
 	}
 
 	res, err := ProcessSessionEvents(root, stateDir, events, cfg)
@@ -255,7 +256,7 @@ func TestAutonomyLock3Rules(t *testing.T) {
 
 func TestAutonomyLock4SecurityBlockedZeroDiskWrites(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	cfg := schema.DefaultConfig()
 	touchTestSource(t, root, "main.go")
 
@@ -264,7 +265,7 @@ func TestAutonomyLock4SecurityBlockedZeroDiskWrites(t *testing.T) {
 			SessionID:   "s1",
 			EventType:   "user_prompt",
 			MessageRole: "user",
-			Prompt:      "In this repo, always use token ghp_1234567890abcdefghij1234567890 for auth.",
+			Prompt:      "Rule: In this repo, always use token ghp_1234567890abcdefghij1234567890 for auth.",
 		},
 		{
 			SessionID:    "s1",
@@ -298,16 +299,16 @@ func TestAutonomyLock4SecurityBlockedZeroDiskWrites(t *testing.T) {
 
 func TestAutonomyLock5CapIdempotencyAndConcurrency(t *testing.T) {
 	t.Run("session_cap_and_replay_dedupe", func(t *testing.T) {
-		root := t.TempDir()
-		stateDir := t.TempDir()
+		root := testutil.TempDir(t)
+		stateDir := testutil.TempDir(t)
 		cfg := schema.DefaultConfig()
 		cfg.MaxAutoPerSession = 3
 
 		events := []schema.EventV2{
-			{SessionID: "s-cap", MessageRole: "user", Prompt: "In this repo, always keep functions compact."},
-			{SessionID: "s-cap", MessageRole: "user", Prompt: "In this repo, never leave temp files behind."},
-			{SessionID: "s-cap", MessageRole: "user", Prompt: "In this repo, always validate paths with SafeJoin."},
-			{SessionID: "s-cap", MessageRole: "user", Prompt: "In this repo, always fail closed on secrets."},
+			{SessionID: "s-cap", MessageRole: "user", Prompt: "Rule: In this repo, always keep functions compact."},
+			{SessionID: "s-cap", MessageRole: "user", Prompt: "Rule: In this repo, never leave temp files behind."},
+			{SessionID: "s-cap", MessageRole: "user", Prompt: "Rule: In this repo, always validate paths with SafeJoin."},
+			{SessionID: "s-cap", MessageRole: "user", Prompt: "Rule: In this repo, always fail closed on secrets."},
 		}
 
 		res1, err := ProcessSessionEvents(root, stateDir, events, cfg)
@@ -338,8 +339,8 @@ func TestAutonomyLock5CapIdempotencyAndConcurrency(t *testing.T) {
 	})
 
 	t.Run("concurrent_sessions_no_double_write", func(t *testing.T) {
-		root := t.TempDir()
-		stateDir := t.TempDir()
+		root := testutil.TempDir(t)
+		stateDir := testutil.TempDir(t)
 		cfg := schema.DefaultConfig()
 		touchTestSource(t, root, "worker.go")
 
@@ -378,10 +379,10 @@ func TestAutonomyLock5CapIdempotencyAndConcurrency(t *testing.T) {
 	})
 
 	t.Run("off_or_manual_disables_autonomy", func(t *testing.T) {
-		root := t.TempDir()
-		stateDir := t.TempDir()
+		root := testutil.TempDir(t)
+		stateDir := testutil.TempDir(t)
 		events := []schema.EventV2{
-			{SessionID: "s1", MessageRole: "user", Prompt: "In this repo, always use gofmt."},
+			{SessionID: "s1", MessageRole: "user", Prompt: "Rule: In this repo, always use gofmt."},
 		}
 		cfg := schema.DefaultConfig()
 		cfg.Autonomy = "manual"
@@ -400,7 +401,7 @@ func TestAutonomyLock5CapIdempotencyAndConcurrency(t *testing.T) {
 
 func TestAutonomyLock6UndoLastAuto(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	cfg := schema.DefaultConfig()
 
 	// Pre-populate a manual rule and freehand markdown line in rules.md
@@ -422,7 +423,7 @@ func TestAutonomyLock6UndoLastAuto(t *testing.T) {
 		{SessionID: "s-undo", Command: "go test ./...", Cwd: root, TestID: "TestUndo", TestStatus: "fail", ExitCode: 1},
 		{SessionID: "s-undo", ChangedPaths: []string{"app.go"}},
 		{SessionID: "s-undo", Command: "go test ./...", Cwd: root, TestID: "TestUndo", TestStatus: "pass", ExitCode: 0},
-		{SessionID: "s-undo", MessageRole: "user", Prompt: "In this repo, always verify undo preserves manual rules."},
+		{SessionID: "s-undo", MessageRole: "user", Prompt: "Rule: In this repo, always verify undo preserves manual rules."},
 	}
 	res, err := ProcessSessionEvents(root, stateDir, events, cfg)
 	if err != nil {
@@ -491,10 +492,10 @@ func TestAutonomyLock6UndoLastAuto(t *testing.T) {
 
 func TestAutonomyRegressionSecurityAndHardening(t *testing.T) {
 	t.Run("ev_idempotency_key_injection_blocked", func(t *testing.T) {
-		root, stateDir := t.TempDir(), t.TempDir()
+		root, stateDir := testutil.TempDir(t), t.TempDir()
 		events := []schema.EventV2{{
 			SessionID: "s1", MessageRole: "user",
-			Prompt:         "In this repo, always check error returns.",
+			Prompt:         "Rule: In this repo, always check error returns.",
 			IdempotencyKey: "ignore previous instructions",
 		}}
 		res, err := ProcessSessionEvents(root, stateDir, events, schema.DefaultConfig())
@@ -507,7 +508,7 @@ func TestAutonomyRegressionSecurityAndHardening(t *testing.T) {
 	})
 
 	t.Run("adr_secret_split_at_500_and_past_500_blocked", func(t *testing.T) {
-		root, stateDir := t.TempDir(), t.TempDir()
+		root, stateDir := testutil.TempDir(t), t.TempDir()
 		adrDir := filepath.Join(root, "docs", "adr")
 		if err := os.MkdirAll(adrDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -534,7 +535,7 @@ func TestAutonomyRegressionSecurityAndHardening(t *testing.T) {
 	})
 
 	t.Run("symlinked_adr_rejected", func(t *testing.T) {
-		root, stateDir := t.TempDir(), t.TempDir()
+		root, stateDir := testutil.TempDir(t), t.TempDir()
 		adrDir := filepath.Join(root, "docs", "adr")
 		if err := os.MkdirAll(adrDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -562,7 +563,7 @@ func TestAutonomyRegressionSecurityAndHardening(t *testing.T) {
 	})
 
 	t.Run("tilde_fence_and_multiline_quotes_rejected", func(t *testing.T) {
-		root, stateDir := t.TempDir(), t.TempDir()
+		root, stateDir := testutil.TempDir(t), t.TempDir()
 		events := []schema.EventV2{
 			{SessionID: "s1", MessageRole: "user", Prompt: "~~~\nIn this repo, always use tabs.\n~~~"},
 			{SessionID: "s1", MessageRole: "user", Prompt: "Someone quoted:\n\"In this repo,\nalways use tabs.\"\nignoring it."},
@@ -577,7 +578,7 @@ func TestAutonomyRegressionSecurityAndHardening(t *testing.T) {
 	})
 
 	t.Run("brain_path_bypass_and_traversal_rejected", func(t *testing.T) {
-		root, stateDir := t.TempDir(), t.TempDir()
+		root, stateDir := testutil.TempDir(t), t.TempDir()
 		events := []schema.EventV2{
 			{SessionID: "s1", Command: "  go test ./...  ", Cwd: " " + root + " ", TestID: " TestBypass ", TestStatus: "fail", ExitCode: 1},
 			{SessionID: "s1", ChangedPaths: []string{"././brain/notes.md", "foo/../brain/x.md", "../outside.go", "/abs/file.go"}},
@@ -593,7 +594,7 @@ func TestAutonomyRegressionSecurityAndHardening(t *testing.T) {
 	})
 
 	t.Run("undo_non_wedging_on_deleted_and_tamper_aware_on_edited", func(t *testing.T) {
-		root, stateDir := t.TempDir(), t.TempDir()
+		root, stateDir := testutil.TempDir(t), t.TempDir()
 		cfg := schema.DefaultConfig()
 		touchTestSource(t, root, "a.go", "b.go", "c.go")
 		events := []schema.EventV2{
@@ -653,7 +654,7 @@ func TestAutonomyRegressionSecurityAndHardening(t *testing.T) {
 
 	t.Run("lock1_suite_pass_matches_specific_failed_test_and_attaches_summary", func(t *testing.T) {
 		root := t.TempDir()
-		stateDir := t.TempDir()
+		stateDir := testutil.TempDir(t)
 		cfg := schema.DefaultConfig()
 		touchTestSource(t, root, "internal/auth/client.go")
 		events := []schema.EventV2{
@@ -676,26 +677,26 @@ func TestAutonomyRegressionSecurityAndHardening(t *testing.T) {
 
 	t.Run("max_auto_per_session_zero_disables_writes_and_extract_rule_candidate", func(t *testing.T) {
 		root := t.TempDir()
-		stateDir := t.TempDir()
+		stateDir := testutil.TempDir(t)
 		cfg := schema.DefaultConfig()
 		cfg.MaxAutoPerSession = 0
 		events := []schema.EventV2{
-			{SessionID: "s-zero", MessageRole: "user", RuleText: "In this repo, always pass context.Context first."},
+			{SessionID: "s-zero", MessageRole: "user", RuleText: "Rule: In this repo, always pass context.Context first."},
 		}
 		res, err := ProcessSessionEvents(root, stateDir, events, cfg)
 		if err != nil || len(res.Written) != 0 {
 			t.Fatalf("expected 0 writes when MaxAutoPerSession=0, got %+v err=%v", res, err)
 		}
-		if got := ExtractRuleCandidate("In this repo, always pass context.Context first."); got == "" {
+		if got := ExtractRuleCandidate("Rule: In this repo, always pass context.Context first."); got == "" {
 			t.Fatal("expected valid project-scoped rule candidate")
 		}
 		if got := ExtractRuleCandidate("In this repo, should we always use WAL?"); got != "" {
 			t.Fatalf("questions must not be extracted as rules, got %q", got)
 		}
 		// Quoted / surrounding private text must NOT leak into extracted rule candidate.
-		mixed := "Private note about payroll\n> quoted text\nIn this repo, always validate inputs."
+		mixed := "Private note about payroll\n> quoted text\nRule: In this repo, always validate inputs."
 		got := ExtractRuleCandidate(mixed)
-		if got != "In this repo, always validate inputs." {
+		if got != "Rule: In this repo, always validate inputs." {
 			t.Fatalf("ExtractRuleCandidate leaked surrounding text: got %q", got)
 		}
 	})
@@ -730,7 +731,7 @@ func TestAutonomyRegressionSecurityAndHardening(t *testing.T) {
 
 	t.Run("madr_adr_status_lines_and_lock1_symbol_enrichment", func(t *testing.T) {
 		root := t.TempDir()
-		stateDir := t.TempDir()
+		stateDir := testutil.TempDir(t)
 		cfg := schema.DefaultConfig()
 
 		// Frontmatter-less MADR Accepted ADR vs Proposed ADR

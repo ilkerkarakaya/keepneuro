@@ -14,6 +14,7 @@ import (
 
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
@@ -256,7 +257,7 @@ func TestApplyIngestBatchLockedRollbackAndPostHashGuard(t *testing.T) {
 		Path: "docs/spec.md", LineStart: 1, LineEnd: 2, SHA256: hex.EncodeToString(sum[:]), Excerpt: "Value is 777",
 	}}
 	existingPath := filepath.Join(wikiDir, "existing.md")
-	origExisting := []byte("original existing wiki content\n")
+	origExisting := sealWiki([]byte("---\ntitle: Original\n---\noriginal existing wiki content\n"))
 	if err := os.WriteFile(existingPath, origExisting, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -287,6 +288,9 @@ func TestApplyIngestBatchLockedRollbackAndPostHashGuard(t *testing.T) {
 		t.Fatal("expected ApplyIngestBatchLocked to fail on injected item 3 error")
 	}
 	gotExisting, err := os.ReadFile(existingPath)
+	if calls != 3 {
+		t.Fatalf("rollback test did not reach third write: %d", calls)
+	}
 	if err != nil || string(gotExisting) != string(origExisting) {
 		t.Fatalf("expected existing.md restored to original, got %q err=%v", string(gotExisting), err)
 	}
@@ -324,8 +328,8 @@ func TestApplyIngestBatchLockedRollbackAndPostHashGuard(t *testing.T) {
 }
 
 func TestApplyIngestBatchLockedCrashRecoveryCommittedAndCorruptGuard(t *testing.T) {
-	root := t.TempDir()
-	stateDir := t.TempDir()
+	root := testutil.TempDir(t)
+	stateDir := testutil.TempDir(t)
 	wikiDir := filepath.Join(root, ".brain", "wiki")
 	docsDir := filepath.Join(root, "docs")
 	if err := os.MkdirAll(wikiDir, 0o755); err != nil {

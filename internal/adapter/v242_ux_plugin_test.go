@@ -10,12 +10,13 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 func setupHermeticGlobalEnv(t *testing.T) (fakeHome, stateBase string) {
 	t.Helper()
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome = filepath.Join(base, "home")
 	stateBase = filepath.Join(base, "state")
 	if err := os.MkdirAll(fakeHome, 0o755); err != nil {

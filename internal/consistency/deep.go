@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -19,7 +18,6 @@ import (
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/security"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
-	"gopkg.in/yaml.v3"
 )
 
 type DeepPair struct {
@@ -50,6 +48,7 @@ type IngestChunk struct {
 	Text      string `json:"text"`
 }
 type IngestPackage struct {
+	Truncated       bool          `json:"truncated"`
 	SchemaVersion   int           `json:"schema_version"`
 	SourcePath      string        `json:"source_path"`
 	Kind            string        `json:"kind"`
@@ -58,7 +57,7 @@ type IngestPackage struct {
 	EstimatedTokens int           `json:"estimated_tokens"`
 }
 type IngestApplyPayload struct {
-	SchemaVersion int                 `json:"schema_version"`
+	SchemaVersion int                 `json:"schema_version,omitempty"`
 	TargetRelPath string              `json:"target_rel_path"`
 	Title         string              `json:"title"`
 	Kind          string              `json:"kind"`
@@ -339,17 +338,19 @@ func PrepareIngestPackage(projectRoot, targetRelPath string, maxTokens int) (Ing
 		try := pkg
 		try.Chunks = append(append([]IngestChunk(nil), pkg.Chunks...), ch)
 		try.EstimatedTokens = maxTokens
-		if toks := serializedTokens(try); toks <= maxTokens {
+		if toks := prettySerializedTokens(try); toks <= maxTokens {
 			pkg.Chunks, pkg.EstimatedTokens = try.Chunks, toks
 			continue
 		} else {
+			pkg.Truncated = true
+			try.Truncated = true
 			for limit := len(txt); limit > 32; {
 				if limit = min(limit-max(int(float64(toks-maxTokens)*3.5), 16), limit*3/4); limit <= 32 {
 					break
 				}
 				ch.Text = trimExcerpt(txt, limit)
 				try.Chunks[len(try.Chunks)-1] = ch
-				if toks = serializedTokens(try); toks <= maxTokens {
+				if toks = prettySerializedTokens(try); toks <= maxTokens {
 					pkg.Chunks, pkg.EstimatedTokens = try.Chunks, toks
 					break
 				}
@@ -357,8 +358,11 @@ func PrepareIngestPackage(projectRoot, targetRelPath string, maxTokens int) (Ing
 			break
 		}
 	}
+	if pkg.Truncated && len(pkg.Chunks) == 0 {
+		return IngestPackage{}, errors.New("max-tokens too small for source prefix")
+	}
 	if pkg.EstimatedTokens == 0 {
-		pkg.EstimatedTokens = serializedTokens(pkg)
+		pkg.EstimatedTokens = prettySerializedTokens(pkg)
 	}
 	return pkg, nil
 }
@@ -375,106 +379,17 @@ func ApplyIngestResult(projectRoot string, payload []byte) (string, error) {
 // ApplyIngestResultDetailed validates evidence + brain/wiki containment + fail-closed sanitization,
 // writes the wiki file atomically, and returns its exact plan-time written SHA-256.
 func ApplyIngestResultDetailed(projectRoot string, payload []byte) (AppliedIngestTarget, error) {
-	var in IngestApplyPayload
-	if err := json.Unmarshal(payload, &in); err != nil || in.SchemaVersion != schema.SchemaVersion || len(in.Evidence) == 0 {
-		return AppliedIngestTarget{}, fmt.Errorf("invalid ingest payload (err=%v)", err)
+	var envelope struct {
+		Items json.RawMessage `json:"items"`
 	}
-	if err := sanitizeFields(&in.TargetRelPath, &in.Title, &in.Kind, &in.Body); err != nil {
-		return AppliedIngestTarget{}, err
+	if json.Unmarshal(payload, &envelope) != nil || envelope.Items != nil {
+		return AppliedIngestTarget{}, errors.New("expected a single ingest item")
 	}
-	if strings.TrimSpace(in.Title) == "" || strings.TrimSpace(in.Body) == "" {
-		return AppliedIngestTarget{}, errors.New("title and body are required")
-	}
-	resolvedRoot, err := workspace.ResolveRoot(projectRoot)
-	if err != nil {
-		return AppliedIngestTarget{}, fmt.Errorf("resolve project root: %w", err)
-	}
-	brainDir, berr := schema.ResolveBrainDir(resolvedRoot)
-	if berr != nil {
-		return AppliedIngestTarget{}, berr
-	}
-	wikiRel := schema.BrainWikiRel(brainDir)
-	wikiPrefix := wikiRel + "/"
-	normTarget := cleanSlash(in.TargetRelPath)
-	if !strings.HasPrefix(normTarget, wikiPrefix) || len(normTarget) <= len(wikiPrefix) {
-		return AppliedIngestTarget{}, fmt.Errorf("target_rel_path must stay inside %s: %q", wikiPrefix, in.TargetRelPath)
-	}
-	for _, seg := range []string{brainDir, filepath.Join(brainDir, "wiki")} {
-		if lfi, lerr := os.Lstat(filepath.Join(resolvedRoot, seg)); lerr == nil && lfi.Mode()&os.ModeSymlink != 0 {
-			return AppliedIngestTarget{}, fmt.Errorf("%s must not be a symlink", seg)
-		}
-	}
-	wikiRoot, err := security.SafeJoin(resolvedRoot, wikiRel)
+	written, err := ApplyIngestBatchPreLockedDetailed(projectRoot, "", payload)
 	if err != nil {
 		return AppliedIngestTarget{}, err
 	}
-	expectedWiki := filepath.Join(resolvedRoot, brainDir, "wiki")
-	if !sameLocalPath(wikiRoot, expectedWiki) {
-		return AppliedIngestTarget{}, fmt.Errorf("%s redirects outside expected directory", wikiRel)
-	}
-	normTarget, targetAbs, err := validateWikiTargetInRoot(resolvedRoot, wikiRoot, normTarget)
-	if err != nil {
-		return AppliedIngestTarget{}, err
-	}
-	rhTarget, rhErr := os.OpenRoot(resolvedRoot)
-	if rhErr != nil {
-		return AppliedIngestTarget{}, fmt.Errorf("open project root for target policy: %w", rhErr)
-	}
-	defer rhTarget.Close()
-	targetMatcher, merr := workspace.NewIgnoreMatcherForRoot(rhTarget, resolvedRoot, []string{normTarget})
-	if merr != nil {
-		return AppliedIngestTarget{}, fmt.Errorf("load ignore matcher for target %q: %w", normTarget, merr)
-	}
-	if targetMatcher.Match(normTarget, false) {
-		return AppliedIngestTarget{}, fmt.Errorf("target_rel_path %q is excluded by active ignore rules", normTarget)
-	}
-	if len(in.Evidence) > maxIngestItemEvidences {
-		return AppliedIngestTarget{}, fmt.Errorf("evidence count exceeds limit (%d)", maxIngestItemEvidences)
-	}
-	for i := range in.Evidence {
-		ev := &in.Evidence[i]
-		if err := sanitizeFields(&ev.Path, &ev.Excerpt, &ev.SHA256); err != nil {
-			return AppliedIngestTarget{}, fmt.Errorf("evidence[%d]: %w", i, err)
-		}
-		if strings.TrimSpace(ev.SHA256) == "" || strings.TrimSpace(ev.Excerpt) == "" {
-			return AppliedIngestTarget{}, fmt.Errorf("evidence[%d]: sha256 and excerpt are required", i)
-		}
-		if err := checkEvidence(resolvedRoot, ev.Path, ev.LineStart, ev.LineEnd, ev.Page, ev.SHA256, ev.Excerpt); err != nil {
-			return AppliedIngestTarget{}, fmt.Errorf("evidence[%d]: %w", i, err)
-		}
-	}
-	fm, err := yaml.Marshal(map[string]any{"schema_version": schema.SchemaVersion, "title": strings.TrimSpace(in.Title), "kind": strings.TrimSpace(in.Kind), "evidence": in.Evidence})
-	if err != nil {
-		return AppliedIngestTarget{}, err
-	}
-	doc := []byte(fmt.Sprintf("---\n%s---\n\n# %s\n\n%s\n", string(fm), strings.TrimSpace(in.Title), strings.TrimSpace(in.Body)))
-	// Capture pre-image state through the verified root handle so single-item ingest enforces
-	// the exact same createOnly / preHash concurrent-edit guards as batch ingest and rejects FIFOs/symlinks.
-	existed := false
-	preHash := ""
-	writePerm := os.FileMode(0o644)
-	_, preF, preFI, preErr := workspace.OpenNonIgnoredRegularFile(rhTarget, resolvedRoot, normTarget, extract.MaxDecompressedBytes, targetMatcher)
-	if preErr == nil {
-		preRaw, rerr := io.ReadAll(io.LimitReader(preF, extract.MaxDecompressedBytes+1))
-		_ = preF.Close()
-		if rerr != nil {
-			return AppliedIngestTarget{}, rerr
-		}
-		if int64(len(preRaw)) > extract.MaxDecompressedBytes {
-			return AppliedIngestTarget{}, fmt.Errorf("existing target %q exceeds %d-byte limit", normTarget, extract.MaxDecompressedBytes)
-		}
-		existed = true
-		preHash = sha256HexBytes(preRaw)
-		if preFI != nil && preFI.Mode().Perm() != 0 {
-			writePerm = preFI.Mode().Perm()
-		}
-	} else if !errors.Is(preErr, os.ErrNotExist) {
-		return AppliedIngestTarget{}, preErr
-	}
-	if err := workspace.WriteFileAtomicInRootChecked(rhTarget, resolvedRoot, normTarget, doc, writePerm, !existed, preHash, targetMatcher); err != nil {
-		return AppliedIngestTarget{}, err
-	}
-	return AppliedIngestTarget{AbsPath: targetAbs, RelPath: normTarget, SHA256: sha256HexBytes(doc)}, nil
+	return written[0], nil
 }
 
 func sameLocalPath(a, b string) bool {

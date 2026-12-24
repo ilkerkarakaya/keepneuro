@@ -144,6 +144,9 @@ func ProcessSessionEvents(projectRoot, stateDir string, events []schema.EventV2,
 			res.Touched = append(res.Touched, p)
 		}
 	}
+	// Recovery may change memory files. Ordinary replay has no recovery
+	// work, so avoid walking and parsing the same tree twice under lock.
+	recovering := journal.Pending != nil || journal.PendingUndo != nil
 	reconciledAuto, rerr := reconcilePendingAutoJournal(projectRoot, stateDir, &journal, recs)
 	addTouched(reconciledAuto...)
 	if rerr != nil {
@@ -154,9 +157,11 @@ func ProcessSessionEvents(projectRoot, stateDir string, events []schema.EventV2,
 	if uerr != nil {
 		return res, fmt.Errorf("reconcile pending auto undo: %w", uerr)
 	}
-	recs, err = LoadRecords(projectRoot)
-	if err != nil {
-		return res, err
+	if recovering {
+		recs, err = LoadRecords(projectRoot)
+		if err != nil {
+			return res, err
+		}
 	}
 	existingKeys := make(map[string]bool, len(recs))
 	for _, r := range recs {
@@ -1919,6 +1924,10 @@ func extractRuleSentence(prompt string) (string, bool) {
 			sf := foldRuleText(sent)
 			if !hasScope(sf) {
 				continue
+			}
+			// Require explicit intent both on capture and queued replay.
+			if !strings.HasPrefix(line, strings.TrimSpace(sent)) || (!strings.HasPrefix(sf, "kural: ") && !strings.HasPrefix(sf, "rule: ")) {
+				return "", false
 			}
 			intents := intentRe.FindAllStringIndex(sf, -1)
 			if len(intents) != 1 {

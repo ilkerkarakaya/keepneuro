@@ -8,12 +8,13 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 func TestEvidenceHashesCRLFMatchAndFreshCacheIsolation(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	srcRel := "src/policy.go"
 	srcAbs := filepath.Join(root, filepath.FromSlash(srcRel))
 	if err := os.MkdirAll(filepath.Dir(srcAbs), 0o755); err != nil {
@@ -71,7 +72,7 @@ func TestEvidenceHashesCRLFMatchAndFreshCacheIsolation(t *testing.T) {
 
 func TestLiveFallbackExcludesSupersededWhenIncludeSupersededFalse(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	adrRel := "docs/adr/0009-legacy-cache.md"
 	adrAbs := filepath.Join(root, filepath.FromSlash(adrRel))
 	if err := os.MkdirAll(filepath.Dir(adrAbs), 0o755); err != nil {

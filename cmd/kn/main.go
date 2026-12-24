@@ -63,7 +63,7 @@ Maintenance & advanced:
   sync        Incrementally or fully sync the project index and queued events
   ignore      Exclude folders/patterns (or --archives) in .brain/.brain-ignore and re-sync
   supersede   Mark an older memory record as superseded by a newer record ID
-  ingest      Prepare a bounded ingest package, emit --schema, or apply verified ingest JSON
+  ingest      Prepare sources, emit --schema, or --apply FILE [--replace REVIEWED_WIKI_PATH]
   obsidian    Configure or refresh .brain/.obsidian/ graph colors & .brain/_kn_map.md vault hub
   doctor      Alias for 'status' health diagnostics
   deinit      Preview or cleanly remove KeepNeuro-owned configs and local state
@@ -459,9 +459,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "usage: kn remember <text> [--kind decision|solved|rule] [--title T] [--body B] [--scope S] [--evidence P] [--supersedes ID] [--root DIR]")
 			return 2
 		}
-		canonRoot, stateDir, _, err := resolveEnv(*root)
+		canonRoot, stateDir, _, err := resolveEnvRO(*root)
 		if err != nil {
 			return fail(stderr, sub, err)
+		}
+		ownership, err := workspace.CheckBrainOwnership(canonRoot)
+		if err != nil {
+			return fail(stderr, sub, err)
+		}
+		if (ownership != workspace.OwnershipKeepNeuroV2 && ownership != workspace.OwnershipKeepNeuroV1) || !workspace.IsTrusted(stateDir, canonRoot) {
+			return fail(stderr, sub, errors.New("project not initialized or untrusted (run 'kn init' first)"))
 		}
 		oldID := strings.TrimSpace(*supersedes)
 		if oldID != "" {
@@ -560,7 +567,19 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		maxFiles := fs.Int("max-files", 0, "maximum candidate files per prepared batch page (default 32, max 128)")
 		offset := fs.Int("offset", 0, "candidate offset for paginated directory/multi-file prepare")
 		applyFile := fs.String("apply", "", "apply a verified single or batch ingest JSON output file")
+		var replace string
+		fs.Func("replace", "replace one reviewed existing wiki target with --apply", func(value string) error {
+			if replace != "" || strings.TrimSpace(value) == "" {
+				return errors.New("specify exactly one wiki target")
+			}
+			replace = value
+			return nil
+		})
 		if !parseArgs(fs, rest, "prepare", "schema") {
+			return 2
+		}
+		if replace != "" && *applyFile == "" {
+			fmt.Fprintln(stderr, "ingest: --replace requires --apply")
 			return 2
 		}
 		modeCount := 0
@@ -602,7 +621,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				return fail(stderr, sub, fmt.Errorf("acquire project lifecycle lock: %w", lerr))
 			}
 			defer unlockLife()
-			applied, err := consistency.ApplyIngestBatchPreLockedDetailed(canonRoot, metaDir, raw)
+			applied, err := consistency.ApplyIngestWithReplacement(canonRoot, metaDir, raw, replace)
 			if err != nil {
 				return fail(stderr, sub, err)
 			}
@@ -932,6 +951,7 @@ func runStatus(ctx context.Context, rest []string, stdout, stderr io.Writer, inc
 			return emitJSON(stdout, stderr, rep)
 		}
 		printStatusVersionBanner(stdout, rep)
+		printEvidenceHealth(stdout, rep)
 		fmt.Fprintf(stdout, "healthy=%v trusted=%v files=%d passages=%d symbols=%d auto_memories=%d\n",
 			rep.Healthy, rep.Trusted, rep.IndexStats.Files, rep.IndexStats.Passages, rep.IndexStats.Symbols, rep.AutoMemoryCount)
 		fmt.Fprintf(stdout, "usage: sessions=%d injected=%d abstained=%d tokens=%d\n",
@@ -952,7 +972,11 @@ func runStatus(ctx context.Context, rest []string, stdout, stderr io.Writer, inc
 		Path     string `json:"path"`
 		Title    string `json:"title"`
 	}
-	recs, _ := memory.LoadRecords(canonRoot)
+	recs, readErr := memory.LoadRecords(canonRoot)
+	if readErr != nil {
+		rep.Healthy = false
+		rep.Issues = append(rep.Issues, "memory listing incomplete")
+	}
 	var summaries []recordSummary
 	activeCount := 0
 	for _, r := range recs {
@@ -977,6 +1001,7 @@ func runStatus(ctx context.Context, rest []string, stdout, stderr io.Writer, inc
 		}{DoctorReport: rep, ActiveRecords: activeCount, Records: summaries})
 	}
 	printStatusVersionBanner(stdout, rep)
+	printEvidenceHealth(stdout, rep)
 	fmt.Fprintf(stdout, "healthy=%v trusted=%v files=%d passages=%d symbols=%d records=%d (active=%d auto=%d)\n",
 		rep.Healthy, rep.Trusted, rep.IndexStats.Files, rep.IndexStats.Passages, rep.IndexStats.Symbols, len(summaries), activeCount, rep.AutoMemoryCount)
 	fmt.Fprintf(stdout, "usage: sessions=%d injected=%d abstained=%d tokens=%d\n",
@@ -1041,6 +1066,15 @@ func truncateCLIString(s string, maxRunes int) string {
 		return s
 	}
 	return strings.TrimSpace(string(r[:maxRunes]))
+}
+
+func printEvidenceHealth(w io.Writer, rep telemetry.DoctorReport) {
+	if rep.Usage.QueueUnconfirmed > 0 {
+		fmt.Fprintf(w, "queue_unconfirmed=%d (cumulative)\n", rep.Usage.QueueUnconfirmed)
+	}
+	if rep.StaleRecords > 0 || rep.UnreadableRecords > 0 || rep.EvidenceIncomplete {
+		fmt.Fprintf(w, "stale_records=%d unreadable_records=%d evidence_incomplete=%v\n", rep.StaleRecords, rep.UnreadableRecords, rep.EvidenceIncomplete)
+	}
 }
 
 func runCheck(ctx context.Context, rest []string, stdout, stderr io.Writer) int {
@@ -2419,8 +2453,9 @@ func readBoundedRegularFile(filePath string, maxBytes int64) ([]byte, error) {
 
 func emitIngestSchema(stdout, stderr io.Writer) int {
 	doc := map[string]any{
-		"schema_version": schema.SchemaVersion,
-		"description":    "JSON payload contract for 'kn ingest --apply <file>' (single item or batch).",
+		"schema_version":       schema.SchemaVersion,
+		"apply_schema_version": consistency.IngestApplyVersion,
+		"description":          "Use apply v3. Legacy v2 accepted. Edited or unmarked targets require --replace <reviewed-path>.",
 		"limits": map[string]any{
 			"max_payload_bytes":          8 * 1024 * 1024,
 			"max_batch_items":            128,
@@ -2439,10 +2474,10 @@ func emitIngestSchema(stdout, stderr io.Writer) int {
 			"docx":         "Provide 1-based paragraph range in line_start..line_end, sha256, and verbatim excerpt from that paragraph range.",
 		},
 		"batch_example": map[string]any{
-			"schema_version": schema.SchemaVersion,
+			"schema_version": consistency.IngestApplyVersion,
 			"items": []map[string]any{
 				{
-					"schema_version":  schema.SchemaVersion,
+					"schema_version":  consistency.IngestApplyVersion,
 					"target_rel_path": ".brain/wiki/architecture.md",
 					"title":           "Broker TLS & Frame Limits",
 					"kind":            "wiki",
@@ -2460,7 +2495,7 @@ func emitIngestSchema(stdout, stderr io.Writer) int {
 			},
 		},
 		"single_example": map[string]any{
-			"schema_version":  schema.SchemaVersion,
+			"schema_version":  consistency.IngestApplyVersion,
 			"target_rel_path": ".brain/wiki/spec-notes.md",
 			"title":           "PDF Spec Summary",
 			"kind":            "wiki",

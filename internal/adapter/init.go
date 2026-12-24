@@ -1564,7 +1564,38 @@ func cleanRuntimeState(stateDir string, apply, preserveWorktreeRevoked, isProjec
 			continue
 		}
 		isDirAllowed := name == initBackupsDir || name == "ingest-backups"
-		removable := isDirAllowed || slices.Contains(runtimeStateFiles, name) ||
+		if name == consistency.WikiPreviousDir && !isProjectLocal && e.IsDir() {
+			// Only the machine-local metadata directory may own these backups.
+			backups, err := os.ReadDir(filepath.Join(stateDir, name))
+			if err != nil {
+				return err
+			}
+			owned := 0
+			for _, file := range backups {
+				hash := strings.TrimSuffix(file.Name(), ".bak")
+				if _, err := hex.DecodeString(hash); err != nil || len(hash) != sha256.Size*2 || hash == file.Name() || !file.Type().IsRegular() {
+					hasUnknown = true
+					continue
+				}
+				owned++
+				if apply {
+					full := filepath.Join(stateDir, name, file.Name())
+					if err := os.Remove(full); err != nil {
+						return err
+					}
+					rep.Removed = append(rep.Removed, full)
+				}
+			}
+			rep.Planned = append(rep.Planned, fmt.Sprintf("remove %d retained wiki backup(s)", owned))
+			if owned == len(backups) && apply {
+				if err := os.Remove(filepath.Join(stateDir, name)); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		_, _, expires, offer := pendingOfferInfo(e)
+		removable := isDirAllowed || (offer && time.Since(expires) > pendingCleanupGrace) || slices.Contains(runtimeStateFiles, name) ||
 			isKnownStateLockFile(name) || isKnownQuarantineFile(name)
 		if !removable {
 			hasUnknown = true
@@ -1677,7 +1708,7 @@ func copyLegacyMetaArtifacts(legacyDir, metaDir string) (map[string]string, erro
 	if err := copyVerifiedFile(filepath.Join(legacyDir, "ownership.json"), filepath.Join(metaDir, "ownership.json"), "ownership.json"); err != nil {
 		return nil, err
 	}
-	for _, sub := range []string{initBackupsDir, "ingest-backups", "migrate-backups"} {
+	for _, sub := range []string{initBackupsDir, "ingest-backups", consistency.WikiPreviousDir, "migrate-backups"} {
 		srcSub := filepath.Join(legacyDir, sub)
 		lfi, err := os.Lstat(srcSub)
 		if errors.Is(err, os.ErrNotExist) {
@@ -1735,7 +1766,7 @@ func cleanupLegacyExternalDataLocked(legacyDir string, verifiedHashes map[string
 	}
 
 	// 1. Delete SHA-256-reverified backup files bottom-up, removing directories ONLY when empty.
-	for _, sub := range []string{initBackupsDir, "ingest-backups", "migrate-backups"} {
+	for _, sub := range []string{initBackupsDir, "ingest-backups", consistency.WikiPreviousDir, "migrate-backups"} {
 		srcSub := filepath.Join(legacyDir, sub)
 		if _, serr := os.Lstat(srcSub); serr != nil {
 			continue
@@ -2610,6 +2641,22 @@ func tryExactRestore(stateDir, abs string, entry workspace.OwnershipEntry, apply
 	bak, err := os.ReadFile(filepath.Join(stateDir, initBackupsDir, entry.PreHash+".bak"))
 	if err != nil || sha256Bytes(bak) != entry.PreHash {
 		return false, nil
+	}
+	// After a move the original snapshot can already contain our integration.
+	// Use selective cleanup rather than restoring our own hooks.
+	switch filepath.ToSlash(entry.Path) {
+	case ".claude/settings.local.json", ".codex/hooks.json":
+		if obj, e := parseJSONObjectBytes(bak); e == nil && stripProjectHooks(obj) {
+			return false, nil
+		}
+	case "AGENTS.md":
+		if strings.Contains(string(bak), agentsBridgeStart) {
+			return false, nil
+		}
+	case ".codex/config.toml":
+		if strings.Contains(string(bak), codexBlockStart) {
+			return false, nil
+		}
 	}
 	if apply {
 		if err := workspace.WriteFileAtomic(abs, bak, restorePermFor(entry, abs)); err != nil {

@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/consistency"
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/memory"
 	"github.com/ilkerkarakaya/keepneuro/internal/retrieval"
@@ -376,7 +377,9 @@ func executeHook(ctx context.Context, gate *hookGate, harness, event, projectRoo
 		stateDir = ps.StateDir
 		ht = hookTrust
 		var hintCanon string
-		if hasHint {
+		if hasHint && hint == expCanon {
+			hintCanon, eventCwd = expCanon, expCanon
+		} else if hasHint {
 			var herr error
 			hintCanon, herr = workspace.ResolveRoot(hint)
 			if herr != nil {
@@ -391,7 +394,7 @@ func executeHook(ctx context.Context, gate *hookGate, harness, event, projectRoo
 			eventCwd = hintCanon
 		} else {
 			eventCwd = expCanon
-			if cwd, cerr := os.Getwd(); cerr == nil && strings.TrimSpace(cwd) != "" {
+			if cwd, cerr := os.Getwd(); cerr == nil && cwd != expCanon && strings.TrimSpace(cwd) != "" {
 				if cwdCanon, rerr := workspace.ResolveRoot(cwd); rerr == nil && pathWithinRoot(expCanon, cwdCanon) {
 					if !workspace.SameCanonicalRoot(cwdCanon, expCanon) {
 						ancCwd, _, ok := workspace.FindTrustedAncestor(cwdCanon, effectiveStateDir)
@@ -403,7 +406,7 @@ func executeHook(ctx context.Context, gate *hookGate, harness, event, projectRoo
 				}
 			}
 		}
-		if declaredWS != "" {
+		if declaredWS != "" && declaredWS != expCanon && declaredWS != hintCanon {
 			wsCanon, werr := workspace.ResolveRoot(declaredWS)
 			if werr != nil {
 				return
@@ -791,23 +794,15 @@ type signedPendingEventLine struct {
 	Raw json.RawMessage `json:"raw"`
 }
 
-func formatPendingEventLine(stateDir string, ev schema.EventV2) (string, error) {
-	return formatPendingEventLineContext(context.Background(), stateDir, ev)
+func formatPendingEventLine(raw []byte, hmacKey, projID string, hmacRequired bool) (string, error) {
+	return encodePendingLine(raw, hmacKey, projID, pendingEventHMACDomain, hmacRequired)
 }
 
-func formatPendingEventLineContext(ctx context.Context, stateDir string, ev schema.EventV2) (string, error) {
-	raw, err := json.Marshal(ev)
-	if err != nil {
-		return "", err
-	}
-	hmacKey, projID, hmacRequired, kerr := workspace.ProjectHMACKeyContext(ctx, stateDir, "")
-	if hmacRequired && kerr != nil {
-		return "", kerr
-	}
+func encodePendingLine(raw []byte, hmacKey, projID, domain string, hmacRequired bool) (string, error) {
 	if !hmacRequired {
 		return string(raw), nil
 	}
-	mac, merr := workspace.ComputeHMAC(hmacKey, pendingEventHMACDomain, projID, raw)
+	mac, merr := workspace.ComputeHMAC(hmacKey, domain, projID, raw)
 	if merr != nil {
 		return "", merr
 	}
@@ -828,8 +823,47 @@ func QueueEvent(stateDir string, ev schema.EventV2) error {
 	return QueueEventContext(context.Background(), stateDir, ev)
 }
 
+// Hooks must remain silent. Count an unconfirmed publication only when
+// telemetry is already available, with no event data or new time budget.
+func queueHookEvent(ctx context.Context, stateDir string, ev schema.EventV2) {
+	err := QueueEventContext(ctx, stateDir, ev)
+	if err == nil || ctx.Err() != nil || errors.Is(err, workspace.ErrUntrustedState) {
+		return
+	}
+	if fi, err := os.Lstat(filepath.Join(stateDir, "usage.sqlite3")); err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if u, err := telemetry.OpenContext(ctx, stateDir); err == nil {
+		_ = u.RecordQueueUnconfirmed(ctx)
+		_ = u.Close()
+	}
+}
+
+type pendingWrite struct {
+	ctx    context.Context
+	raw    []byte
+	result chan error
+}
+
+type pendingGroupKey struct {
+	dir   string
+	trust *workspace.HookTrustContext
+}
+
+// A writer waiting for the file lock can publish other ready events from
+// this process in the same atomic rename. Never share batches across roots.
+var pendingWriters = struct {
+	sync.Mutex
+	groups map[pendingGroupKey][]pendingWrite
+}{groups: make(map[pendingGroupKey][]pendingWrite)}
+
 // QueueEventContext is like QueueEvent and reuses any immutable per-hook HookTrustContext on ctx.
 func QueueEventContext(ctx context.Context, stateDir string, ev schema.EventV2) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if strings.TrimSpace(stateDir) == "" {
 		return errors.New("stateDir must not be empty")
 	}
@@ -857,17 +891,60 @@ func QueueEventContext(ctx context.Context, stateDir string, ev schema.EventV2) 
 	if ev.Timestamp == "" {
 		ev.Timestamp = time.Now().UTC().Format(time.RFC3339)
 	}
-	formattedLine, err := formatPendingEventLineContext(ctx, stateDir, ev)
+	raw, err := json.Marshal(ev)
 	if err != nil {
 		return err
 	}
-	unlock, err := workspace.AcquireLock(filepath.Join(stateDir, "pending-events.lock"), 50*time.Millisecond)
-	if err != nil {
-		return err
+	req := pendingWrite{ctx, raw, make(chan error, 1)}
+	key := pendingGroupKey{stateDir, workspace.HookTrustFromContext(ctx)}
+	pendingWriters.Lock()
+	group := pendingWriters.groups[key]
+	pendingWriters.groups[key] = append(group, req)
+	pendingWriters.Unlock()
+	if len(group) == 0 {
+		// Resolve once per group, outside the file lock. The key never enters
+		// shared state and every event still receives its own signature.
+		secret, id, required, writeErr := workspace.ProjectHMACKeyContext(ctx, stateDir, "")
+		var unlock func()
+		var handedOff bool
+		var until time.Time
+		if writeErr == nil {
+			wait := pendingWait
+			if deadline, ok := ctx.Deadline(); ok {
+				wait = min(wait, time.Until(deadline)-25*time.Millisecond)
+			}
+			if wait <= 0 {
+				writeErr = context.DeadlineExceeded
+			} else {
+				until = time.Now().Add(wait)
+				unlock, handedOff, writeErr = acquirePendingWriter(stateDir, req, until, secret, id, required)
+			}
+		}
+		pendingWriters.Lock()
+		batch := pendingWriters.groups[key]
+		delete(pendingWriters.groups, key)
+		pendingWriters.Unlock()
+		if handedOff {
+			req.result <- nil
+			batch = batch[1:]
+			if len(batch) != 0 {
+				unlock, writeErr = workspace.AcquireLock(filepath.Join(stateDir, "pending-events.lock"), time.Until(until))
+			}
+		}
+		if unlock != nil {
+			writeErr = appendPendingBatch(stateDir, batch, secret, id, required)
+			unlock()
+		}
+		for _, w := range batch {
+			if w.result != nil {
+				w.result <- writeErr
+			}
+		}
 	}
-	defer unlock()
-	// Re-verify under lock that a legacy external projects/<id>/ directory has not just been
-	// migrated to project mode (.brain/.local/) while we waited on pending-events.lock.
+	return <-req.result
+}
+
+func checkPendingState(stateDir string) error {
 	migrated, merr := isMigratedLegacyExternalStateDir(stateDir)
 	if merr != nil {
 		return merr
@@ -875,16 +952,49 @@ func QueueEventContext(ctx context.Context, stateDir string, ev schema.EventV2) 
 	if migrated {
 		return fmt.Errorf("%w: legacy external state directory migrated to project mode", workspace.ErrUntrustedState)
 	}
+	return nil
+}
+
+func appendPendingBatch(stateDir string, batch []pendingWrite, secret, id string, required bool) error {
+	// Recheck migration under lock even if the writer already checked before staging.
+	if err := checkPendingState(stateDir); err != nil {
+		return err
+	}
 	qPath := filepath.Join(stateDir, PendingEventsFile)
 	lines, rerr := readNonEmptyLinesStrict(qPath)
 	if rerr != nil {
 		return fmt.Errorf("read pending queue: %w", rerr)
 	}
-	lines = append(lines, formattedLine)
+	start := len(lines)
+	for i, w := range batch {
+		if err := w.ctx.Err(); err != nil {
+			w.result <- err
+			batch[i].result = nil
+			continue
+		}
+		line, err := formatPendingEventLine(w.raw, secret, id, required)
+		if err != nil {
+			return err
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == start {
+		return nil
+	}
+	claims := claimPendingOffers(stateDir, secret, id, required)
+	for _, c := range claims {
+		lines = append(lines, c.line)
+	}
 	if len(lines) > MaxPendingEvents {
 		lines = lines[len(lines)-MaxPendingEvents:]
 	}
-	return workspace.WriteFileAtomicNoSync(qPath, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	if err := workspace.WriteFileAtomicNoSync(qPath, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		return err
+	}
+	for _, c := range claims {
+		_ = os.Rename(c.base+".claim", c.ack)
+	}
+	return nil
 }
 
 // DrainPendingEvents reads and clears queued events from <stateDir>/pending-events.jsonl.
@@ -1003,6 +1113,11 @@ func SyncWorkspaceWithOpts(ctx context.Context, projectRoot string, opts SyncOpt
 	}
 	stateDir := ps.StateDir
 	var rep SyncReport
+	if !opts.Incremental && len(opts.Paths) == 0 {
+		if err := consistency.FinishPendingWikiCommit(canonRoot, stateDir, ps.MetaDir); err != nil {
+			return rep, err
+		}
+	}
 	var events []schema.EventV2
 	var consumedLines []string
 	processQueue := opts.Full || len(opts.Paths) == 0
@@ -1118,6 +1233,7 @@ func peekPendingEvents(stateDir string) ([]schema.EventV2, []string, error) {
 		return nil, nil, err
 	}
 	defer unlock()
+	scanPendingOffers(stateDir, false)
 	lines, rerr := readNonEmptyLinesStrict(filepath.Join(stateDir, PendingEventsFile))
 	if rerr != nil {
 		return nil, nil, fmt.Errorf("read pending queue: %w", rerr)
@@ -1837,7 +1953,7 @@ func queueRuleIfPresent(ctx context.Context, h hookCtx, harness, sessionID, turn
 	if ruleText == "" {
 		return
 	}
-	_ = QueueEventContext(ctx, h.stateDir, schema.EventV2{
+	queueHookEvent(ctx, h.stateDir, schema.EventV2{
 		EventType:   "user_rule_candidate",
 		Harness:     harness,
 		SessionID:   sessionID,

@@ -16,6 +16,7 @@ import (
 	"github.com/ilkerkarakaya/keepneuro/internal/extract"
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
@@ -34,7 +35,7 @@ func TestReadLinesFromDetectsOversizedOverlay(t *testing.T) {
 
 func TestCheckSkipsStaleIndexedNumericClaim(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	write := func(rel, body string) {
 		t.Helper()
 		abs := filepath.Join(root, filepath.FromSlash(rel))
@@ -88,7 +89,7 @@ func TestCheckSkipsStaleIndexedNumericClaim(t *testing.T) {
 
 func TestCheckLiveRefreshesStaleSymbolAndEnvAfterUnsyncedEdit(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	write := func(rel, body string) {
 		t.Helper()
 		abs := filepath.Join(root, filepath.FromSlash(rel))
@@ -248,7 +249,7 @@ func TestSingleIngestRequiresSHAAndExcerptAndExactDOCXParagraphRange(t *testing.
 
 func TestPrepareDeepRedactsMarkdownTablePasswordColumn(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	write := func(rel, body string) {
 		t.Helper()
 		abs := filepath.Join(root, filepath.FromSlash(rel))
@@ -288,7 +289,7 @@ func TestPrepareDeepRedactsMarkdownTablePasswordColumn(t *testing.T) {
 
 func TestCheckAnchorDriftRedactsTablePasswordAndSecret(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	write := func(rel, body string) {
 		t.Helper()
 		abs := filepath.Join(root, filepath.FromSlash(rel))
@@ -388,15 +389,15 @@ func TestCheckAnchorDriftRedactsTablePasswordAndSecret(t *testing.T) {
 	// (" docs/a.txt" vs "docs/a.txt") OR literal POSIX backslash ("docs\a.txt" vs "docs/a.txt").
 	ov := &StagedOverlay{
 		Blobs: map[string][]byte{
-			"docs/a.txt":           []byte("OtherToken\n"),
-			" docs/a.txt":          []byte("TokenFromLeadingSpace\n"),
-			`docs\a.txt`:           []byte("TokenFromBackslash\n"),
+			"docs/a.txt":            []byte("OtherToken\n"),
+			" docs/a.txt":           []byte("TokenFromLeadingSpace\n"),
+			`docs\a.txt`:            []byte("TokenFromBackslash\n"),
 			".brain/wiki/staged.md": []byte("# Staged\n\nAnchorA [verified:docs/a.txt:L1-L1=TokenFromLeadingSpace].\nAnchorB [verified:docs/a.txt:L1-L1=TokenFromBackslash].\n"),
 		},
 		TrackedStage0: map[string]bool{
-			"docs/a.txt":           true,
-			" docs/a.txt":          true,
-			`docs\a.txt`:           true,
+			"docs/a.txt":            true,
+			" docs/a.txt":           true,
+			`docs\a.txt`:            true,
 			".brain/wiki/staged.md": true,
 		},
 	}

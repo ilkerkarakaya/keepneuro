@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,33 +14,34 @@ import (
 	"unicode"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
+	"github.com/ilkerkarakaya/keepneuro/internal/memory"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/security"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
-	"gopkg.in/yaml.v3"
 )
 
 const (
-	maxDoctorMemoryBytes  = 64 << 10
+	maxDoctorMemoryBytes  = 4 << 20
 	similarityWarnJaccard = 0.65
-	ruleMarkerPrefix      = "<!-- kn-rule:start "
-	ruleMarkerSuffix      = " -->"
 )
 
 // DoctorReport holds strictly read-only health and telemetry diagnostics for a project.
 type DoctorReport struct {
+	StaleRecords       int               `json:"stale_records"`
+	UnreadableRecords  int               `json:"unreadable_records"`
+	EvidenceIncomplete bool              `json:"evidence_incomplete"`
 	Version            string            `json:"version,omitempty"`
 	Binary             string            `json:"binary,omitempty"`
 	ProjectRoot        string            `json:"project_root"`
 	ProjectID          string            `json:"project_id"`
 	StateMode          string            `json:"state_mode,omitempty"`
 	StateDir           string            `json:"state_dir"`
-	Trusted            bool             `json:"trusted"`
-	BrainOwnership     string           `json:"brain_ownership"`
-	IndexPresent       bool             `json:"index_present"`
-	IndexStats         index.StoreStats `json:"index_stats"`
-	Usage              UsageSummary     `json:"usage"`
-	RecentDeliveries   []DeliveryRecord `json:"recent_deliveries,omitempty"`
+	Trusted            bool              `json:"trusted"`
+	BrainOwnership     string            `json:"brain_ownership"`
+	IndexPresent       bool              `json:"index_present"`
+	IndexStats         index.StoreStats  `json:"index_stats"`
+	Usage              UsageSummary      `json:"usage"`
+	RecentDeliveries   []DeliveryRecord  `json:"recent_deliveries,omitempty"`
 	AutoMemoryCount    int               `json:"auto_memory_count"`
 	LatestAutoMemory   string            `json:"latest_auto_memory,omitempty"`
 	HookSources        map[string]string `json:"hook_sources,omitempty"`
@@ -110,7 +110,17 @@ func RunDoctor(ctx context.Context, projectRoot, stateDir string) (DoctorReport,
 	} else if !errors.Is(err, os.ErrNotExist) {
 		rep.Issues = append(rep.Issues, sanitizeDoctorText(fmt.Sprintf("usage telemetry error: %v", err)))
 	}
-	rep.AutoMemoryCount, rep.LatestAutoMemory, rep.SimilarityWarnings = scanMemoriesReadOnly(canonRoot)
+	rep.scanMemoriesReadOnly(ctx, canonRoot, activeMatcher)
+	if rep.UnreadableRecords > 0 {
+		rep.Issues = append(rep.Issues, "unreadable memory or wiki records (check merge conflicts and metadata)")
+	}
+	if rep.Trusted && stateMode == string(workspace.StateModeProject) {
+		if minRev, err := workspace.ProjectJournalMinRev(cleanState, canonRoot); err == nil && minRev > 0 {
+			if ok, e := memory.InspectSignedJournal(canonRoot, cleanState); e != nil || !ok {
+				rep.Issues = append(rep.Issues, "automatic memory journal unavailable or invalid (review state and run kn init)")
+			}
+		}
+	}
 	if entries, rerr := os.ReadDir(cleanState); rerr == nil {
 		for _, e := range entries {
 			if strings.Contains(e.Name(), ".corrupt-") {
@@ -251,31 +261,19 @@ func filterRecentDeliveries(canonRoot string, matcher *workspace.IgnoreMatcher, 
 	return out
 }
 
-func scanMemoriesReadOnly(canonRoot string) (int, string, []string) {
-	activeDir, berr := schema.ResolveBrainDir(canonRoot)
-	if berr != nil {
-		return 0, "", nil
-	}
-	memRel := schema.BrainMemoryRel(activeDir)
-	for _, relDir := range []string{activeDir, filepath.Join(activeDir, "memory")} {
-		fi, err := os.Lstat(filepath.Join(canonRoot, relDir))
-		if err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-			return 0, "", nil
-		}
+func (rep *DoctorReport) scanMemoriesReadOnly(ctx context.Context, canonRoot string, matcher *workspace.IgnoreMatcher) {
+	activeDir, err := schema.ResolveBrainDir(canonRoot)
+	if err != nil || matcher == nil {
+		rep.EvidenceIncomplete = true
+		return
 	}
 	rh, err := os.OpenRoot(canonRoot)
 	if err != nil {
-		return 0, "", nil
+		rep.EvidenceIncomplete = true
+		return
 	}
 	defer rh.Close()
-	matcher, err := workspace.NewIgnoreMatcherForRoot(rh, canonRoot, nil)
-	if err != nil {
-		return 0, "", nil
-	}
-	if matcher.EnsurePath(memRel+"/.probe") != nil || matcher.Match(memRel, true) {
-		return 0, "", nil
-	}
-	memRoot := filepath.Join(canonRoot, activeDir, "memory")
+	checked := map[[2]string]workspace.EvidenceVerifyStatus{}
 	type activeRec struct {
 		relPath string
 		tokens  map[string]struct{}
@@ -286,8 +284,12 @@ func scanMemoriesReadOnly(canonRoot string) (int, string, []string) {
 		latestTime time.Time
 		actives    []activeRec
 	)
-	_ = filepath.WalkDir(memRoot, func(p string, d fs.DirEntry, walkErr error) error {
+	visit := func(p string, d fs.DirEntry, walkErr error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if walkErr != nil {
+			rep.EvidenceIncomplete = true
 			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
@@ -302,7 +304,11 @@ func scanMemoriesReadOnly(canonRoot string) (int, string, []string) {
 		}
 		slashRel := filepath.ToSlash(rel)
 		if d.IsDir() {
-			if slashRel != memRel && (matcher.EnsurePath(slashRel+"/.probe") != nil || matcher.Match(slashRel, true)) {
+			if matcher.EnsurePath(slashRel+"/.probe") != nil {
+				rep.EvidenceIncomplete = true
+				return fs.SkipDir
+			}
+			if matcher.Match(slashRel, true) {
 				return fs.SkipDir
 			}
 			return nil
@@ -310,19 +316,67 @@ func scanMemoriesReadOnly(canonRoot string) (int, string, []string) {
 		if !strings.EqualFold(filepath.Ext(d.Name()), ".md") {
 			return nil
 		}
-		if matcher.EnsurePath(slashRel) != nil || matcher.Match(slashRel, false) {
+		if matcher.EnsurePath(slashRel) != nil {
+			rep.EvidenceIncomplete = true
 			return nil
 		}
-		safePath, err := security.SafeJoin(canonRoot, rel)
+		if matcher.Match(slashRel, false) {
+			return nil
+		}
+		_, raw, err := workspace.ReadNonIgnoredRegularFile(rh, canonRoot, slashRel, maxDoctorMemoryBytes, matcher)
 		if err != nil {
+			rep.UnreadableRecords++
 			return nil
 		}
-		recs, isMulti := parseMemoryRecords(safePath)
-		if len(recs) == 0 {
+		recs, err := memory.InspectRecords(slashRel, raw)
+		if err != nil {
+			rep.UnreadableRecords++
 			return nil
 		}
+		isMulti := schema.IsAnyBrainRulesPath(slashRel)
 		safeSlashRel := sanitizeDoctorText(slashRel)
 		for _, rec := range recs {
+			if rec.Status == "" || strings.EqualFold(rec.Status, "active") {
+				stale := false
+				verify := func(path, hash string) {
+					if hash == "" {
+						rep.EvidenceIncomplete = true
+						return
+					}
+					key := [2]string{path, hash}
+					st, ok := checked[key]
+					if !ok {
+						var err error
+						st, err = workspace.VerifyEvidenceFileDetailed(rh, canonRoot, path, hash, maxDoctorMemoryBytes, matcher)
+						if errors.Is(err, os.ErrNotExist) {
+							st = workspace.EvidenceDrift
+						}
+						checked[key] = st
+					}
+					if st == workspace.EvidenceDrift {
+						stale = true
+					}
+					if st == workspace.EvidenceUnreadable {
+						rep.EvidenceIncomplete = true
+					}
+				}
+				for _, e := range rec.Evidence {
+					hash := e.SHA256
+					if hash == "" {
+						hash = rec.EvidenceHashes[e.Path]
+					}
+					verify(e.Path, hash)
+				}
+				for path, hash := range rec.EvidenceHashes {
+					verify(path, hash)
+				}
+				if stale {
+					rep.StaleRecords++
+				}
+			}
+			if schema.IsAnyBrainWikiPath(slashRel) {
+				continue
+			}
 			if strings.EqualFold(strings.TrimSpace(rec.Autonomy), "auto") {
 				autoCount++
 				if ts := memoryTimestamp(rec, d); ts.After(latestTime) || (ts.Equal(latestTime) && safeSlashRel > latestAuto) {
@@ -344,7 +398,20 @@ func scanMemoriesReadOnly(canonRoot string) (int, string, []string) {
 			}
 		}
 		return nil
-	})
+	}
+	for _, rel := range []string{schema.BrainMemoryRel(activeDir), schema.BrainWikiRel(activeDir)} {
+		dir, err := security.SafeJoin(canonRoot, rel)
+		if err != nil {
+			rep.EvidenceIncomplete = true
+			continue
+		}
+		if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err := filepath.WalkDir(dir, visit); err != nil {
+			rep.EvidenceIncomplete = true
+		}
+	}
 	sort.Slice(actives, func(i, j int) bool { return actives[i].relPath < actives[j].relPath })
 	var warnings []string
 	for i := 0; i < len(actives); i++ {
@@ -354,50 +421,7 @@ func scanMemoriesReadOnly(canonRoot string) (int, string, []string) {
 			}
 		}
 	}
-	return autoCount, latestAuto, warnings
-}
-
-func parseMemoryRecords(path string) ([]schema.MemoryRecordV2, bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, false
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxDoctorMemoryBytes))
-	if err != nil || len(data) == 0 {
-		return nil, false
-	}
-	content := strings.ReplaceAll(string(data), "\r\n", "\n")
-	lines := strings.Split(content, "\n")
-	if len(lines) >= 3 && strings.TrimSpace(lines[0]) == "---" {
-		for i := 1; i < len(lines); i++ {
-			if t := strings.TrimSpace(lines[i]); t == "---" || t == "..." {
-				var rec schema.MemoryRecordV2
-				if yaml.Unmarshal([]byte(strings.Join(lines[1:i], "\n")), &rec) == nil {
-					return []schema.MemoryRecordV2{rec}, false
-				}
-				break
-			}
-		}
-	}
-	var recs []schema.MemoryRecordV2
-	for off := 0; ; {
-		s := strings.Index(content[off:], ruleMarkerPrefix)
-		if s < 0 {
-			break
-		}
-		mStart := off + s + len(ruleMarkerPrefix)
-		e := strings.Index(content[mStart:], ruleMarkerSuffix)
-		if e < 0 {
-			break
-		}
-		var rec schema.MemoryRecordV2
-		if json.Unmarshal([]byte(content[mStart:mStart+e]), &rec) == nil {
-			recs = append(recs, rec)
-		}
-		off = mStart + e + len(ruleMarkerSuffix)
-	}
-	return recs, len(recs) > 0
+	rep.AutoMemoryCount, rep.LatestAutoMemory, rep.SimilarityWarnings = autoCount, latestAuto, warnings
 }
 
 func memoryTimestamp(rec schema.MemoryRecordV2, d fs.DirEntry) time.Time {

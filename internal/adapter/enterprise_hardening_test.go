@@ -10,12 +10,13 @@ import (
 
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 func TestEvidenceGuardQueryUsesAnchorIndexWithoutFilesTableScan(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(root, "src"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -70,8 +71,8 @@ func TestEvidenceGuardQueryUsesAnchorIndexWithoutFilesTableScan(t *testing.T) {
 }
 
 func TestEvidenceGuardCRLFNoFalseDriftAndUnreadableSilent(t *testing.T) {
-	root := t.TempDir()
-	stateBase := t.TempDir()
+	root := testutil.TempDir(t)
+	stateBase := testutil.TempDir(t)
 	t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
 
 	srcRel := "src/gateway.go"
@@ -116,7 +117,7 @@ func TestEvidenceGuardCRLFNoFalseDriftAndUnreadableSilent(t *testing.T) {
 func TestDeinitDryRunCreatesNoStateDirAndLegacyMCPWarningOnInit(t *testing.T) {
 	t.Run("dry_run_deinit_untrusted_creates_nothing", func(t *testing.T) {
 		root := t.TempDir()
-		stateBase := t.TempDir()
+		stateBase := testutil.TempDir(t)
 		t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
 
 		rep, err := Deinit(root, false)
@@ -134,7 +135,7 @@ func TestDeinitDryRunCreatesNoStateDirAndLegacyMCPWarningOnInit(t *testing.T) {
 
 	t.Run("hooks_only_reinit_warns_on_legacy_mcp_and_deinit_cleans_only_known_corrupt", func(t *testing.T) {
 		root := t.TempDir()
-		stateBase := t.TempDir()
+		stateBase := testutil.TempDir(t)
 		t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
 
 		// First initialize WITH MCP (simulating v2.3.1 setup).

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/telemetry"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestHandleHookRecoversPanicWithoutCrashingOrBlocking(t *testing.T) {
@@ -66,7 +67,7 @@ func TestHandleHookWatchdogTimeoutNeverRecordsPhantomDelivery(t *testing.T) {
 
 func TestHandleHookUntrustedRepoCreatesZeroStateDirectories(t *testing.T) {
 	untrustedRoot := t.TempDir()
-	stateBase := t.TempDir()
+	stateBase := testutil.TempDir(t)
 	t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
 
 	var out bytes.Buffer

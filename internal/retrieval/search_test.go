@@ -12,13 +12,14 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 func setupRetrievalFixture(t *testing.T) (string, string, *index.Store) {
 	t.Helper()
 	projDir := t.TempDir()
-	stateBase := t.TempDir()
+	stateBase := testutil.TempDir(t)
 	canonRoot, err := workspace.ResolveRoot(projDir)
 	if err != nil {
 		t.Fatalf("ResolveRoot: %v", err)
@@ -479,7 +480,7 @@ func TestRecordIDAnchorsAndDirectImperativeAbstention(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveRoot: %v", err)
 	}
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	write := func(rel, content string) {
 		full := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -577,7 +578,7 @@ func TestSearchRecallTimeActiveIgnoreAndSolvedOnly(t *testing.T) {
 
 func TestSearchDBVerifiedRecordScopedDoesNotAbstainOnTechVersions(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	docPath := filepath.Join(root, "docs", "runtime.md")
 	if err := os.MkdirAll(filepath.Dir(docPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -612,7 +613,7 @@ func TestSearchDBVerifiedRecordScopedDoesNotAbstainOnTechVersions(t *testing.T) 
 
 func TestSearchEvidenceHashesRejectsStaleDerivedMemory(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	srcPath := filepath.Join(root, "pkg", "billing.go")
 	if err := os.MkdirAll(filepath.Dir(srcPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -682,7 +683,7 @@ func TestSearchEvidenceHashesRejectsStaleDerivedMemory(t *testing.T) {
 
 func TestSearchLiveFallbackServesUpdatedSourceFileBeforeSync(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	cfgPath := filepath.Join(root, "config", "limits.yaml")
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -788,7 +789,7 @@ func sha256HexTest(data []byte) string {
 
 func TestSearchDirectReadBuildAndConfigManifestsAbstain(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	files := map[string]string{
 		"go.mod":      "module example.com/acme\n\ngo 1.26.0\n",
 		"setup.cfg":   "[metadata]\nname = acme\nversion = 1.2.3\n",
@@ -850,7 +851,7 @@ func TestSearchDirectReadBuildAndConfigManifestsAbstain(t *testing.T) {
 
 func TestSearchOpenModeExcludesSupersededAndChecksEvidenceHashes(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	mustWrite := func(rel, body string) {
 		p := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -958,7 +959,7 @@ func TestSearchOpenModeExcludesSupersededAndChecksEvidenceHashes(t *testing.T) {
 
 func TestRulesMarkdownAtomicExtractionAndStrictVerification(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	mustWrite := func(rel, body string) {
 		p := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -1062,7 +1063,7 @@ func TestRulesMarkdownAtomicExtractionAndStrictVerification(t *testing.T) {
 
 func TestSearchBidirectionalCamelSnakeSymbolAnchors(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	srcDir := filepath.Join(root, "internal", "proto")
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -1113,7 +1114,7 @@ func TestSearchBidirectionalCamelSnakeSymbolAnchors(t *testing.T) {
 
 func TestSearchUpgradeFromSchema24InvalidatesLegacySplitRules(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	mustWrite := func(rel, body string) {
 		t.Helper()
 		p := filepath.Join(root, filepath.FromSlash(rel))
@@ -1339,7 +1340,7 @@ func TestSearchUpgradeFromSchema24InvalidatesLegacySplitRules(t *testing.T) {
 
 func TestSearchRejectsMalformedConflictingAndInvalidEvidence(t *testing.T) {
 	root := t.TempDir()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	mustWrite := func(rel, body string) {
 		t.Helper()
 		p := filepath.Join(root, filepath.FromSlash(rel))
@@ -1401,8 +1402,8 @@ func TestSearchRejectsMalformedConflictingAndInvalidEvidence(t *testing.T) {
 }
 
 func TestAstraTur21DocsPartialEvidenceAndNestedNegationRecall(t *testing.T) {
-	root := t.TempDir()
-	stateDir := t.TempDir()
+	root := testutil.TempDir(t)
+	stateDir := testutil.TempDir(t)
 
 	// P1-21B: indexed & live-fallback docs/ file with 2 evidence paths where only 1 is hashed
 	// and the 2nd is missing (or unhashed) MUST enforce the same completeness/existence rules as derived == 1.
@@ -2090,8 +2091,8 @@ func TestAstraTur21DocsPartialEvidenceAndNestedNegationRecall(t *testing.T) {
 
 	// Tur-40 P1 40-F: Legacy schema 2.4 read-only index with unredacted code passage (`def login(dbPassword="643921"):`)
 	// MUST fail closed BEFORE re-sync AND writable upgrade to schema 2.5 MUST invalidate code files/passages.
-	legCodeDir := t.TempDir()
-	legCodeState := t.TempDir()
+	legCodeDir := testutil.TempDir(t)
+	legCodeState := testutil.TempDir(t)
 	pyFile := filepath.Join(legCodeDir, "src", "legacy_login.py")
 	if err := os.MkdirAll(filepath.Dir(pyFile), 0o755); err != nil {
 		t.Fatal(err)
