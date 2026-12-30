@@ -12,12 +12,13 @@ import (
 	"time"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/retrieval"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 func TestInitRefusesForeignBrainAndUnknownHarness(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("KEEPNEURO_STATE_DIR", t.TempDir())
+	root := testutil.TempDir(t)
+	t.Setenv("KEEPNEURO_STATE_DIR", testutil.TempDir(t))
 	if err := os.MkdirAll(filepath.Join(root, ".brain"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +29,7 @@ func TestInitRefusesForeignBrainAndUnknownHarness(t *testing.T) {
 		t.Fatalf("expected Init to refuse foreign brain/")
 	}
 
-	cleanRoot := t.TempDir()
+	cleanRoot := testutil.TempDir(t)
 	if _, err := Init(context.Background(), cleanRoot, InitOpts{Harnesses: []string{"bogus"}}); err == nil {
 		t.Fatalf("expected Init to reject unknown harness")
 	}
@@ -40,8 +41,8 @@ func (f fakeSymlinkInfo) Mode() fs.FileMode  { return os.ModeSymlink | 0o777 }
 func (f fakeSymlinkInfo) ModTime() time.Time { return time.Now() }
 
 func TestInitAndDeinitRefuseSymlinkPaths(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("KEEPNEURO_STATE_DIR", t.TempDir())
+	root := testutil.TempDir(t)
+	t.Setenv("KEEPNEURO_STATE_DIR", testutil.TempDir(t))
 	writeTestFile(t, filepath.Join(root, ".claude", "settings.local.json"), `{}`)
 
 	orig := initLstatFn
@@ -66,9 +67,9 @@ func TestInitAndDeinitRefuseSymlinkPaths(t *testing.T) {
 }
 
 func TestInitShapesExactRestoreAndPreservesMigrateBackups(t *testing.T) {
-	root := t.TempDir()
-	stateBase := t.TempDir()
-	fakeHome := t.TempDir()
+	root := testutil.TempDir(t)
+	stateBase := testutil.TempDir(t)
+	fakeHome := testutil.TempDir(t)
 	t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
 	t.Setenv("HOME", fakeHome)
 	t.Setenv("USERPROFILE", fakeHome)
@@ -206,8 +207,8 @@ func TestInitShapesExactRestoreAndPreservesMigrateBackups(t *testing.T) {
 }
 
 func TestInitPreservesExistingUserKeepNeuroMCP(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("KEEPNEURO_STATE_DIR", t.TempDir())
+	root := testutil.TempDir(t)
+	t.Setenv("KEEPNEURO_STATE_DIR", testutil.TempDir(t))
 	preMCP := `{"mcpServers":{"keepneuro":{"command":"custom-user-kn"}}}`
 	preToml := "[mcp_servers.keepneuro]\ncommand = \"custom-user-kn\"\n"
 	writeTestFile(t, filepath.Join(root, ".mcp.json"), preMCP)
@@ -228,8 +229,8 @@ func TestInitPreservesExistingUserKeepNeuroMCP(t *testing.T) {
 }
 
 func TestInitEditReInitDeinitPreservesUserEdits(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("KEEPNEURO_STATE_DIR", t.TempDir())
+	root := testutil.TempDir(t)
+	t.Setenv("KEEPNEURO_STATE_DIR", testutil.TempDir(t))
 	writeTestFile(t, filepath.Join(root, ".claude", "settings.local.json"), `{"env":{"INIT_VAR":"1"}}`)
 	writeTestFile(t, filepath.Join(root, ".codex", "config.toml"), "model = \"gpt-5\"\n")
 
@@ -280,11 +281,11 @@ func TestQuoteShellArgSafety(t *testing.T) {
 }
 
 func TestInitLocalGitExcludeEmptyDirCleanupAndUniqueMCPKey(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "My Billing App")
+	root := filepath.Join(testutil.TempDir(t), "My Billing App")
 	if err := os.MkdirAll(filepath.Join(root, ".git", "info"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("KEEPNEURO_STATE_DIR", t.TempDir())
+	t.Setenv("KEEPNEURO_STATE_DIR", testutil.TempDir(t))
 	excludePath := filepath.Join(root, ".git", "info", "exclude")
 	writeTestFile(t, excludePath, "# Existing user rule\n*.tmp\n")
 
@@ -333,8 +334,8 @@ func TestInitAutoDetectHarnesses(t *testing.T) {
 	}
 	t.Cleanup(func() { initLookPathFn = origLP })
 
-	root := t.TempDir()
-	t.Setenv("KEEPNEURO_STATE_DIR", t.TempDir())
+	root := testutil.TempDir(t)
+	t.Setenv("KEEPNEURO_STATE_DIR", testutil.TempDir(t))
 	rep, err := Init(context.Background(), root, InitOpts{})
 	if err != nil {
 		t.Fatalf("auto-detect Init: %v", err)
@@ -360,7 +361,7 @@ func TestInitAutoDetectHarnesses(t *testing.T) {
 
 	// Zero detected harnesses must NOT write all 3 harnesses (6 files); initialize brain/ only + hint.
 	initLookPathFn = func(file string) (string, error) { return "", os.ErrNotExist }
-	emptyRoot := t.TempDir()
+	emptyRoot := testutil.TempDir(t)
 	repNone, err := Init(context.Background(), emptyRoot, InitOpts{})
 	if err != nil {
 		t.Fatalf("Init with zero detected harnesses: %v", err)
@@ -376,6 +377,15 @@ func TestInitAutoDetectHarnesses(t *testing.T) {
 	if len(repNone.Warnings) == 0 {
 		t.Fatal("expected hint warning when no harness was detected")
 	}
+	manual, err := Init(context.Background(), testutil.TempDir(t), InitOpts{Harnesses: []string{"none"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, warning := range manual.Warnings {
+		if strings.Contains(warning, "absolute binary path") {
+			t.Fatalf("manual init has no integration command to configure: %q", warning)
+		}
+	}
 
 	// Deinit must succeed even if .brain/config.yaml is corrupted so users are never trapped.
 	if err := os.WriteFile(filepath.Join(root, ".brain", "config.yaml"), []byte("broken: [yaml"), 0o644); err != nil {
@@ -387,8 +397,8 @@ func TestInitAutoDetectHarnesses(t *testing.T) {
 }
 
 func TestInitRollbackOnFailureLeavesZeroPartialFiles(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("KEEPNEURO_STATE_DIR", t.TempDir())
+	root := testutil.TempDir(t)
+	t.Setenv("KEEPNEURO_STATE_DIR", testutil.TempDir(t))
 	// Trigger failure mid-Init when reaching .codex/hooks.json (after brain/ and .claude/ are created).
 	writeTestFile(t, filepath.Join(root, ".codex", "hooks.json"), `{}`)
 	orig := initLstatFn
@@ -434,8 +444,8 @@ func TestInitHooksOnlyDefaultAndProjectFirstDetect(t *testing.T) {
 	t.Cleanup(func() { initLookPathFn = origLP })
 
 	// 1. Default Init on hook-capable harnesses is hooks-only (no .mcp.json, no .codex/config.toml, no Antigravity MCP snippet).
-	rootAll := t.TempDir()
-	t.Setenv("KEEPNEURO_STATE_DIR", t.TempDir())
+	rootAll := testutil.TempDir(t)
+	t.Setenv("KEEPNEURO_STATE_DIR", testutil.TempDir(t))
 	repAll, err := Init(context.Background(), rootAll, InitOpts{Harnesses: []string{"all"}})
 	if err != nil {
 		t.Fatalf("default hooks-only Init: %v", err)
@@ -455,7 +465,7 @@ func TestInitHooksOnlyDefaultAndProjectFirstDetect(t *testing.T) {
 	}
 
 	// 2. Project-first detectHarnesses: when .claude/ exists, ignore codex/agy on PATH.
-	rootProj := t.TempDir()
+	rootProj := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(rootProj, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -505,8 +515,8 @@ func TestInitActiveSessionAutoDetect(t *testing.T) {
 
 	// 1. Active Claude Code session ignores codex/agy on PATH and binds only claude.
 	setEnvMap(map[string]string{"CLAUDECODE": "1", "VSCODE_PID": "999"})
-	t.Setenv("KEEPNEURO_STATE_DIR", t.TempDir())
-	rClaude := t.TempDir()
+	t.Setenv("KEEPNEURO_STATE_DIR", testutil.TempDir(t))
+	rClaude := testutil.TempDir(t)
 	repClaude, err := Init(context.Background(), rClaude, InitOpts{})
 	if err != nil {
 		t.Fatalf("Init active claude: %v", err)
@@ -517,7 +527,7 @@ func TestInitActiveSessionAutoDetect(t *testing.T) {
 
 	// 2. Active Antigravity session ignores inherited VSCODE_PID and passive CLAUDE_CODE_SSE_PORT.
 	setEnvMap(map[string]string{"ANTIGRAVITY_AGENT": "1", "VSCODE_PID": "999", "CLAUDE_CODE_SSE_PORT": "12345"})
-	rAgy := t.TempDir()
+	rAgy := testutil.TempDir(t)
 	repAgy, err := Init(context.Background(), rAgy, InitOpts{})
 	if err != nil {
 		t.Fatalf("Init active antigravity: %v", err)
@@ -528,7 +538,7 @@ func TestInitActiveSessionAutoDetect(t *testing.T) {
 
 	// 3. Nested Codex CLI inside Antigravity selects inner Codex CLI (and preserves pre-existing .claude/).
 	setEnvMap(map[string]string{"CODEX_THREAD_ID": "th-1", "ANTIGRAVITY_AGENT": "1"})
-	rCodex := t.TempDir()
+	rCodex := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(rCodex, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -542,7 +552,7 @@ func TestInitActiveSessionAutoDetect(t *testing.T) {
 
 	// 4. Active Cursor session (with inherited VSCODE_PID) auto-wires Cursor MCP and zero hook dirs.
 	setEnvMap(map[string]string{"CURSOR_AGENT": "1", "VSCODE_PID": "999"})
-	rCursor := t.TempDir()
+	rCursor := testutil.TempDir(t)
 	repCursor, err := Init(context.Background(), rCursor, InitOpts{})
 	if err != nil {
 		t.Fatalf("Init active cursor: %v", err)
@@ -571,7 +581,7 @@ func TestInitActiveSessionAutoDetect(t *testing.T) {
 		{map[string]string{"OPENCODE": "1"}, "opencode", "opencode.json"},
 	} {
 		setEnvMap(tc.env)
-		dir := t.TempDir()
+		dir := testutil.TempDir(t)
 		rep, err := Init(context.Background(), dir, InitOpts{})
 		if err != nil {
 			t.Fatalf("Init active %s: %v", tc.wantIDE, err)
@@ -590,7 +600,7 @@ func TestInitActiveSessionAutoDetect(t *testing.T) {
 
 	// 6. Explicit --harness none overrides active session detection cleanly.
 	setEnvMap(map[string]string{"ANTIGRAVITY_AGENT": "1"})
-	rNone := t.TempDir()
+	rNone := testutil.TempDir(t)
 	repNone, err := Init(context.Background(), rNone, InitOpts{Harnesses: []string{"none"}})
 	if err != nil {
 		t.Fatalf("Init --harness none: %v", err)
@@ -601,18 +611,18 @@ func TestInitActiveSessionAutoDetect(t *testing.T) {
 }
 
 func TestInitCoexistsWithForeignLegacyBrainDirAndPreservesVerifiedLegacy(t *testing.T) {
-	t.Setenv("KEEPNEURO_STATE_DIR", t.TempDir())
+	t.Setenv("KEEPNEURO_STATE_DIR", testutil.TempDir(t))
 	origGetenv := initGetenvFn
 	initGetenvFn = func(string) string { return "" }
 	t.Cleanup(func() { initGetenvFn = origGetenv })
 
-	// 1. Foreign user brain/ (e.g. Paipedia brain/status.md + brain/wiki/decisions.md)
+	// 1. Foreign user brain/ (e.g. Handbook brain/status.md + brain/wiki/decisions.md)
 	// MUST NOT block kn init; KeepNeuro initializes .brain/ and preserves + indexes user brain/.
-	rForeign := t.TempDir()
+	rForeign := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(rForeign, "brain", "wiki"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	origUserDoc := "# Paipedia Status\nUniqueTokenPaipediaCoexist=42\n"
+	origUserDoc := "# Handbook Status\nUniqueTokenHandbookCoexist=42\n"
 	if err := os.WriteFile(filepath.Join(rForeign, "brain", "status.md"), []byte(origUserDoc), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -631,7 +641,7 @@ func TestInitCoexistsWithForeignLegacyBrainDirAndPreservesVerifiedLegacy(t *test
 	}
 
 	// 2. Verified existing KeepNeuro v2 legacy brain/ stays in brain/ seamlessly without creating .brain/.
-	rLegacy := t.TempDir()
+	rLegacy := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(rLegacy, "brain", "memory", "decisions"), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -10,10 +10,12 @@ import (
 	"testing"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestUsageOpenNoSuchTableRepairsWithoutQuarantine(t *testing.T) {
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	dbPath := filepath.Join(stateDir, "usage.sqlite3")
 
 	// Create a valid empty SQLite file lacking tables (simulating concurrent/interrupted first init).
@@ -48,7 +50,7 @@ func TestUsageOpenNoSuchTableRepairsWithoutQuarantine(t *testing.T) {
 }
 
 func TestUsageOpenConcurrentFirstInitProducesZeroQuarantine(t *testing.T) {
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	const workers = 6
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)

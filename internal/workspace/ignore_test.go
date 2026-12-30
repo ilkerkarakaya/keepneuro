@@ -6,10 +6,12 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestIgnoreMatcherDefaults(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	m, err := NewIgnoreMatcher(root)
 	if err != nil {
 		t.Fatalf("NewIgnoreMatcher: %v", err)
@@ -63,7 +65,7 @@ func TestIgnoreMatcherDefaults(t *testing.T) {
 }
 
 func TestIgnoreMatcherGitignoreAndBrainIgnore(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	gitignore := `
 # Comment line
 *.log
@@ -172,7 +174,7 @@ dist/*
 }
 
 func TestNewIgnoreMatcherForeignBrainFile(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	// A regular file named "brain" must not cause NewIgnoreMatcher to fail (ENOTDIR/not-exist).
 	if err := os.WriteFile(filepath.Join(root, "brain"), []byte("foreign file"), 0o600); err != nil {
 		t.Fatalf("write foreign brain file: %v", err)
@@ -188,7 +190,7 @@ func TestNewIgnoreMatcherForeignBrainFile(t *testing.T) {
 
 func TestIgnoreMatcherReadsConfigYAMLExclude(t *testing.T) {
 	t.Run("honors_exclude_patterns_and_brain_ignore_negation", func(t *testing.T) {
-		root := t.TempDir()
+		root := testutil.TempDir(t)
 		if err := os.MkdirAll(filepath.Join(root, "brain"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -218,7 +220,7 @@ func TestIgnoreMatcherReadsConfigYAMLExclude(t *testing.T) {
 	})
 
 	t.Run("fails_closed_on_malformed_or_oversized_config_yaml", func(t *testing.T) {
-		root := t.TempDir()
+		root := testutil.TempDir(t)
 		if err := os.MkdirAll(filepath.Join(root, "brain"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -245,7 +247,7 @@ func TestIgnoreMatcherReadsConfigYAMLExclude(t *testing.T) {
 	})
 
 	t.Run("glob_doublestar_skips_dir_unless_negated", func(t *testing.T) {
-		root := t.TempDir()
+		root := testutil.TempDir(t)
 		if err := os.MkdirAll(filepath.Join(root, "brain"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -274,7 +276,7 @@ func TestIgnoreMatcherReadsConfigYAMLExclude(t *testing.T) {
 
 func TestIgnoreMatcherFailClosedNestedGitignore(t *testing.T) {
 	t.Run("EnsurePath_persists_ancestor_error_for_subsequent_candidates", func(t *testing.T) {
-		root := t.TempDir()
+		root := testutil.TempDir(t)
 		subDir := filepath.Join(root, "secret_sub")
 		if err := os.MkdirAll(subDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -304,7 +306,7 @@ func TestIgnoreMatcherFailClosedNestedGitignore(t *testing.T) {
 	})
 
 	t.Run("NewIgnoreMatcher_excludes_entire_subtree_on_oversized_nested_gitignore", func(t *testing.T) {
-		root := t.TempDir()
+		root := testutil.TempDir(t)
 		subDir := filepath.Join(root, "locked_sub")
 		if err := os.MkdirAll(subDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -326,7 +328,7 @@ func TestIgnoreMatcherFailClosedNestedGitignore(t *testing.T) {
 	})
 
 	t.Run("default_ignore_blocks_sensitive_key_and_tfvars_files", func(t *testing.T) {
-		root := t.TempDir()
+		root := testutil.TempDir(t)
 		m, err := NewIgnoreMatcher(root)
 		if err != nil {
 			t.Fatal(err)
@@ -340,7 +342,7 @@ func TestIgnoreMatcherFailClosedNestedGitignore(t *testing.T) {
 }
 
 func TestIgnoreMatcherNestedGitignoreAndEnvDefaults(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	apiDir := filepath.Join(root, "services", "api")
 	webDir := filepath.Join(root, "services", "web")
 	if err := os.MkdirAll(apiDir, 0o755); err != nil {
@@ -384,7 +386,7 @@ func TestIgnoreMatcherNestedGitignoreAndEnvDefaults(t *testing.T) {
 	}
 
 	// Regression: bare '*' allowlist pattern ('*' + '!keep.md') and '!sub' parent-before-child precedence.
-	allowRoot := t.TempDir()
+	allowRoot := testutil.TempDir(t)
 	if err := os.WriteFile(filepath.Join(allowRoot, ".gitignore"), []byte("*\n!keep.md\n!sub/\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +409,7 @@ func TestIgnoreMatcherNestedGitignoreAndEnvDefaults(t *testing.T) {
 	}
 
 	// Regression: gitignore(5) backslash escapes (README\.md, docs/spec\.md, foo\ bar, trailing\ , secret\*\.txt, foo[\]]bar, foo[\d]bar).
-	escRoot := t.TempDir()
+	escRoot := testutil.TempDir(t)
 	if err := os.WriteFile(filepath.Join(escRoot, ".gitignore"), []byte("README\\.md\ndocs/spec\\.md\nfoo\\ bar.txt\ntrail\\ \nsecret\\*\\.txt\nfoo[\\]]bar.txt\nfoo[\\d]bar.txt\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +430,7 @@ func TestIgnoreMatcherNestedGitignoreAndEnvDefaults(t *testing.T) {
 
 	// Regression: gitignore(5) / fnmatch(3) FNM_PATHNAME — negated bracket class `[!x]`
 	// must NEVER match '/' to cross directory boundaries in anchored `!` un-ignore rules.
-	negRoot := t.TempDir()
+	negRoot := testutil.TempDir(t)
 	if err := os.WriteFile(filepath.Join(negRoot, ".gitignore"), []byte("secrets*\ndash*\n!/secrets[!x]bar.txt\n!/dash[!-a]bar.txt\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +453,7 @@ func TestIgnoreMatcherNestedGitignoreAndEnvDefaults(t *testing.T) {
 
 	// Regression: fnmatch(3) FNM_PATHNAME — positive bracket ranges spanning '/' (e.g. `[.-0]`, `[/]`)
 	// must NEVER match '/' to re-include ignored files across directory boundaries.
-	posRoot := t.TempDir()
+	posRoot := testutil.TempDir(t)
 	if err := os.WriteFile(filepath.Join(posRoot, ".gitignore"), []byte("*.txt\n!/docs[.-0]bar.txt\n!/only[/]slash.txt\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -471,7 +473,7 @@ func TestIgnoreMatcherNestedGitignoreAndEnvDefaults(t *testing.T) {
 
 	// Regression: gitignore(5) — `**` crosses '/' ONLY as `**/`, `/**/`, `/**`, or standalone `**`.
 	// Mid-segment `**` (`docs**.md`, `internal**/markdown.go`) behaves like regular `*` (`[^/]*`).
-	starRoot := t.TempDir()
+	starRoot := testutil.TempDir(t)
 	if err := os.WriteFile(filepath.Join(starRoot, ".gitignore"), []byte("*.md\n*.go\n!/docs**.md\n!/internal**/markdown.go\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +496,7 @@ func TestIgnoreMatcherNestedGitignoreAndEnvDefaults(t *testing.T) {
 
 	// Regression: Git wildmatch treats full segments of >=2 '*' (`***/`, `/***/`, `/***`) identically
 	// to `**`, while mid-segment `***` (`docs***.md`) stays within a single path segment.
-	triRoot := t.TempDir()
+	triRoot := testutil.TempDir(t)
 	if err := os.WriteFile(filepath.Join(triRoot, ".gitignore"), []byte("***/markdown.go\na/***/b\nz/***\ndocs***.md\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +515,7 @@ func TestIgnoreMatcherNestedGitignoreAndEnvDefaults(t *testing.T) {
 
 	// Regression: UTF-8 BOM at the start of .gitignore must be stripped like Git, AND
 	// nested .gitignore directories with trailing '\n' must keep exact basePrefix without TrimSpace drift.
-	bomRoot := t.TempDir()
+	bomRoot := testutil.TempDir(t)
 	if err := os.WriteFile(filepath.Join(bomRoot, ".gitignore"), append([]byte{0xEF, 0xBB, 0xBF}, []byte("private/***\n")...), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -575,7 +577,7 @@ func TestIgnoreMatcherNestedGitignoreAndEnvDefaults(t *testing.T) {
 
 	// Sol Tur-26 P1-3: IgnoreMatcher.GitInfoExcludeSignature() must expose the exact SHA-256
 	// of the .git/info/exclude bytes loaded into that matcher (single read, zero TOCTOU).
-	geRoot := t.TempDir()
+	geRoot := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(geRoot, ".git", "info"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -601,7 +603,7 @@ func TestIgnoreMatcherNestedGitignoreAndEnvDefaults(t *testing.T) {
 	// Sol Tur-27 P1-2: a directory excluded by .git/info/exclude (`/private/`) and re-included
 	// by brain/.brain-ignore (`!/private/`) MUST still have its nested private/.gitignore loaded
 	// during NewIgnoreMatcher so full Sync honors private/.gitignore rules (e.g. notes.md).
-	reinclRoot := t.TempDir()
+	reinclRoot := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(reinclRoot, ".git", "info"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -636,7 +638,7 @@ func TestIgnoreMatcherNestedGitignoreAndEnvDefaults(t *testing.T) {
 
 	// Sol Tur-28: POSIX character classes inside gitignore bracket expressions (`mark[[:alpha:]][oa]wn.go`,
 	// `[[:punct:]]` never matching `/`, `[![:alpha:]]`) must compile and match per gitignore(5)/wildmatch.
-	posixRoot := t.TempDir()
+	posixRoot := testutil.TempDir(t)
 	if err := os.WriteFile(filepath.Join(posixRoot, ".gitignore"), []byte("mark[[:alpha:]][oa]wn.go\nsep[[:punct:]]file.txt\nnum[![:alpha:]].dat\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -662,7 +664,7 @@ func TestIgnoreMatcherNestedGitignoreAndEnvDefaults(t *testing.T) {
 
 	// Sol Tur-29 P1-2: byte-oriented Git wildmatch(3) UTF-8 semantics (`private/[![:alpha:]][![:alpha:]].md`
 	// and `??.md` match 2-byte UTF-8 `é` (`0xC3 0xA9`) byte-by-byte identically to Git).
-	utf8Root := t.TempDir()
+	utf8Root := testutil.TempDir(t)
 	if err := os.WriteFile(filepath.Join(utf8Root, ".gitignore"), []byte("private/[![:alpha:]][![:alpha:]].md\nwild/??.md\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -713,7 +715,7 @@ func TestIgnoreMatcherNestedGitignoreAndEnvDefaults(t *testing.T) {
 
 	// Sol Tur-31 P1-6: nested ignore cache keys MUST use ASCII-only folding so `k` and `K` (U+212A)
 	// never collide in loadedDirs/EnsurePath.
-	kelvinRoot := t.TempDir()
+	kelvinRoot := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(kelvinRoot, "k"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -742,7 +744,7 @@ func TestIgnoreMatcherNestedGitignoreAndEnvDefaults(t *testing.T) {
 
 	// Sol Tur-31 P1-7: root `/docs/private/**` MUST still allow NewIgnoreMatcher to discover nested
 	// `docs/private/.gitignore` negation `!keep.md` so full Sync matches path-based loading.
-	nestedNegRoot := t.TempDir()
+	nestedNegRoot := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(nestedNegRoot, "docs", "private"), 0o755); err != nil {
 		t.Fatal(err)
 	}

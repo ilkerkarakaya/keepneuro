@@ -4,10 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestAnalyzeInstructionTaxCalculatesSectionTokensAndMemoryOverlap(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	claudeMD := "# Project Guide\n\n## SQLite WAL Policy\nLedger mandates SQLite WAL mode with synchronous=NORMAL and busy_timeout=5000ms.\n\n## Coding Style\nRun gofmt before committing.\n"
 	if err := os.WriteFile(filepath.Join(root, "CLAUDE.md"), []byte(claudeMD), 0o644); err != nil {
 		t.Fatal(err)
@@ -43,7 +45,7 @@ func TestAnalyzeInstructionTaxCalculatesSectionTokensAndMemoryOverlap(t *testing
 }
 
 func TestAnalyzeInstructionTaxBlocksIgnoredAndSymlinkedParentDir(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(root, "private"), 0o755); err != nil {
 		t.Fatal(err)
 	}

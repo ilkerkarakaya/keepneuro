@@ -441,6 +441,72 @@ func isKeepNeuroCommandItem(item any, harness string) bool {
 	return false
 }
 
+// globalHookEntries returns the hook entries this version registers, keyed by event.
+func globalHookEntries(ch, absBin string) map[string]any {
+	events, matchers := []string{"UserPromptSubmit", "PostToolUse", "Stop"}, map[string]string{}
+	switch ch {
+	case "claude":
+		events = append(events, "PostToolUseFailure")
+		matchers["PostToolUse"], matchers["PostToolUseFailure"] = claudePostToolMatcher, claudeShellMatcher
+	case "codex":
+		matchers["PostToolUse"] = "Bash|apply_patch"
+	case "antigravity":
+		events = []string{"PreInvocation", "PostToolUse", "Stop"}
+		matchers["PostToolUse"] = antigravityPostToolMatcher
+	}
+	out := map[string]any{}
+	for _, ev := range events {
+		handler := map[string]any{"type": "command", "command": renderGlobalHookCommand(ch, ev, absBin)}
+		if ch == "antigravity" && matchers[ev] == "" {
+			out[ev] = []any{handler}
+			continue
+		}
+		entry := map[string]any{"hooks": []any{handler}}
+		if m := matchers[ev]; m != "" {
+			entry["matcher"] = m
+		}
+		out[ev] = []any{entry}
+	}
+	return out
+}
+
+// globalHooksOutdated reports whether a registered harness lacks an event or
+// tool matcher that this version relies on, or runs another event's command.
+// Binary paths are not compared.
+func globalHooksOutdated(harness string) bool {
+	ch := canonicalHarnessName(harness)
+	_, targetPath, err := globalHookTargetPath(ch)
+	if err != nil {
+		return false
+	}
+	obj, err := readJSONObject(targetPath)
+	if err != nil {
+		return false
+	}
+	key := "hooks"
+	if ch == "antigravity" {
+		key = keepNeuroTag
+	}
+	current, _ := obj[key].(map[string]any)
+	for ev, want := range globalHookEntries(ch, "kn") {
+		wantMatcher, _ := want.([]any)[0].(map[string]any)["matcher"].(string)
+		items, _ := current[ev].([]any)
+		found := false
+		for _, it := range items {
+			if b, err := json.Marshal(it); err != nil || !strings.Contains(string(b), "hook "+ch+" "+ev+" --registration global") {
+				continue
+			}
+			m, _ := it.(map[string]any)
+			matcher, _ := m["matcher"].(string)
+			found = found || matcher == wantMatcher
+		}
+		if !found {
+			return true
+		}
+	}
+	return false
+}
+
 func upsertGlobalHookItem(existing any, harness string, entry map[string]any) []any {
 	var out []any
 	if list, ok := existing.([]any); ok {
@@ -939,47 +1005,13 @@ func InstallGlobalHooksTransactionalForProject(projectRoot, projectStateDir, com
 			}
 		}
 
-		switch ch {
-		case "claude":
+		entries := globalHookEntries(ch, absBin)
+		if ch == "antigravity" {
+			obj[keepNeuroTag] = entries
+		} else {
 			hooks := ensureMap(obj, "hooks")
-			matchers := map[string]string{
-				"PostToolUse":        "Edit|Write|MultiEdit|NotebookEdit|Bash",
-				"PostToolUseFailure": "Bash",
-			}
-			for _, ev := range []string{"UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop"} {
-				entry := map[string]any{
-					"hooks": []any{map[string]any{"type": "command", "command": renderGlobalHookCommand("claude", ev, absBin)}},
-				}
-				if m := matchers[ev]; m != "" {
-					entry["matcher"] = m
-				}
-				hooks[ev] = upsertGlobalHookItem(hooks[ev], "claude", entry)
-			}
-		case "codex":
-			hooks := ensureMap(obj, "hooks")
-			for _, ev := range []string{"UserPromptSubmit", "PostToolUse", "Stop"} {
-				entry := map[string]any{
-					"hooks": []any{map[string]any{"type": "command", "command": renderGlobalHookCommand("codex", ev, absBin)}},
-				}
-				if ev == "PostToolUse" {
-					entry["matcher"] = "Bash|apply_patch"
-				}
-				hooks[ev] = upsertGlobalHookItem(hooks[ev], "codex", entry)
-			}
-		case "antigravity":
-			obj[keepNeuroTag] = map[string]any{
-				"PreInvocation": []any{
-					map[string]any{"type": "command", "command": renderGlobalHookCommand("antigravity", "PreInvocation", absBin)},
-				},
-				"PostToolUse": []any{
-					map[string]any{
-						"matcher": antigravityPostToolMatcher,
-						"hooks":   []any{map[string]any{"type": "command", "command": renderGlobalHookCommand("antigravity", "PostToolUse", absBin)}},
-					},
-				},
-				"Stop": []any{
-					map[string]any{"type": "command", "command": renderGlobalHookCommand("antigravity", "Stop", absBin)},
-				},
+			for ev, items := range entries {
+				hooks[ev] = upsertGlobalHookItem(hooks[ev], ch, items.([]any)[0].(map[string]any))
 			}
 		}
 
@@ -1190,6 +1222,10 @@ func DeinitGlobalHooksFiltered(filterHarnesses []string, apply bool) (GlobalDein
 		targetPath := entry.Path
 		if strings.TrimSpace(targetPath) == "" {
 			targetPath = expectedPath
+		}
+		// CODEX_HOME can differ from the one used at install time.
+		if ch == "codex" && filepath.Base(targetPath) == filepath.Base(expectedPath) {
+			baseDir = filepath.Dir(targetPath)
 		}
 		if err := checkPathChainNoSymlink(baseDir, targetPath); err != nil {
 			return rep, fmt.Errorf("global deinit %s: %w", ch, err)

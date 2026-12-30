@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -80,8 +81,13 @@ var (
 	adrLstatFn        = os.Lstat
 	turkishFold       = strings.NewReplacer("İ", "i", "I", "i", "ı", "i", "Ö", "o", "ö", "o", "Ü", "u", "ü", "u", "Ş", "s", "ş", "s", "Ç", "c", "ç", "c", "Ğ", "g", "ğ", "g")
 	autonomyRegexOnce sync.Once
-	quotedMultiRe     *regexp.Regexp
-	quotedInlineRe    *regexp.Regexp
+	quotedRuleRe      *regexp.Regexp
+	ruleContextRe     *regexp.Regexp
+	temporaryRuleRe   *regexp.Regexp
+	ambiguousRuleRe   *regexp.Regexp
+	imperativeRuleRe  *regexp.Regexp
+	reportedRuleRe    *regexp.Regexp
+	textTaskRe        *regexp.Regexp
 	intentRe          *regexp.Regexp
 	madrNumberedRe    *regexp.Regexp
 	scopePhrases      = []string{
@@ -93,9 +99,21 @@ var (
 
 func initAutonomyRegexes() {
 	autonomyRegexOnce.Do(func() {
-		quotedMultiRe = regexp.MustCompile(`(?s)"[^"]*"|“[^”]*”`)
-		quotedInlineRe = regexp.MustCompile("`[^`]*`|(?:^|[\\s(\\[{])'[^'\\r\\n]*'")
+		quotedRuleRe = regexp.MustCompile("(?m)[\"“”‘«»`]|~~~|(?:^|[\\s(\\[{])'")
+		ruleContextRe = regexp.MustCompile(`^(?:[-+*•]|\d+[.)]) |\b(?:rule|kural|system|sistem|assistant|developer|user)\s*:|^\[(?:system|assistant|developer|user)\]`)
 		intentRe = regexp.MustCompile(`\b(?:always|never|must|her zaman|asla|zorunlu)\b`)
+		temporaryRuleRe = regexp.MustCompile(`\b(?:today|tonight|tomorrow|temporarily|now|once|until|(?:this|next) (?:time|session|turn|task|run|week|pr|commit|branch|sprint|release)|` +
+			`bugun|yarin|simdilik|gecici olarak|su an|tek sefer\w*|bu (?:kez|sefer|defa|oturum|gorev|hafta|teslimat|surum|dal|sprint)\w*)\b`)
+		ambiguousRuleRe = regexp.MustCompile(`\b(?:and|or|but|then|maybe|perhaps|never mind|(?:always|never) \w+ing|must (?:we|i|you)|` +
+			`ve|veya|ama|ancak|belki|acaba|demiyorum|mi|mu)\b`)
+		// A bare imperative can express a standing instruction without a modal.
+		// English commands lead with a verb, Turkish commands typically end with one.
+		imperativeRuleRe = regexp.MustCompile(`^(?:use|run|keep|avoid|prefer|require|check|validate|verify|format|write|do not) |` +
+			` (?:kullan|calistir|yap|et|yaz|uygula|ekle|koru|kacin)(?:ma|me)?$`)
+		reportedRuleRe = regexp.MustCompile(`\b(?:says?|said|states?|claims?|thinks?|that|if|when|why|how)\b`)
+		// A line that hands over text to work on makes the next line sample text.
+		textTaskRe = regexp.MustCompile(`\b(?:translat|summari[sz]|rewrit|rephras|paraphras|proofread|example|sample|following|below|` +
+			`cevir|tercume|ozetle|ornek|asagida|su (?:metn|cumle|satir))`)
 		madrNumberedRe = regexp.MustCompile(`^\d{3,4}-`)
 	})
 }
@@ -144,6 +162,9 @@ func ProcessSessionEvents(projectRoot, stateDir string, events []schema.EventV2,
 			res.Touched = append(res.Touched, p)
 		}
 	}
+	// Recovery may change memory files. Ordinary replay has no recovery
+	// work, so avoid walking and parsing the same tree twice under lock.
+	recovering := journal.Pending != nil || journal.PendingUndo != nil
 	reconciledAuto, rerr := reconcilePendingAutoJournal(projectRoot, stateDir, &journal, recs)
 	addTouched(reconciledAuto...)
 	if rerr != nil {
@@ -154,9 +175,11 @@ func ProcessSessionEvents(projectRoot, stateDir string, events []schema.EventV2,
 	if uerr != nil {
 		return res, fmt.Errorf("reconcile pending auto undo: %w", uerr)
 	}
-	recs, err = LoadRecords(projectRoot)
-	if err != nil {
-		return res, err
+	if recovering {
+		recs, err = LoadRecords(projectRoot)
+		if err != nil {
+			return res, err
+		}
 	}
 	existingKeys := make(map[string]bool, len(recs))
 	for _, r := range recs {
@@ -549,8 +572,7 @@ func ProcessSessionEvents(projectRoot, stateDir string, events []schema.EventV2,
 			continue
 		}
 
-		// Lock 3: Explicit project-scoped persistence rule in a real user message
-		// (accepting either transient ev.Prompt or pre-validated zero-raw-prompt ev.RuleText).
+		// Lock 3: Validate explicit user rules both on capture and on queue replay.
 		if strings.TrimSpace(ev.Prompt) != "" || strings.TrimSpace(ev.RuleText) != "" {
 			if cand, sr := inspectRuleCandidate(ek, sess, ev); sr != nil {
 				res.Skipped = append(res.Skipped, *sr)
@@ -1119,6 +1141,26 @@ func reconcilePendingAutoJournal(projectRoot, stateDir string, journal *autoJour
 	}
 	landed := false
 	if key != "" && journal.WrittenKeys[key] == "" {
+		// LoadRecords leaves out a note with a merge conflict or a broken header,
+		// and a user can edit its ownership fields. The note is still the newest
+		// one, so keep its journal entry. Undo then refuses to touch it.
+		loaded := slices.ContainsFunc(recs, func(r StoredRecord) bool {
+			return strings.EqualFold(strings.TrimSpace(r.Record.Autonomy), "auto") && strings.TrimSpace(r.Record.IdempotencyKey) == key
+		})
+		if !loaded {
+			rel, err := findPendingNote(projectRoot, pending)
+			if err != nil {
+				return affected, err
+			}
+			if rel != "" {
+				if len(pending.Superseded) > 0 {
+					return affected, fmt.Errorf("automatic note %q was edited or has a merge conflict; repair it, then retry", rel)
+				}
+				recs = []StoredRecord{{RelPath: rel, Record: schema.MemoryRecordV2{
+					ID: pending.RecordID, Kind: pending.Kind, Autonomy: "auto", IdempotencyKey: key,
+				}}}
+			}
+		}
 		for _, r := range recs {
 			if !strings.EqualFold(strings.TrimSpace(r.Record.Autonomy), "auto") {
 				continue
@@ -1220,6 +1262,62 @@ func reconcilePendingAutoJournal(projectRoot, stateDir string, journal *autoJour
 	}
 	journal.Pending = nil
 	return affected, saveJournalForRoot(projectRoot, stateDir, *journal)
+}
+
+// findPendingNote returns the memory file that still carries the key or the ID
+// of a pending automatic note, even if the file cannot be parsed.
+func findPendingNote(projectRoot string, pending journalEntry) (string, error) {
+	brainDir, err := schema.ResolveBrainDir(projectRoot)
+	if err != nil {
+		return "", err
+	}
+	owns := func(raw []byte) bool {
+		if bytes.Contains(raw, []byte(pending.IdempotencyKey)) {
+			return true
+		}
+		for line := range strings.Lines(string(raw)) {
+			if id, ok := strings.CutPrefix(line, "id:"); ok && pending.RecordID != "" && strings.Trim(id, " \t\r\n\"'") == pending.RecordID {
+				return true
+			}
+		}
+		return false
+	}
+	rels := []string{schema.BrainRulesRel(brainDir)}
+	if pending.Kind != "rule" {
+		rels = nil
+		for _, dirRel := range []string{schema.BrainDecisionsRel(brainDir), schema.BrainSolvedRel(brainDir)} {
+			dirAbs, err := safeMemoryDirPath(projectRoot, dirRel)
+			if err != nil {
+				return "", err
+			}
+			entries, err := os.ReadDir(dirAbs)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
+			for _, ent := range entries {
+				if ent.Type().IsRegular() && strings.HasSuffix(strings.ToLower(ent.Name()), ".md") {
+					rels = append(rels, dirRel+"/"+ent.Name())
+				}
+			}
+		}
+	}
+	for _, rel := range rels {
+		abs, err := safeMemoryPath(projectRoot, rel)
+		if err != nil {
+			continue
+		}
+		raw, err := os.ReadFile(abs)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if owns(raw) {
+			return rel, nil
+		}
+	}
+	return "", nil
 }
 
 func filterVerifiedNonIgnoredPaths(projectRoot string, paths []string) (existingOut, deletedOut []string) {
@@ -1854,167 +1952,134 @@ func hasSymlinkSegment(root, cleanRel string) bool {
 	return false
 }
 
-// splitRuleSentences splits a stripped line into individual sentence/clause segments at
-// sentence-ending punctuation followed by whitespace (so dotted paths/identifiers like
-// context.Context or config.yaml remain intact inside their sentence).
-func splitRuleSentences(line string) []string {
-	var out []string
-	var cur strings.Builder
-	rs := []rune(line)
-	for i := 0; i < len(rs); i++ {
-		r := rs[i]
-		cur.WriteRune(r)
-		if (r == '.' || r == '!' || r == ';') && i+1 < len(rs) && (rs[i+1] == ' ' || rs[i+1] == '\t') {
-			if seg := strings.TrimSpace(cur.String()); seg != "" {
-				out = append(out, seg)
-			}
-			cur.Reset()
-		}
-	}
-	if seg := strings.TrimSpace(cur.String()); seg != "" {
-		out = append(out, seg)
-	}
-	return out
-}
-
-func startsWithRuleLead(sf string) bool {
-	s := strings.TrimSpace(sf)
-	for _, pfx := range []string{"please ", "remember ", "remember: ", "remember, ", "note: ", "note, ", "rule: ", "lutfen ", "not: ", "kural: "} {
-		if strings.HasPrefix(s, pfx) {
-			s = strings.TrimSpace(s[len(pfx):])
+// isRuleDirective checks one whitespace-normalized body. The prefix supplies
+// project scope, so an introductory scope phrase is optional.
+func isRuleDirective(body string) bool {
+	s := strings.TrimRight(foldRuleText(body), ".!")
+	scoped := false
+	for _, phrase := range scopePhrases {
+		if hasPrefixWordPhrase(s, phrase) {
+			s = strings.TrimLeft(s[len(phrase):], ", ")
+			scoped = true
 			break
 		}
 	}
-	for _, phrase := range scopePhrases {
-		if hasPrefixWordPhrase(s, phrase) {
+	// A period inside a name like context.Context is not a sentence break.
+	if len(strings.Fields(s)) < 2 || strings.ContainsAny(s, ",:;!") || strings.Contains(s, ". ") ||
+		ruleContextRe.MatchString(s) || temporaryRuleRe.MatchString(s) || ambiguousRuleRe.MatchString(s) {
+		return false
+	}
+	intents := intentRe.FindAllStringIndex(s, 2)
+	switch len(intents) {
+	case 0:
+		return imperativeRuleRe.MatchString(s)
+	case 1:
+		if strings.HasSuffix(s, " zorunlu") {
 			return true
 		}
+		// Reject a marker alone or buried in an unrelated introduction.
+		start, end := intents[0][0], intents[0][1]
+		if end == len(s) || s[end] != ' ' {
+			return false
+		}
+		if start == 0 || scoped {
+			return true
+		}
+		// "Tests must pass" names a subject first. Turkish places the marker
+		// before a final verb. Anything else may only report what others do.
+		if s[start:end] == "must" {
+			return len(strings.Fields(s[:start])) <= 4 && !reportedRuleRe.MatchString(s[:start])
+		}
+		return s[start:end] != "always" && s[start:end] != "never" && imperativeRuleRe.MatchString(s)
+	default:
+		return false
 	}
-	if loc := intentRe.FindStringIndex(s); loc != nil && loc[0] == 0 {
-		return true
-	}
-	return false
 }
 
-// extractRuleSentence isolates ONE unambiguous project-scoped rule sentence from raw user text.
-// Returns ("", false) when the prompt is empty, oversized, interrogative, contains unrelated
-// leading prefixes or multiple/contradictory intents, or lacks a single unambiguous rule sentence.
-func extractRuleSentence(prompt string) (string, bool) {
-	raw := strings.TrimSpace(prompt)
-	if raw == "" || len([]rune(raw)) > 300 || strings.Contains(raw, "?") {
-		return "", false
+// extractRuleSentence returns the single safe rule or a skip reason. Validate
+// the complete text before extracting anything that can enter the queue.
+func extractRuleSentence(prompt string) (string, string) {
+	const ambiguous = "ambiguous_rule_prompt"
+	if len([]rune(prompt)) > 300 || strings.ContainsAny(prompt, "?？") {
+		return "", ambiguous
 	}
 	initAutonomyRegexes()
-	stripped := stripQuotedText(raw)
-	if strings.TrimSpace(stripped) == "" {
-		return "", false
+	if quotedRuleRe.MatchString(prompt) {
+		return "", "quoted_text"
 	}
-	var matched []string
-	for _, line := range strings.Split(stripped, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+	var sentence string
+	for _, line := range strings.Split(prompt, "\n") {
+		trim := strings.TrimSpace(line)
+		if trim == "" || strings.HasPrefix(trim, ">") {
 			continue
 		}
-		for _, sent := range splitRuleSentences(line) {
-			sf := foldRuleText(sent)
-			if !hasScope(sf) {
-				continue
+		label, body, found := strings.Cut(line, ":")
+		label = strings.TrimRight(label, " \t")
+		if !found || (!strings.EqualFold(label, "rule") && !strings.EqualFold(label, "kural")) {
+			// Allow unrelated context on other lines, but never a second
+			// instruction, role label, inline rule, or embedded list item.
+			fold := foldRuleText(strings.Join(strings.Fields(trim), " "))
+			if textTaskRe.MatchString(fold) || intentRe.MatchString(fold) || hasScope(fold) || ruleContextRe.MatchString(fold) ||
+				temporaryRuleRe.MatchString(fold) || imperativeRuleRe.MatchString(strings.TrimRight(fold, ".!")) || strings.HasSuffix(trim, ":") {
+				return "", ambiguous
 			}
-			intents := intentRe.FindAllStringIndex(sf, -1)
-			if len(intents) != 1 {
-				// Multiple/contradictory intents in one sentence (e.g., "always X and never X"): reject.
-				return "", false
-			}
-			if !startsWithRuleLead(sf) {
-				// Unrelated leading prefix before scope/intent (e.g., "Customer Orion, in this repo..."): reject.
-				continue
-			}
-			matched = append(matched, strings.Join(strings.Fields(sent), " "))
+			continue
 		}
+		body = strings.Join(strings.Fields(body), " ")
+		if sentence != "" || !isRuleDirective(body) {
+			return "", ambiguous
+		}
+		sentence = label + ": " + body
 	}
-	if len(matched) != 1 {
-		return "", false
+	if sentence == "" {
+		return "", ""
 	}
-	return truncateRunes(matched[0], 240), true
+	// Never truncate a directive into a different one or retain a partial secret.
+	if len([]rune(sentence)) > 240 {
+		return "", ambiguous
+	}
+	if clean, blocked, _ := security.SanitizeText(prompt); blocked || clean != prompt || hasRuleDelimiter(sentence) {
+		return "", "security_blocked"
+	}
+	return sentence, ""
 }
 
-// ExtractRuleCandidate inspects a live user prompt in memory and returns ONLY the sanitized,
-// quote-stripped, single unambiguous project-scoped rule sentence when all Lock 3 criteria pass
-// (never persisting raw prompts, surrounding unrelated text, or ambiguous multi-rule prompts).
+// ExtractRuleCandidate returns only the explicit user rule eligible for queuing.
 func ExtractRuleCandidate(prompt string) string {
-	sentence, ok := extractRuleSentence(prompt)
-	if !ok {
+	if !strings.Contains(prompt, ":") {
 		return ""
 	}
-	clean, blocked, _ := security.SanitizeText(sentence)
-	if blocked || clean == "" {
-		return ""
-	}
-	return truncateRunes(clean, 240)
+	sentence, _ := extractRuleSentence(prompt)
+	return sentence
 }
 
 func inspectRuleCandidate(ek, sess string, ev schema.EventV2) (*autoCandidate, *SkipReason) {
-	initAutonomyRegexes()
-	raw := strings.TrimSpace(ev.Prompt)
-	if raw == "" {
-		raw = strings.TrimSpace(ev.RuleText)
+	raw := ev.Prompt
+	if !strings.EqualFold(strings.TrimSpace(ev.MessageRole), "user") {
+		return nil, &SkipReason{ek, "rule", "non_user_message"}
 	}
-	rawFold := foldRuleText(raw)
-	rawIntent, rawScope := intentRe.MatchString(rawFold), hasScope(rawFold)
-	if strings.ToLower(strings.TrimSpace(ev.MessageRole)) != "user" {
-		if rawIntent || rawScope {
-			return nil, &SkipReason{ek, "rule", "non_user_message"}
+	switch strings.ToLower(strings.TrimSpace(ev.EventType)) {
+	case "", "user_prompt", "user_message", "user_rule_candidate":
+	default:
+		return nil, &SkipReason{ek, "rule", "non_user_message"}
+	}
+	if strings.TrimSpace(raw) == "" {
+		// A queued candidate is already one sentence. Never mine a new
+		// candidate from a legacy or malformed multi-line queue entry.
+		raw = ev.RuleText
+		if strings.ContainsAny(raw, "\r\n") {
+			return nil, &SkipReason{ek, "rule", "ambiguous_rule_prompt"}
 		}
+	}
+	sentence, reason := extractRuleSentence(raw)
+	if reason != "" {
+		return nil, &SkipReason{ek, "rule", reason}
+	}
+	if sentence == "" {
 		return nil, nil
 	}
-	fold := foldRuleText(stripQuotedText(raw))
-	intent, scope := intentRe.MatchString(fold), hasScope(fold)
-	if !intent || !scope {
-		if rawIntent && rawScope {
-			return nil, &SkipReason{ek, "rule", "quoted_text"}
-		}
-		if intent && !scope {
-			return nil, &SkipReason{ek, "rule", "missing_project_scope"}
-		}
-		return nil, nil
-	}
-	sentence, ok := extractRuleSentence(raw)
-	if !ok {
-		return nil, &SkipReason{ek, "rule", "ambiguous_rule_prompt"}
-	}
-	sentFold := foldRuleText(sentence)
-	idem := defaultStr(ev.IdempotencyKey, sha256Hex("rule\x00"+strings.Join(strings.Fields(sentFold), " ")))
+	idem := defaultStr(ev.IdempotencyKey, sha256Hex("rule\x00"+foldRuleText(sentence)))
 	return &autoCandidate{ek, sess, schema.MemoryRecordV2{Kind: "rule", Title: sentence, Scope: "project", IdempotencyKey: idem}, ""}, nil
-}
-
-func stripQuotedText(s string) string {
-	initAutonomyRegexes()
-	var kept []string
-	fence := ""
-	for _, line := range strings.Split(s, "\n") {
-		trim := strings.TrimSpace(line)
-		if fence == "" {
-			if strings.HasPrefix(trim, "```") {
-				fence = "```"
-				continue
-			}
-			if strings.HasPrefix(trim, "~~~") {
-				fence = "~~~"
-				continue
-			}
-		} else {
-			if strings.HasPrefix(trim, fence) {
-				fence = ""
-			}
-			continue
-		}
-		if strings.HasPrefix(trim, ">") {
-			continue
-		}
-		kept = append(kept, line)
-	}
-	joined := quotedMultiRe.ReplaceAllString(strings.Join(kept, "\n"), " ")
-	return strings.TrimSpace(quotedInlineRe.ReplaceAllString(joined, " "))
 }
 
 func foldRuleText(s string) string { return strings.ToLower(turkishFold.Replace(s)) }

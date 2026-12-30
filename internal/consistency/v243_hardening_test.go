@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,11 +15,12 @@ import (
 
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 func TestPrepareIngestPackageRejectsIgnoredAndSymlink(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	docsDir := filepath.Join(root, "docs")
 	if err := os.MkdirAll(docsDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -65,8 +67,8 @@ func TestPrepareIngestPackageRejectsIgnoredAndSymlink(t *testing.T) {
 }
 
 func TestPrepareDeepAndCheckSkipActivelyIgnoredAndStaleFiles(t *testing.T) {
-	root := t.TempDir()
-	stateDir := t.TempDir()
+	root := testutil.TempDir(t)
+	stateDir := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(root, "docs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -170,8 +172,8 @@ func TestPrepareDeepAndCheckSkipActivelyIgnoredAndStaleFiles(t *testing.T) {
 }
 
 func TestCheckEvidenceAndApplyRejectIgnoredPaths(t *testing.T) {
-	root := t.TempDir()
-	stateDir := t.TempDir()
+	root := testutil.TempDir(t)
+	stateDir := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(root, ".brain", "wiki"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -237,8 +239,8 @@ func TestCheckEvidenceAndApplyRejectIgnoredPaths(t *testing.T) {
 }
 
 func TestApplyIngestBatchLockedRollbackAndPostHashGuard(t *testing.T) {
-	root := t.TempDir()
-	stateDir := t.TempDir()
+	root := testutil.TempDir(t)
+	stateDir := testutil.TempDir(t)
 	wikiDir := filepath.Join(root, ".brain", "wiki")
 	docsDir := filepath.Join(root, "docs")
 	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
@@ -256,7 +258,7 @@ func TestApplyIngestBatchLockedRollbackAndPostHashGuard(t *testing.T) {
 		Path: "docs/spec.md", LineStart: 1, LineEnd: 2, SHA256: hex.EncodeToString(sum[:]), Excerpt: "Value is 777",
 	}}
 	existingPath := filepath.Join(wikiDir, "existing.md")
-	origExisting := []byte("original existing wiki content\n")
+	origExisting := sealWiki([]byte("---\ntitle: Original\n---\noriginal existing wiki content\n"))
 	if err := os.WriteFile(existingPath, origExisting, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -287,6 +289,9 @@ func TestApplyIngestBatchLockedRollbackAndPostHashGuard(t *testing.T) {
 		t.Fatal("expected ApplyIngestBatchLocked to fail on injected item 3 error")
 	}
 	gotExisting, err := os.ReadFile(existingPath)
+	if calls != 3 {
+		t.Fatalf("rollback test did not reach third write: %d", calls)
+	}
 	if err != nil || string(gotExisting) != string(origExisting) {
 		t.Fatalf("expected existing.md restored to original, got %q err=%v", string(gotExisting), err)
 	}
@@ -324,8 +329,8 @@ func TestApplyIngestBatchLockedRollbackAndPostHashGuard(t *testing.T) {
 }
 
 func TestApplyIngestBatchLockedCrashRecoveryCommittedAndCorruptGuard(t *testing.T) {
-	root := t.TempDir()
-	stateDir := t.TempDir()
+	root := testutil.TempDir(t)
+	stateDir := testutil.TempDir(t)
 	wikiDir := filepath.Join(root, ".brain", "wiki")
 	docsDir := filepath.Join(root, "docs")
 	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
@@ -465,8 +470,8 @@ func TestApplyIngestBatchLockedCrashRecoveryCommittedAndCorruptGuard(t *testing.
 }
 
 func TestIngestTxAcceptsDoubleDotInFilenameAndRejectsTraversal(t *testing.T) {
-	root := t.TempDir()
-	stateDir := t.TempDir()
+	root := testutil.TempDir(t)
+	stateDir := testutil.TempDir(t)
 	canon, err := workspace.ResolveRoot(root)
 	if err != nil {
 		t.Fatal(err)
@@ -532,5 +537,95 @@ func TestCheckCaseOnlyStagedRenameNoFalseAnchorDrift(t *testing.T) {
 	}
 	if len(lines) < 2 || lines[1] != "ExpectedAnchorToken" {
 		t.Fatalf("unexpected staged lines: %v", lines)
+	}
+}
+
+// When a batch fails after publishing a page and the user edited that page in
+// the meantime, the edit stays and the page from before the batch stays
+// recoverable. The same holds when a crash leaves the rollback to the next run.
+func TestFailedBatchKeepsPreviousPageAfterInterveningEdit(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		t.Run(fmt.Sprintf("crash=%v", crash), func(t *testing.T) {
+			root, err := workspace.ResolveRoot(testutil.TempDir(t)) // as every entry point does
+			if err != nil {
+				t.Fatal(err)
+			}
+			stateDir := testutil.TempDir(t)
+			src := []byte("# Spec\nValue is 777.\n")
+			page := filepath.Join(root, ".brain", "wiki", "existing.md")
+			orig := []byte("---\ntitle: Original\n---\nwritten by hand\n")
+			for p, b := range map[string][]byte{filepath.Join(root, "docs", "spec.md"): src, page: orig} {
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, b, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ev := []schema.EvidenceV2{{Path: "docs/spec.md", LineStart: 1, LineEnd: 2, SHA256: sha256HexBytes(src), Excerpt: "Value is 777"}}
+			batch, _ := json.Marshal(IngestBatchApplyPayload{SchemaVersion: schema.SchemaVersion, Items: []IngestApplyPayload{
+				{TargetRelPath: ".brain/wiki/existing.md", Title: "One", Kind: "wiki", Body: "Updated.", Evidence: ev},
+				{TargetRelPath: ".brain/wiki/new.md", Title: "Two", Kind: "wiki", Body: "Created.", Evidence: ev},
+			}})
+			edit := []byte("edited while the batch was running\n")
+			origHook, origRemove := ingestBeforeWriteHookFn, ingestRemoveTxFn
+			t.Cleanup(func() { ingestBeforeWriteHookFn, ingestRemoveTxFn = origHook, origRemove })
+			journal := filepath.Join(stateDir, ingestTxFile)
+			var saved []byte
+			calls := 0
+			ingestBeforeWriteHookFn = func(string, []byte, os.FileMode) error {
+				if calls++; calls < 2 {
+					return nil
+				}
+				saved, _ = os.ReadFile(journal)
+				if err := os.WriteFile(page, edit, 0o644); err != nil {
+					return err
+				}
+				return errors.New("injected write failure")
+			}
+			previous := filepath.Join(stateDir, WikiPreviousDir, previousName(".brain/wiki/existing.md"))
+			if _, err := ApplyIngestWithReplacement(root, stateDir, batch, ".brain/wiki/existing.md"); err == nil {
+				t.Fatal("expected the batch to fail")
+			}
+			if crash {
+				// Replay the state a crash would have left behind.
+				if err := os.RemoveAll(filepath.Dir(previous)); err != nil {
+					t.Fatal(err)
+				}
+				if err := stagePrevious(stateDir, ".brain/wiki/existing.md", sha256HexBytes(orig), orig); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(journal, saved, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := recoverInterruptedIngestTx(root, stateDir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, err := os.ReadFile(page); err != nil || string(got) != string(edit) {
+				t.Fatalf("user edit lost: %q %v", got, err)
+			}
+			if got, err := os.ReadFile(previous); err != nil || string(got) != string(orig) {
+				t.Fatalf("page from before the batch is not recoverable: %q %v", got, err)
+			}
+			if _, err := os.Stat(journal); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("journal left behind: %v", err)
+			}
+		})
+	}
+}
+
+func TestIngestNullItemsIsASinglePage(t *testing.T) {
+	root := testutil.TempDir(t)
+	src := []byte("Value is 777.\n")
+	if err := os.WriteFile(filepath.Join(root, "spec.md"), src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	payload := fmt.Sprintf(`{"schema_version":2,"items":null,"target_rel_path":".brain/wiki/a.md","title":"A","kind":"wiki","body":"B","evidence":[{"path":"spec.md","line_start":1,"line_end":1,"sha256":%q,"excerpt":"Value is 777"}]}`, sha256HexBytes(src))
+	if out, err := ApplyIngestBatch(root, []byte(payload)); err != nil || len(out) != 1 {
+		t.Fatalf("got %v, %v", out, err)
+	}
+	if _, err := ApplyIngestBatch(root, []byte(`{"schema_version":2,"items":[]}`)); err == nil {
+		t.Fatal("an empty batch must be rejected")
 	}
 }

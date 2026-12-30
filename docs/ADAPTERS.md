@@ -4,19 +4,49 @@ KeepNeuro integrates natively with **Claude Code**, **Codex CLI**, and **Google 
 
 When `kn` is available on `PATH`, `kn init` emits portable project commands (`kn hook <harness> <event> --root .`), or with `--global-hooks` registers user-level hooks (`~/.claude/settings.json`, `$CODEX_HOME/hooks.json`, `~/.gemini/config/hooks.json`) using `--registration global` so `kn hook` automatically resolves the nearest trusted ancestor root (stopping at untrusted `.git` or `.brain/` boundaries, user home, and filesystem roots). Single-source routing (stored in machine-local `<stateBase>/trusted.json` in default `project` mode, or `<stateDir>/hook-sources.json` in `external` mode) selects which registration (`project`, `global`, or `plugin`) delivers output and queues events per harness (and automatically hands Claude routing back to an enabled plugin when `kn deinit --global-hooks --apply` removes global hooks). Note that routing controls delivery rather than preventing the host CLI from spawning registered hook processes. All hooks run under a **250 ms** internal hook deadline (fail-open on timeout), verify machine-local trust + OS file-identity bindings before `sql.Open`, and emit zero stdout (exit `0`) on miss, error, timeout, or `KEEPNEURO_OFF=1`.
 
+## Automatic memory in v2.7
+
+Automatic rule capture requires a line beginning with `Rule:` or `Kural:` followed by one clear, durable instruction. The prefix already sets the project scope, so `Rule: Always use tabs.` and `Kural: Commit öncesi gofmt çalıştır.` both work. KeepNeuro skips a rule without a message when it is a list item, a question, quoted or in backticks, joins two instructions (`and`, `ve`, a comma), or is limited in time (`today`, `bu sefer`). Use `kn remember --kind rule` for those. Filters for user role and secrets still apply. Older unprefixed prompts in the queue no longer become new rules. Existing records stay in place. Manual mode disables automatic capture. Run `kn init` before using `kn remember`.
+
+If `kn doctor` reports a missing automatic memory journal, preserve the current local files and inspect any unexpected changes. After confirming the workspace is yours, run `kn init`, then `kn sync` and `kn doctor`. Pending events can be processed after the repair. Events already lost with a deleted local folder cannot be recovered from a file scan.
+
+### Checking event delivery
+
+Hooks keep up to 1,000 recent events in `pending-events.jsonl`. Under contention, a waiting writer can offer one sanitized event to the current writer using a temporary `.kn-event-*` file in the same state directory. In project mode the file name and event are authenticated together. A writer can include up to 32 offers in one atomic queue replacement. It publishes receipts only after that replacement succeeds. A later sync or write removes abandoned offers after their expiry and a one-second grace period. Expired offers are never replayed.
+
+Use `kn status --json` or `kn doctor --json` to inspect `usage.queue_unconfirmed`. The field is omitted when zero. It counts hook publications that could not be confirmed while local telemetry was available. It contains no command, path, session ID or prompt, and does not affect the recall abstention rate. Compare it before and after a session. A missing receipt can also follow a successful write. The counter is best effort because a process timeout, a locked database or unavailable telemetry can prevent the increment.
+
+If the count increases, run a foreground `kn sync` and check the affected files with `kn recall --strict`. A scan can find file changes. It cannot reconstruct a missing sequence of failed test, edit and passing test. Verify that sequence before saving it manually. Silent hook exit alone does not establish delivery.
+
+## What each assistant supports
+
+| | Claude Code | Codex CLI | Antigravity |
+| :--- | :--- | :--- | :--- |
+| Recall on prompts | Yes | Yes | Yes |
+| New, changed and deleted files found after `Stop` | Live check | Live check | Live check |
+| Fix-Guard after an edit | Yes | Synthetic | No, the hook never writes output |
+| Known fix after a failed command | Yes | Only with an explicit error or exit code | No |
+| Automatic solution from fail, edit, pass | Live check | No, hooks carry no exit code | No, hooks carry the exit code only as free text |
+
+"Live check" means one session each on Windows with a synthetic project on 28 December 2026 (Claude Code used its PowerShell tool, Codex CLI 0.179.0, Antigravity CLI 1.6.4). "Synthetic" means tested with constructed hook input only. In the live Codex session a failed test reached the hook as plain output without an error or exit code.
+
+Every `Stop` compares file times across the project, so files changed by a shell command, another program or a lost event are found as well. Unchanged files are not parsed again.
+
 ## Claude Code
+
+An automatic solution needs a direct foreground test command such as `go test ./...`, optionally after `NAME=value` settings. Pipes, `&&`, `cd` prefixes, background jobs, interruptions, error output and conflicting exit codes do not count as a pass. Known fixes are recalled for any failing shell command.
 
 **Managed files:** `.claude/settings.local.json` by default *(plus `.mcp.json` when `--with-mcp` is passed; both tracked in `ownership.json`)*.
 
 - Hooks are merged under `hooks.{UserPromptSubmit,PostToolUse,PostToolUseFailure,Stop}` with `"id": "keepneuro-v2"`.
-- Matchers: `PostToolUse` uses `Edit|Write|MultiEdit|NotebookEdit|Bash`; `PostToolUseFailure` uses `Bash`.
+- Matchers: `PostToolUse` uses `Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell`; `PostToolUseFailure` uses `Bash|PowerShell`. Projects and global hooks set up before v2.7 need `kn init` or `kn install` once more to add PowerShell.
 - By default (`v2.4.1+`), `kn init` wires hooks only to avoid per-turn MCP tool-schema overhead on unrelated prompts. Pass `--with-mcp` to register `mcpServers.keepneuro` in `.mcp.json` (preserving any pre-existing user-owned `keepneuro` entry with a warning). When re-running `kn init` after upgrading from `v2.3.x`, an existing KeepNeuro-owned `.mcp.json` entry is preserved with a migration warning rather than silently deleted.
 
 | Event | Stdin Fields Used | Stdout Wire Format / Side Effect |
 | :--- | :--- | :--- |
 | `UserPromptSubmit` | `session_id`, `turn_id`, `prompt`, `cwd` | Extracts sanitized Lock 3 rule candidates in memory (never persisting raw prompts); on hit emits `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"..."}}` (empty on miss/abstention) |
-| `PostToolUse` | `tool_name`, `tool_input`, `tool_response`, `exit_code`, `error`, `is_interrupt`, `session_id`, `cwd` | Queues sanitized write-path or verified passing test command (rejecting non-zero/ambiguous `tool_response`) into `pending-events.jsonl`; on write tools, emits at most one compact (`<= 60` tok) `Fix-Guard` / `Drift` notice per `(session, record)` only when a pinned canonical `evidence_hashes` file's disk SHA changed (empty stdout otherwise) |
-| `PostToolUseFailure` | `tool_name`, `tool_input`, `error`, `exit_code`, `is_interrupt` | Ignores interrupts; queues sanitized failure + error summary; runs SQL-filtered `solved`-only recall (`>= 1.8x` margin) and emits `hookSpecificOutput` with `hookEventName: "PostToolUseFailure"` |
+| `PostToolUse` | `tool_name`, `tool_input`, `tool_response`, `exit_code`, `error`, `is_interrupt`, `session_id`, `cwd` | Queues sanitized write-path or verified passing test command (a completed foreground `tool_response`, rejecting non-zero or ambiguous results) into `pending-events.jsonl`; on write tools, emits at most one compact (`<= 60` tok) `Fix-Guard` / `Drift` notice per `(session, record)` only when a pinned canonical `evidence_hashes` file's disk SHA changed (empty stdout otherwise) |
+| `PostToolUseFailure` | `tool_name`, `tool_input`, `error`, `exit_code`, `is_interrupt` | Ignores interrupts; queues a sanitized failure for direct test commands; for any failing shell command runs SQL-filtered `solved`-only recall (`>= 1.8x` margin) and emits `hookSpecificOutput` with `hookEventName: "PostToolUseFailure"` |
 | `Stop` / `SessionEnd` | — | Spawns detached background `kn sync --bg` (empty stdout) |
 
 ## Codex CLI
@@ -39,7 +69,7 @@ args = ["mcp", "--root", "."]
 | Event | Stdin Fields Used | Stdout Wire Format / Side Effect |
 | :--- | :--- | :--- |
 | `UserPromptSubmit` | `session_id`, `turn_id`, `prompt`, `cwd` | Evaluates Lock 3 rule candidate in memory; on hit emits `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"..."}}` |
-| `PostToolUse` | `tool_name`, `tool_input`, `tool_response`, `command`, `exit_code`, `error`, `changed_paths` | Parses write/`apply_patch` paths and shell exit codes; queues pass/fail/edit events with error summary; on shell failure emits SQL-filtered `solved`-only `hookSpecificOutput` (`hookEventName: "PostToolUse"`); on `apply_patch` edits to SHA-changed pinned evidence emits at most one compact (`<= 60` tok) `Fix-Guard` / `Drift` notice per `(session, record)` |
+| `PostToolUse` | `tool_name`, `tool_input`, `tool_response`, `command`, `exit_code`, `error`, `changed_paths` | Parses write paths, including the patch that Codex passes in `tool_input.command`; queues edit events, and test results only when an integration supplies a numeric exit code; on an explicit shell failure emits SQL-filtered `solved`-only `hookSpecificOutput` (`hookEventName: "PostToolUse"`); on `apply_patch` edits to SHA-changed pinned evidence emits at most one compact (`<= 60` tok) `Fix-Guard` / `Drift` notice per `(session, record)` |
 | `Stop` | — | Spawns detached background `kn sync --bg` (empty stdout) |
 
 ## Google Antigravity (`agy`)
@@ -50,7 +80,7 @@ args = ["mcp", "--root", "."]
 
 | Event | Stdin Fields Used | Stdout Wire Format / Side Effect |
 | :--- | :--- | :--- |
-| `PreInvocation` | `conversationId`, `lastUserInput`, `invocationNum`, `userTurnSeq` / `user_turn_seq`, `initialNumSteps`, `workspacePath` / `workspacePaths` | Accepts turn-1 `initialNumSteps: 0` (`agy-step-0`); fails closed if `invocationNum > 1` or both `userTurnSeq` and `initialNumSteps` are omitted/negative; on hit emits `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}` |
+| `PreInvocation` | `conversationId`, `lastUserInput`, `invocationNum`, `userTurnSeq` / `user_turn_seq`, `initialNumSteps`, `workspacePath` / `workspacePaths` | Accepts turn-1 `initialNumSteps: 0` (`agy-step-0`); injects only on the first model call of a turn (`invocationNum: 0`); fails closed if both `userTurnSeq` and `initialNumSteps` are omitted/negative; on hit emits `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}` |
 | `PostToolUse` | `toolCall.{name,args}` or `toolName`/`toolInput`, `exitCode`, `error` | Observe/queue only using narrowed write/shell matcher (`write_file|edit_file|...|run_command|bash`); skips read-only tools and **never** emits `overwriteResult` or stdout |
 | `Stop` | `fullyIdle`, `continuationActive`, `terminationReason` | **Never** emits `decision: "continue"`; triggers background `kn sync --bg` only when `fullyIdle && !continuationActive` and reason is not `continue`/`tool_call` |
 
@@ -164,7 +194,7 @@ Every project file edited by `kn init` is recorded in machine-local `<metaDir>/o
 
 When you run `kn deinit --apply`:
 1. If a managed file still matches its recorded `post` hash, KeepNeuro restores the exact pre-edit bytes from `init-backups/`.
-2. If you edited the file after `kn init` (even if you later re-ran `kn init`), KeepNeuro preserves your edits by stripping only KeepNeuro-tagged JSON entries or fenced blocks, deletes files that KeepNeuro originally created from scratch, removes newly emptied `.claude/`, `.codex/`, `.agents/` directories, and strips any `--local` block from `.git/info/exclude`.
+2. If you edited the file after `kn init` (even if you later re-ran `kn init`, moved the project or your editor replaced the file), KeepNeuro preserves your edits by stripping only KeepNeuro-tagged JSON entries or fenced blocks, deletes unedited files that KeepNeuro originally created from scratch, removes newly emptied `.claude/`, `.codex/`, `.agents/` directories, and strips any `--local` block from `.git/info/exclude`.
 3. Project runtime files in `.brain/.local/` (`index.sqlite3*`, `usage.sqlite3*`, `pending-events.jsonl`, `auto-journal.json`, locks, and `.brain/.local/.gitignore`), the project's entry in `<stateBase>/trusted.json` (or worktree revocation), and `<metaDir>/` (`ownership.json`, `init-backups/`) are removed while your portable `.brain/memory/` and `.brain/wiki/` Markdown content remains untouched.
 
 ## Live 3-Harness Visibility Canaries

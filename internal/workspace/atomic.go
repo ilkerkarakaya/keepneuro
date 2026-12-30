@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	mathrand "math/rand/v2"
 	"os"
@@ -98,10 +99,13 @@ func writeFileAtomicChecked(path string, data []byte, perm fs.FileMode, syncFile
 		return errors.New("target path must not be empty")
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create parent dir: %w", err)
-	}
 	tmp, err := os.CreateTemp(dir, ".kn-tmp-*")
+	if errors.Is(err, os.ErrNotExist) {
+		if mkErr := os.MkdirAll(dir, 0700); mkErr != nil {
+			return fmt.Errorf("create parent dir: %w", mkErr)
+		}
+		tmp, err = os.CreateTemp(dir, ".kn-tmp-*")
+	}
 	if err != nil {
 		return fmt.Errorf("create temp file: %w", err)
 	}
@@ -126,8 +130,12 @@ func writeFileAtomicChecked(path string, data []byte, perm fs.FileMode, syncFile
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp file: %w", err)
 	}
-	if err := os.Chmod(tmpName, perm); err != nil {
-		return fmt.Errorf("chmod temp file: %w", err)
+	// A newly created Windows temp file already has its writable bit set.
+	// Keep explicit permissions for durable files and POSIX umasks.
+	if syncFile || runtime.GOOS != "windows" || perm != 0600 {
+		if err := os.Chmod(tmpName, perm); err != nil {
+			return fmt.Errorf("chmod temp file: %w", err)
+		}
 	}
 	if preRenameCheck != nil {
 		if err := preRenameCheck(); err != nil {
@@ -211,22 +219,33 @@ func acquireManagedLockWithAge(lockPath string, timeout, staleAge time.Duration)
 	}
 
 	token := randomHex(16)
+	// Prepare the metadata before creating an externally visible lock. A hook
+	// killed during hostname lookup or serialization leaves no empty file.
+	host := currentLockHost()
 	deadline := time.Now().Add(timeout)
 	for {
+		started := time.Now()
+		payload, _ := json.Marshal(lockMeta{PID: os.Getpid(), Host: host, Token: token, CreatedAt: started.UTC().Format(time.RFC3339Nano)})
 		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
-			payload, _ := json.Marshal(lockMeta{
-				PID:       os.Getpid(),
-				Host:      currentLockHost(),
-				Token:     token,
-				CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
-			})
 			_, werr := f.Write(payload)
 			if err := errors.Join(werr, f.Close()); err != nil {
-				_ = os.Remove(lockPath)
+				// A paused creator must not delete a replacement lock.
+				removeOwnedLock(lockPath, token)
 				return nil, fmt.Errorf("write lock metadata: %w", err)
 			}
-			return &FileLock{path: lockPath, token: token}, nil
+			lock := &FileLock{path: lockPath, token: token}
+			if time.Since(started) >= deadPIDLockGrace {
+				// A contender may have seen the incomplete lock and started
+				// reclamation while this process was suspended. Freeing the path
+				// now would let that contender remove the lock of a third process,
+				// so wait for its decision and only then check who owns the path.
+				if !waitForReclaim(lockPath) || !lock.StillOwned() {
+					lock.Release()
+					return nil, ErrLockLost
+				}
+			}
+			return lock, nil
 		}
 		if !errors.Is(err, os.ErrExist) {
 			if runtime.GOOS == "windows" && errors.Is(err, os.ErrPermission) && time.Until(deadline) > 0 {
@@ -251,12 +270,34 @@ func isLockStale(lockPath string, staleAge time.Duration) bool {
 	if staleAge <= 0 {
 		return false
 	}
-	fi, err := os.Stat(lockPath)
+	fi, err := os.Lstat(lockPath)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 4096 {
+		return false
+	}
+	// Even a confirmed dead owner gets a grace period. Avoid opening a
+	// freshly created lock in every contender while its owner releases it.
+	if time.Since(fi.ModTime()) < min(staleAge, deadPIDLockGrace) {
+		return false
+	}
+	f, err := os.Open(lockPath)
 	if err != nil {
 		return false
 	}
-	data, rerr := os.ReadFile(lockPath)
-	if rerr == nil && len(data) > 0 {
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(fi, opened) || !opened.Mode().IsRegular() || opened.ModTime() != fi.ModTime() {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 4097))
+	if err != nil || int64(len(data)) != fi.Size() {
+		return false
+	}
+	// Crashes can leave the O_EXCL file empty or partway through a
+	// single metadata write. Valid but unfamiliar formats keep the long TTL.
+	if !json.Valid(data) {
+		return true
+	}
+	{
 		var meta lockMeta
 		if json.Unmarshal(data, &meta) == nil && meta.CreatedAt != "" {
 			ts, perr := time.Parse(time.RFC3339Nano, meta.CreatedAt)
@@ -278,6 +319,26 @@ func isLockStale(lockPath string, staleAge time.Duration) bool {
 		}
 	}
 	return time.Since(fi.ModTime()) >= staleAge
+}
+
+// AbandonedProjectLocks reports only known lock names. Diagnostics must not
+// acquire, remove or refresh any lock, or expose metadata from another owner.
+func AbandonedProjectLocks(stateDir, root string) []string {
+	var stale []string
+	check := func(dir, name string) {
+		if isLockStale(filepath.Join(dir, name), StaleLockAge) {
+			stale = append(stale, name)
+		}
+	}
+	for _, name := range []string{"pending-events.lock", "queue-process.lock", "memory-auto.lock", "sync.lock", "usage-recover.lock", "memory.lock", "ownership.lock", "ingest.lock"} {
+		check(stateDir, name)
+	}
+	if base, err := StateBaseForStateDir(stateDir); err == nil {
+		id := ProjectID(root)
+		check(filepath.Join(base, "locks"), "lifecycle-"+id+".lock")
+		check(filepath.Join(base, "meta", id), "ingest.lock")
+	}
+	return stale
 }
 
 // reclaimStaleLock serializes stale-lock reclamation behind an exclusive .reclaim
@@ -303,6 +364,19 @@ func reclaimStaleLock(lockPath string, staleAge time.Duration) bool {
 		return false
 	}
 	return removeFileWithRetry(lockPath)
+}
+
+// waitForReclaim reports whether no reclamation is in progress. A reclaimer
+// holds the sidecar only while it checks and removes one file.
+func waitForReclaim(lockPath string) bool {
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Lstat(lockPath + ".reclaim"); errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
 }
 
 func removeFileWithRetry(p string) bool {

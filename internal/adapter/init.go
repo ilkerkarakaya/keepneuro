@@ -106,6 +106,7 @@ type snapExpect struct {
 	checked bool
 	existed bool
 	preHash string
+	created bool // created by this init or a verified, uninterrupted earlier init
 }
 
 // Init safely initializes .brain/ (or verified legacy brain/) v2 scaffolding, trust record, harness configs, and initial index.
@@ -161,7 +162,9 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 		} else if exe, exeErr := os.Executable(); exeErr == nil && strings.TrimSpace(exe) != "" {
 			bin = exe
 			rootArg = canonRoot
-			initWarnings = append(initWarnings, "kn not found on PATH; wrote absolute binary path (put kn on PATH and re-run kn init for team-portable configs)")
+			if len(harnesses) != 0 || len(ides) != 0 {
+				initWarnings = append(initWarnings, "kn not found on PATH; wrote absolute binary path (put kn on PATH and re-run kn init for team-portable configs)")
+			}
 		} else {
 			bin = "kn"
 		}
@@ -452,6 +455,10 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 	if err != nil {
 		return InitReport{}, err
 	}
+	var moved movedOwnership
+	if brainPreExisted && !hadPrevTrust && len(ledger.Entries) == 0 {
+		moved = findMovedOwnership(ps, liveDirID)
+	}
 	markDirty(ownPath)
 	explicitHarnesses := len(opts.Harnesses) > 0
 	hookSources := map[string]string{}
@@ -495,6 +502,16 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 		rollbackGlobalHooks = gRollback
 		rep.GlobalHookFiles = gFiles
 		rep.Warnings = append(rep.Warnings, gWarns...)
+		// Hand-edited global hooks are preserved. If they are incomplete, keep
+		// the working project hooks instead of leaving the assistant without any.
+		gInstalled = slices.DeleteFunc(gInstalled, func(h string) bool {
+			if !globalHooksOutdated(h) {
+				return false
+			}
+			_, target, _ := globalHookTargetPath(h)
+			rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s: the global hooks in %s are incomplete, so this project was not switched to them; delete the KeepNeuro entries there and run the command again", h, target))
+			return true
+		})
 		harnesses = gInstalled
 		rep.Harnesses = gInstalled
 		for _, h := range gInstalled {
@@ -536,11 +553,18 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 			}
 		}
 		s := snaps[snapIdx[abs]]
-		preHash := ""
+		exp := snapExpect{root: projRootHandle, checked: true, existed: s.existed, created: !s.existed}
 		if s.existed {
-			preHash = sha256Bytes(s.raw)
+			exp.preHash = sha256Bytes(s.raw)
+			if isHookOrBlockFile(rel) {
+				if err := moved.recoverEntry(metaDir, &ledger, rel, abs, exp.preHash); err != nil {
+					return snapExpect{}, err
+				}
+				prev := ledger.Entries[rel]
+				exp.created = prev.PreHash == "" && matchesManagedFile(prev, rel, abs, exp.preHash)
+			}
 		}
-		return snapExpect{root: projRootHandle, checked: true, existed: s.existed, preHash: preHash}, nil
+		return exp, nil
 	}
 	onWrittenRel := func(rel string) func(string) {
 		return func(postHash string) {
@@ -565,7 +589,7 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 		if _, err := snapManagedRel(rel); err != nil {
 			return err
 		}
-		action, cerr := cleanOwnedJSONFile(metaDir, abs, entry, true, stripFn)
+		action, cerr := cleanOwnedJSONFile(canonRoot, metaDir, abs, entry, true, stripFn)
 		if cerr != nil {
 			return cerr
 		}
@@ -599,7 +623,8 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 					rep.Warnings = append(rep.Warnings, "Claude Code plugin is enabled; routing this repo to project hooks to prevent double execution")
 				}
 			} else if isGlobalHookActive(h) {
-				if !forceProjectHooks {
+				keepProject := hookSources[h] == "project" && globalHooksOutdated(h)
+				if !forceProjectHooks && !keepProject {
 					skipLocalHooks = true
 					hookSources[h] = "global"
 				} else {
@@ -622,8 +647,8 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 					err = mergeJSONFile(canonRoot, metaDir, &ledger, ".claude/settings.local.json", keepNeuroTag, exp, onWrittenRel(".claude/settings.local.json"), func(obj map[string]any) (bool, string) {
 						hooks := ensureMap(obj, "hooks")
 						matchers := map[string]string{
-							"PostToolUse":        "Edit|Write|MultiEdit|NotebookEdit|Bash",
-							"PostToolUseFailure": "Bash",
+							"PostToolUse":        claudePostToolMatcher,
+							"PostToolUseFailure": claudeShellMatcher,
 						}
 						for _, ev := range []string{"UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop"} {
 							entry := map[string]any{
@@ -1333,6 +1358,16 @@ func Deinit(projectRoot string, apply bool) (DeinitReport, error) {
 	if err != nil {
 		return DeinitReport{}, err
 	}
+	// After a rename the ledger still belongs to the previous project ID. Use it
+	// here too, so removing a moved project does not require another init first.
+	backupDir := metaDir
+	if len(ledger.Entries) == 0 {
+		if dirID, err := workspace.FileIdentity(canonRoot); err == nil {
+			if moved := findMovedOwnership(ps, dirID); moved.dir != "" {
+				ledger, backupDir = moved.ledger, moved.dir
+			}
+		}
+	}
 	rep := DeinitReport{ProjectRoot: canonRoot, StateDir: stateDir, Applied: apply}
 	stripHooks := func(obj map[string]any) bool {
 		hooks, ok := obj["hooks"].(map[string]any)
@@ -1390,37 +1425,37 @@ func Deinit(projectRoot string, apply bool) (DeinitReport, error) {
 		fn  func(string, workspace.OwnershipEntry, bool) (string, error)
 	}{
 		{".claude/settings.local.json", func(a string, e workspace.OwnershipEntry, d bool) (string, error) {
-			return cleanOwnedJSONFile(metaDir, a, e, d, stripHooks)
+			return cleanOwnedJSONFile(canonRoot, backupDir, a, e, d, stripHooks)
 		}},
 		{".mcp.json", func(a string, e workspace.OwnershipEntry, d bool) (string, error) {
-			return cleanOwnedJSONFile(metaDir, a, e, d, stripMCP)
+			return cleanOwnedJSONFile(canonRoot, backupDir, a, e, d, stripMCP)
 		}},
 		{".codex/hooks.json", func(a string, e workspace.OwnershipEntry, d bool) (string, error) {
-			return cleanOwnedJSONFile(metaDir, a, e, d, stripHooks)
+			return cleanOwnedJSONFile(canonRoot, backupDir, a, e, d, stripHooks)
 		}},
 		{".codex/config.toml", func(a string, e workspace.OwnershipEntry, d bool) (string, error) {
-			return cleanOwnedBlockFile(metaDir, a, e, codexBlockStart, codexBlockEnd, d)
+			return cleanOwnedBlockFile(canonRoot, backupDir, a, e, codexBlockStart, codexBlockEnd, d)
 		}},
 		{".agents/hooks.json", func(a string, e workspace.OwnershipEntry, d bool) (string, error) {
-			return cleanOwnedJSONFile(metaDir, a, e, d, stripAgy)
+			return cleanOwnedJSONFile(canonRoot, backupDir, a, e, d, stripAgy)
 		}},
 		{".cursor/mcp.json", func(a string, e workspace.OwnershipEntry, d bool) (string, error) {
-			return cleanOwnedJSONFile(metaDir, a, e, d, stripMCP)
+			return cleanOwnedJSONFile(canonRoot, backupDir, a, e, d, stripMCP)
 		}},
 		{".vscode/mcp.json", func(a string, e workspace.OwnershipEntry, d bool) (string, error) {
-			return cleanOwnedJSONFile(metaDir, a, e, d, stripVSCodeMCP)
+			return cleanOwnedJSONFile(canonRoot, backupDir, a, e, d, stripVSCodeMCP)
 		}},
 		{".gemini/settings.json", func(a string, e workspace.OwnershipEntry, d bool) (string, error) {
-			return cleanOwnedJSONFile(metaDir, a, e, d, stripMCP)
+			return cleanOwnedJSONFile(canonRoot, backupDir, a, e, d, stripMCP)
 		}},
 		{"opencode.json", func(a string, e workspace.OwnershipEntry, d bool) (string, error) {
-			return cleanOwnedJSONCFile(metaDir, a, e, d, stripOpenCodeMCP)
+			return cleanOwnedJSONCFile(backupDir, a, e, d, stripOpenCodeMCP)
 		}},
 		{"opencode.jsonc", func(a string, e workspace.OwnershipEntry, d bool) (string, error) {
-			return cleanOwnedJSONCFile(metaDir, a, e, d, stripOpenCodeMCP)
+			return cleanOwnedJSONCFile(backupDir, a, e, d, stripOpenCodeMCP)
 		}},
 		{"AGENTS.md", func(a string, e workspace.OwnershipEntry, d bool) (string, error) {
-			return cleanOwnedBlockFile(metaDir, a, e, agentsBridgeStart, agentsBridgeEnd, d)
+			return cleanOwnedBlockFile(canonRoot, backupDir, a, e, agentsBridgeStart, agentsBridgeEnd, d)
 		}},
 	}
 	touchedDirs := map[string]bool{}
@@ -1564,7 +1599,38 @@ func cleanRuntimeState(stateDir string, apply, preserveWorktreeRevoked, isProjec
 			continue
 		}
 		isDirAllowed := name == initBackupsDir || name == "ingest-backups"
-		removable := isDirAllowed || slices.Contains(runtimeStateFiles, name) ||
+		if name == consistency.WikiPreviousDir && !isProjectLocal && e.IsDir() {
+			// Only the machine-local metadata directory may own these backups.
+			backups, err := os.ReadDir(filepath.Join(stateDir, name))
+			if err != nil {
+				return err
+			}
+			owned := 0
+			for _, file := range backups {
+				hash := strings.TrimSuffix(file.Name(), ".bak")
+				if _, err := hex.DecodeString(hash); err != nil || len(hash) != sha256.Size*2 || hash == file.Name() || !file.Type().IsRegular() {
+					hasUnknown = true
+					continue
+				}
+				owned++
+				if apply {
+					full := filepath.Join(stateDir, name, file.Name())
+					if err := os.Remove(full); err != nil {
+						return err
+					}
+					rep.Removed = append(rep.Removed, full)
+				}
+			}
+			rep.Planned = append(rep.Planned, fmt.Sprintf("remove %d retained wiki backup(s)", owned))
+			if owned == len(backups) && apply {
+				if err := os.Remove(filepath.Join(stateDir, name)); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		_, _, expires, offer := pendingOfferInfo(e)
+		removable := isDirAllowed || (offer && time.Since(expires) > pendingCleanupGrace) || slices.Contains(runtimeStateFiles, name) ||
 			isKnownStateLockFile(name) || isKnownQuarantineFile(name)
 		if !removable {
 			hasUnknown = true
@@ -1677,7 +1743,7 @@ func copyLegacyMetaArtifacts(legacyDir, metaDir string) (map[string]string, erro
 	if err := copyVerifiedFile(filepath.Join(legacyDir, "ownership.json"), filepath.Join(metaDir, "ownership.json"), "ownership.json"); err != nil {
 		return nil, err
 	}
-	for _, sub := range []string{initBackupsDir, "ingest-backups", "migrate-backups"} {
+	for _, sub := range []string{initBackupsDir, "ingest-backups", consistency.WikiPreviousDir, "migrate-backups"} {
 		srcSub := filepath.Join(legacyDir, sub)
 		lfi, err := os.Lstat(srcSub)
 		if errors.Is(err, os.ErrNotExist) {
@@ -1735,7 +1801,7 @@ func cleanupLegacyExternalDataLocked(legacyDir string, verifiedHashes map[string
 	}
 
 	// 1. Delete SHA-256-reverified backup files bottom-up, removing directories ONLY when empty.
-	for _, sub := range []string{initBackupsDir, "ingest-backups", "migrate-backups"} {
+	for _, sub := range []string{initBackupsDir, "ingest-backups", consistency.WikiPreviousDir, "migrate-backups"} {
 		srcSub := filepath.Join(legacyDir, sub)
 		if _, serr := os.Lstat(srcSub); serr != nil {
 			continue
@@ -2607,9 +2673,29 @@ func tryExactRestore(stateDir, abs string, entry workspace.OwnershipEntry, apply
 	if err != nil || sha256Bytes(cur) != postHash {
 		return false, nil
 	}
-	bak, err := os.ReadFile(filepath.Join(stateDir, initBackupsDir, entry.PreHash+".bak"))
-	if err != nil || sha256Bytes(bak) != entry.PreHash {
+	bak, ok := readInitBackup(stateDir, entry.PreHash)
+	if !ok {
 		return false, nil
+	}
+	// After a move the original snapshot can already contain our integration.
+	// Use selective cleanup rather than restoring our own hooks.
+	switch filepath.ToSlash(entry.Path) {
+	case ".claude/settings.local.json", ".codex/hooks.json":
+		if obj, e := parseJSONObjectBytes(bak); e == nil && stripProjectHooks(obj) {
+			return false, nil
+		}
+	case ".agents/hooks.json":
+		if obj, e := parseJSONObjectBytes(bak); e == nil && stripProjectAgyHooks(obj) {
+			return false, nil
+		}
+	case "AGENTS.md":
+		if strings.Contains(string(bak), agentsBridgeStart) {
+			return false, nil
+		}
+	case ".codex/config.toml":
+		if strings.Contains(string(bak), codexBlockStart) {
+			return false, nil
+		}
 	}
 	if apply {
 		if err := workspace.WriteFileAtomic(abs, bak, restorePermFor(entry, abs)); err != nil {
@@ -2734,6 +2820,9 @@ func mergeJSONFileWithEntry(canonRoot, stateDir string, ledger *workspace.Owners
 	if entryHashOut != nil {
 		eh = *entryHashOut
 	}
+	if isHookOrBlockFile(rel) {
+		marker = bindManagedFile(marker, abs, expect.created)
+	}
 	return recordManagedEntryFull(stateDir, ledger, rel, preHash, marker, postHash, savedPerm, eh)
 }
 
@@ -2837,7 +2926,8 @@ func upsertTextBlockFile(canonRoot, stateDir string, ledger *workspace.Ownership
 	if existed || filePerm != 0o644 {
 		savedPerm = uint32(filePerm)
 	}
-	return "", recordManagedEntryWithPerm(stateDir, ledger, rel, preHash, startMarker+nlTag, postHash, savedPerm)
+	marker := bindManagedFile(startMarker+nlTag, abs, expect.created)
+	return "", recordManagedEntryWithPerm(stateDir, ledger, rel, preHash, marker, postHash, savedPerm)
 }
 
 func canonicalEntryHash(v any) string {
@@ -2863,7 +2953,7 @@ func extractManagedMCPEntry(obj map[string]any, marker string) (any, bool) {
 	return val, exists
 }
 
-func cleanOwnedJSONFile(stateDir, abs string, entry workspace.OwnershipEntry, apply bool, strip func(map[string]any) bool) (string, error) {
+func cleanOwnedJSONFile(canonRoot, stateDir, abs string, entry workspace.OwnershipEntry, apply bool, strip func(map[string]any) bool) (string, error) {
 	if restored, err := tryExactRestore(stateDir, abs, entry, apply); err != nil || restored {
 		if err != nil {
 			return "", err
@@ -2894,7 +2984,11 @@ func cleanOwnedJSONFile(stateDir, abs string, entry workspace.OwnershipEntry, ap
 	if !strip(obj) {
 		return "", nil
 	}
-	if len(obj) == 0 && entry.PreHash == "" {
+	if len(obj) == 0 && isHookOrBlockFile(entry.Path) {
+		if action, err := cleanEmptyIntegration(canonRoot, abs, entry, raw, apply); action != "" || err != nil {
+			return action, err
+		}
+	} else if len(obj) == 0 && entry.PreHash == "" {
 		if apply {
 			if err := os.Remove(abs); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return "", err
@@ -2914,7 +3008,7 @@ func cleanOwnedJSONFile(stateDir, abs string, entry workspace.OwnershipEntry, ap
 	return "restore", nil
 }
 
-func cleanOwnedBlockFile(stateDir, abs string, entry workspace.OwnershipEntry, startMarker, endMarker string, apply bool) (string, error) {
+func cleanOwnedBlockFile(canonRoot, stateDir, abs string, entry workspace.OwnershipEntry, startMarker, endMarker string, apply bool) (string, error) {
 	if restored, err := tryExactRestore(stateDir, abs, entry, apply); err != nil || restored {
 		if err != nil {
 			return "", err
@@ -2946,13 +3040,10 @@ func cleanOwnedBlockFile(stateDir, abs string, entry workspace.OwnershipEntry, s
 		}
 	}
 	updated := before + after
-	if strings.TrimSpace(updated) == "" && entry.PreHash == "" {
-		if apply {
-			if err := os.Remove(abs); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return "", err
-			}
+	if strings.TrimSpace(updated) == "" {
+		if action, err := cleanEmptyIntegration(canonRoot, abs, entry, raw, apply); action != "" || err != nil {
+			return action, err
 		}
-		return "remove", nil
 	}
 	if apply {
 		if err := workspace.WriteFileAtomic(abs, []byte(updated), restorePermFor(entry, abs)); err != nil {

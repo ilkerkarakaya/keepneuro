@@ -21,10 +21,10 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 ```
 
-For public GitHub Releases (`v2.5.0+`), you can also verify the GitHub Actions OIDC build provenance attestation:
+You can also verify the GitHub Actions OIDC build provenance attestation:
 
 ```sh
-gh attestation verify "kn_2.6.0_linux_amd64.tar.gz" --repo ilkerkarakaya/keepneuro
+gh attestation verify "kn_<version>_linux_amd64.tar.gz" --repo ilkerkarakaya/keepneuro
 ```
 
 > Release binaries are published with SHA-256 checksums, per-target CycloneDX 1.5 SBOMs, and public GitHub Actions OIDC build provenance. Platform Authenticode and Apple Developer ID notarization are not currently applied.

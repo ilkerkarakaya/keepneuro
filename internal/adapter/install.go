@@ -1168,7 +1168,8 @@ type PlatformInstallStatus struct {
 	Platform    string `json:"platform"`
 	HookMode    string `json:"hook_mode"` // "global", "plugin", "none", or "n/a"
 	HookPath    string `json:"hook_path,omitempty"`
-	SkillStatus string `json:"skill_status"` // "up-to-date", "outdated", "custom", or "missing"
+	HookStatus  string `json:"hook_status,omitempty"` // "up-to-date" or "outdated" for global hooks
+	SkillStatus string `json:"skill_status"`          // "up-to-date", "outdated", "custom", or "missing"
 	SkillPath   string `json:"skill_path,omitempty"`
 }
 
@@ -1228,7 +1229,10 @@ func InstallStatus(opts InstallOpts) (InstallStatusReport, error) {
 				st.HookPath = hp
 			}
 			if isGlobalHookActive(p) {
-				st.HookMode = "global"
+				st.HookMode, st.HookStatus = "global", "up-to-date"
+				if globalHooksOutdated(p) {
+					st.HookStatus = "outdated"
+				}
 			} else if p == "claude" && isClaudePluginEnabled() {
 				st.HookMode = "plugin"
 			}

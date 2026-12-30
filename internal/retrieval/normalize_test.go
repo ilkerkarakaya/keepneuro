@@ -53,7 +53,7 @@ func TestNormalizeTokensEnglishNoFalseMerge(t *testing.T) {
 		}
 	}
 
-	// Faz 1: language-aware Turkish stemming must NOT mangle common English technical nouns.
+	// Language-aware Turkish stemming must NOT mangle common English technical nouns.
 	for _, w := range []string{"module", "response", "lambda", "kotlin", "dockerfile", "pipeline", "runtime", "database", "warden", "golden"} {
 		got := NormalizeTokens("Explain how " + w + " behaves")
 		found := false

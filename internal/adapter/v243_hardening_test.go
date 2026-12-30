@@ -10,11 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 func TestAntigravityContradictoryRootPayloadsFailClosed(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome := filepath.Join(base, "home")
 	stateBase := filepath.Join(base, "state")
 	repoA := filepath.Join(fakeHome, "work", "repo-a")
@@ -66,35 +67,35 @@ QuartzBeacon listens strictly on loopback port 9417 for local metrics.
 
 	// 1. workspacePath trusted, cwd outside workspacePath (parent-walk path).
 	assertSilent("cwd_outside_workspacePath", "", map[string]any{
-		"conversationId": "agy-c1", "invocationNum": 1, "userTurnSeq": 1,
+		"conversationId": "agy-c1", "invocationNum": 0, "userTurnSeq": 1,
 		"workspacePath": repoA, "cwd": outside,
 		"lastUserInput": "What port does QuartzBeacon listen on for local metrics?",
 	})
 
 	// 2. workspacePaths=[repoA], cwd outside workspacePaths[0].
 	assertSilent("cwd_outside_workspacePaths", "", map[string]any{
-		"conversationId": "agy-c2", "invocationNum": 1, "userTurnSeq": 1,
+		"conversationId": "agy-c2", "invocationNum": 0, "userTurnSeq": 1,
 		"workspacePaths": []string{repoA}, "cwd": outside,
 		"lastUserInput": "What port does QuartzBeacon listen on for local metrics?",
 	})
 
 	// 3. workspacePath disagrees with workspacePaths.
 	assertSilent("workspacePath_disagrees_workspacePaths", "", map[string]any{
-		"conversationId": "agy-c3", "invocationNum": 1, "userTurnSeq": 1,
+		"conversationId": "agy-c3", "invocationNum": 0, "userTurnSeq": 1,
 		"workspacePath": repoA, "workspacePaths": []string{outside},
 		"lastUserInput": "What port does QuartzBeacon listen on for local metrics?",
 	})
 
 	// 4. Explicit --root repoA with contradictory payload cwd=outside MUST also fail closed!
 	assertSilent("explicit_root_contradicted_by_cwd", repoA, map[string]any{
-		"conversationId": "agy-c4", "invocationNum": 1, "userTurnSeq": 1,
+		"conversationId": "agy-c4", "invocationNum": 0, "userTurnSeq": 1,
 		"workspacePath": outside, "cwd": outside,
 		"lastUserInput": "What port does QuartzBeacon listen on for local metrics?",
 	})
 
 	// 4b. Malformed/wrong-typed workspacePath (e.g. number instead of string) must fail closed, NOT fall back to explicit --root!
 	assertSilent("malformed_workspacePath_type", repoA, map[string]any{
-		"conversationId": "agy-c4b", "invocationNum": 1, "userTurnSeq": 1,
+		"conversationId": "agy-c4b", "invocationNum": 0, "userTurnSeq": 1,
 		"workspacePath": 12345,
 		"lastUserInput": "What port does QuartzBeacon listen on for local metrics?",
 	})
@@ -105,7 +106,7 @@ QuartzBeacon listens strictly on loopback port 9417 for local metrics.
 		t.Fatal(err)
 	}
 	assertSilent("explicit_root_vs_nested_child_git_repo", repoA, map[string]any{
-		"conversationId": "agy-c4c", "invocationNum": 1, "userTurnSeq": 1,
+		"conversationId": "agy-c4c", "invocationNum": 0, "userTurnSeq": 1,
 		"workspacePath": nestedGitChild, "cwd": nestedGitChild,
 		"lastUserInput": "What port does QuartzBeacon listen on for local metrics?",
 	})
@@ -116,7 +117,7 @@ QuartzBeacon listens strictly on loopback port 9417 for local metrics.
 		if chErr := os.Chdir(nestedGitChild); chErr == nil {
 			defer func() { _ = os.Chdir(prevWD) }()
 			assertSilent("explicit_root_empty_payload_cwd_in_nested_child_git_repo", repoA, map[string]any{
-				"conversationId": "agy-c4d", "invocationNum": 1, "userTurnSeq": 1,
+				"conversationId": "agy-c4d", "invocationNum": 0, "userTurnSeq": 1,
 				"lastUserInput": "What port does QuartzBeacon listen on for local metrics?",
 			})
 			_ = os.Chdir(prevWD)
@@ -126,7 +127,7 @@ QuartzBeacon listens strictly on loopback port 9417 for local metrics.
 	// 5. Consistent payload — cwd inside workspacePath + matching workspacePaths -> succeeds!
 	goodPay, _ := json.Marshal(map[string]any{
 		"conversationId": "agy-consistent-1",
-		"invocationNum":  1,
+		"invocationNum":  0,
 		"userTurnSeq":    1,
 		"workspacePath":  repoA,
 		"workspacePaths": []string{repoA},
@@ -143,7 +144,7 @@ QuartzBeacon listens strictly on loopback port 9417 for local metrics.
 }
 
 func TestInstallGlobalHooksFirstTargetWriteFailureAndScopedRollback(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome := filepath.Join(base, "home")
 	stateBase := filepath.Join(base, "state")
 	repo := filepath.Join(base, "repo")
@@ -223,7 +224,7 @@ func TestInstallGlobalHooksFirstTargetWriteFailureAndScopedRollback(t *testing.T
 }
 
 func TestReadJSONAndJSONCRejectTrailingGarbageAndDuplicateKeys(t *testing.T) {
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 
 	badJSON := filepath.Join(dir, "bad.json")
 	_ = os.WriteFile(badJSON, []byte(`{"a": 1} {"b": 2}`), 0o644)
@@ -251,7 +252,7 @@ func TestReadJSONAndJSONCRejectTrailingGarbageAndDuplicateKeys(t *testing.T) {
 
 func TestOpenCodeJSONCLosslessCommentPreservationInitAndDeinit(t *testing.T) {
 	t.Run("existing_mcp_block_preserves_comments_across_init_reinit_edit_and_deinit", func(t *testing.T) {
-		base := t.TempDir()
+		base := testutil.TempDir(t)
 		repo := filepath.Join(base, "repo")
 		if err := os.MkdirAll(repo, 0o755); err != nil {
 			t.Fatal(err)
@@ -307,7 +308,7 @@ func TestOpenCodeJSONCLosslessCommentPreservationInitAndDeinit(t *testing.T) {
 	})
 
 	t.Run("existing_empty_mcp_with_comment_preserves_mcp_object_on_deinit", func(t *testing.T) {
-		base := t.TempDir()
+		base := testutil.TempDir(t)
 		repo := filepath.Join(base, "repo")
 		if err := os.MkdirAll(repo, 0o755); err != nil {
 			t.Fatal(err)
@@ -342,7 +343,7 @@ func TestOpenCodeJSONCLosslessCommentPreservationInitAndDeinit(t *testing.T) {
 	})
 
 	t.Run("no_initial_mcp_key_preserves_comments_across_init_and_deinit", func(t *testing.T) {
-		base := t.TempDir()
+		base := testutil.TempDir(t)
 		repo := filepath.Join(base, "repo")
 		if err := os.MkdirAll(repo, 0o755); err != nil {
 			t.Fatal(err)
@@ -377,7 +378,7 @@ func TestOpenCodeJSONCLosslessCommentPreservationInitAndDeinit(t *testing.T) {
 }
 
 func TestDeinitRefusesUncommittedIngestTxAndWorktreeExcludeRollbackIsScoped(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	stateBase := filepath.Join(base, "state")
 	mainRepo := filepath.Join(base, "main-repo")
 	wtRepo := filepath.Join(base, "wt-repo")
@@ -470,7 +471,7 @@ func jsonQuote(s string) string {
 }
 
 func TestGlobalHooksReinitAlreadyTrustedUsesCommitToken(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome := filepath.Join(base, "home")
 	stateBase := filepath.Join(base, "state")
 	repo := filepath.Join(fakeHome, "work", "repo")
@@ -581,7 +582,7 @@ func TestGlobalHooksReinitAlreadyTrustedUsesCommitToken(t *testing.T) {
 func TestGitExcludeNoTrailingNewlineRoundTrip(t *testing.T) {
 	for _, removeFirst := range []string{"main", "wt"} {
 		t.Run("remove_"+removeFirst+"_first", func(t *testing.T) {
-			base := t.TempDir()
+			base := testutil.TempDir(t)
 			stateBase := filepath.Join(base, "state")
 			mainRepo := filepath.Join(base, "main-repo")
 			wtRepo := filepath.Join(base, "wt-repo")
@@ -616,7 +617,7 @@ func TestGitExcludeNoTrailingNewlineRoundTrip(t *testing.T) {
 			}
 			var hookOut bytes.Buffer
 			req, _ := json.Marshal(map[string]any{
-				"conversationId": "c-nonl", "invocationNum": 1, "userTurnSeq": 1,
+				"conversationId": "c-nonl", "invocationNum": 0, "userTurnSeq": 1,
 				"workspacePath": canonMain, "lastUserInput": "What is LocalExcludeToken?",
 			})
 			if err := HandleHook(context.Background(), "antigravity", "PreInvocation", canonMain, bytes.NewReader(req), &hookOut); err != nil {
@@ -662,7 +663,7 @@ func TestGitExcludeNoTrailingNewlineRoundTrip(t *testing.T) {
 }
 
 func TestLocalInitReconcilesPendingCommittedGlobalHooksTx(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome := filepath.Join(base, "home")
 	stateBase := filepath.Join(base, "state")
 	repo := filepath.Join(fakeHome, "work", "repo")
@@ -726,7 +727,7 @@ func TestLocalInitReconcilesPendingCommittedGlobalHooksTx(t *testing.T) {
 }
 
 func TestImplicitHookRejectsDeclaredWorkspaceMismatchAndWrongTypedPayload(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome := filepath.Join(base, "home")
 	stateBase := filepath.Join(base, "state")
 	repo := filepath.Join(fakeHome, "work", "trusted-parent")
@@ -768,7 +769,7 @@ func TestImplicitHookRejectsDeclaredWorkspaceMismatchAndWrongTypedPayload(t *tes
 	payloadBytes, _ := json.Marshal(map[string]any{
 		"conversationId":  "c1",
 		"lastUserInput":   "What is DispatchToken?",
-		"invocationNum":   1,
+		"invocationNum":   0,
 		"initialNumSteps": zero,
 		"workspacePath":   repo,
 		"cwd":             nestedTrusted,
@@ -785,7 +786,7 @@ func TestImplicitHookRejectsDeclaredWorkspaceMismatchAndWrongTypedPayload(t *tes
 	payloadUntrusted, _ := json.Marshal(map[string]any{
 		"conversationId":  "c1b",
 		"lastUserInput":   "What is DispatchToken?",
-		"invocationNum":   1,
+		"invocationNum":   0,
 		"initialNumSteps": zero,
 		"workspacePath":   nestedUntrustedGit,
 	})
@@ -800,7 +801,7 @@ func TestImplicitHookRejectsDeclaredWorkspaceMismatchAndWrongTypedPayload(t *tes
 	payloadSubdir, _ := json.Marshal(map[string]any{
 		"conversationId":  "c1c",
 		"lastUserInput":   "What is DispatchToken?",
-		"invocationNum":   1,
+		"invocationNum":   0,
 		"initialNumSteps": zero,
 		"workspacePath":   legitSubdir,
 	})
@@ -814,7 +815,7 @@ func TestImplicitHookRejectsDeclaredWorkspaceMismatchAndWrongTypedPayload(t *tes
 	payloadSubdirExp, _ := json.Marshal(map[string]any{
 		"conversationId":  "c1d",
 		"lastUserInput":   "What is DispatchToken?",
-		"invocationNum":   1,
+		"invocationNum":   0,
 		"initialNumSteps": zero,
 		"workspacePath":   legitSubdir,
 	})
@@ -829,7 +830,7 @@ func TestImplicitHookRejectsDeclaredWorkspaceMismatchAndWrongTypedPayload(t *tes
 	for name, badDir := range map[string]string{"nested_untrusted_git": nestedUntrustedGit, "nested_trusted_child": nestedTrusted} {
 		pBad, _ := json.Marshal(map[string]any{
 			"conversationId": "c1e-" + name, "lastUserInput": "What is DispatchToken?",
-			"invocationNum": 1, "initialNumSteps": zero, "workspacePath": badDir,
+			"invocationNum": 0, "initialNumSteps": zero, "workspacePath": badDir,
 		})
 		out.Reset()
 		_ = HandleHook(context.Background(), "antigravity", "PreInvocation", repo, bytes.NewReader(pBad), &out)
@@ -860,7 +861,7 @@ func TestImplicitHookRejectsDeclaredWorkspaceMismatchAndWrongTypedPayload(t *tes
 }
 
 func TestOpenCodeConcurrentEditNotClobberedByInitRollback(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	repo := filepath.Join(base, "repo")
 	if err := os.MkdirAll(repo, 0o755); err != nil {
 		t.Fatal(err)

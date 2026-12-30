@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/consistency"
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/memory"
 	"github.com/ilkerkarakaya/keepneuro/internal/retrieval"
@@ -32,7 +33,10 @@ const (
 	PendingEventsFile = "pending-events.jsonl"
 	MaxPendingEvents  = 1000
 	maxStdinBytes     = 1 << 20
-	errorMatchMargin  = 1.8
+	// Creating a process can take over half a second when Windows scans the
+	// program first. The hook result never waits for it, only the exit does.
+	bgStartLimit     = 2 * time.Second
+	errorMatchMargin = 1.8
 )
 
 var (
@@ -52,6 +56,7 @@ var (
 	testCmdRe         *regexp.Regexp
 	testNameRe        *regexp.Regexp
 	exitCodeRe        *regexp.Regexp
+	noTestRunRe       *regexp.Regexp
 	applyPatchPathRe  *regexp.Regexp
 	writeTools        = map[string]bool{
 		"edit": true, "write": true, "multiedit": true, "notebookedit": true,
@@ -65,10 +70,12 @@ var (
 
 func initProtocolRegexes() {
 	protocolRegexOnce.Do(func() {
-		testCmdRe = regexp.MustCompile(`(?i)\b(?:go\s+test|pytest|vitest|jest|mocha|cargo\s+test|npm\s+test|pnpm\s+test|bun\s+test|dotnet\s+test|rspec|phpunit|unittest|ctest|make\s+test)\b`)
+		testCmdRe = regexp.MustCompile(`(?i)^(?:[a-z_][a-z0-9_]*=[^\s"']+\s+)*(?:(?:go|cargo|npm|pnpm|bun|dotnet|make)\s+test|(?:python3?\s+-m\s+)?(?:pytest|unittest)|(?:npx\s+)?(?:vitest|jest|mocha)|rspec|phpunit|ctest)(?:\s|$)`)
+		// Listing, compiling or printing a test plan proves nothing about the tests.
+		noTestRunRe = regexp.MustCompile(`\s--?(?i:list|list-?tests|collect-only|co|no-run|dry-run|help|version|show-only|fixtures|markers)(?:[\s=]|$)|\bgo\s+test\s(?:.*\s)?-(?:c|n|h)(?:[\s=]|$)|\bctest\s(?:.*\s)?-N(?:\s|$)|\bvitest\s+list(?:\s|$)`)
 		testNameRe = regexp.MustCompile(`\b(Test[A-Z][A-Za-z0-9_/-]*|test_[a-z0-9_]+)\b`)
 		exitCodeRe = regexp.MustCompile(`(?i)\bexit\s*(?:code|status)\s*[:=]?\s*(\d+)\b`)
-		applyPatchPathRe = regexp.MustCompile(`(?m)^\*\*\*\s+(?:Update|Add|Delete)\s+File: ([^\r\n]+)\r?$`)
+		applyPatchPathRe = regexp.MustCompile(`(?m)^\*\*\* (?:(?:Update|Add|Delete) File|Move to): ([^\r\n]+)\r?$`)
 	})
 }
 
@@ -165,6 +172,38 @@ type hookGate struct {
 	timedOut bool
 	pending  *hookPendingCommit
 	deadline time.Time
+	bgStart  chan struct{} // closed once the background sync process was created
+}
+
+// startBgSync starts the detached sync without using up the hook deadline.
+func (g *hookGate) startBgSync(projectRoot string) {
+	if g == nil {
+		triggerBgSync(projectRoot)
+		return
+	}
+	started := make(chan struct{})
+	g.mu.Lock()
+	g.bgStart = started
+	g.mu.Unlock()
+	go func() {
+		defer close(started)
+		triggerBgSync(projectRoot)
+	}()
+}
+
+// waitBgStart keeps the process alive until the sync has started. Exiting
+// earlier would cancel it, and new files would never reach the index.
+func (g *hookGate) waitBgStart() {
+	g.mu.Lock()
+	started := g.bgStart
+	g.mu.Unlock()
+	if started == nil {
+		return
+	}
+	select {
+	case <-started:
+	case <-time.After(bgStartLimit):
+	}
 }
 
 func (g *hookGate) stageCommit(p *hookPendingCommit) bool {
@@ -226,6 +265,7 @@ func HandleHookWithRegistration(ctx context.Context, harness, event, projectRoot
 	wctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	gate := &hookGate{deadline: deadline}
+	defer gate.waitBgStart()
 	outCh := make(chan []byte, 1)
 	go func() {
 		defer func() {
@@ -376,7 +416,9 @@ func executeHook(ctx context.Context, gate *hookGate, harness, event, projectRoo
 		stateDir = ps.StateDir
 		ht = hookTrust
 		var hintCanon string
-		if hasHint {
+		if hasHint && hint == expCanon {
+			hintCanon, eventCwd = expCanon, expCanon
+		} else if hasHint {
 			var herr error
 			hintCanon, herr = workspace.ResolveRoot(hint)
 			if herr != nil {
@@ -391,7 +433,7 @@ func executeHook(ctx context.Context, gate *hookGate, harness, event, projectRoo
 			eventCwd = hintCanon
 		} else {
 			eventCwd = expCanon
-			if cwd, cerr := os.Getwd(); cerr == nil && strings.TrimSpace(cwd) != "" {
+			if cwd, cerr := os.Getwd(); cerr == nil && cwd != expCanon && strings.TrimSpace(cwd) != "" {
 				if cwdCanon, rerr := workspace.ResolveRoot(cwd); rerr == nil && pathWithinRoot(expCanon, cwdCanon) {
 					if !workspace.SameCanonicalRoot(cwdCanon, expCanon) {
 						ancCwd, _, ok := workspace.FindTrustedAncestor(cwdCanon, effectiveStateDir)
@@ -403,7 +445,7 @@ func executeHook(ctx context.Context, gate *hookGate, harness, event, projectRoo
 				}
 			}
 		}
-		if declaredWS != "" {
+		if declaredWS != "" && declaredWS != expCanon && declaredWS != hintCanon {
 			wsCanon, werr := workspace.ResolveRoot(declaredWS)
 			if werr != nil {
 				return
@@ -474,7 +516,7 @@ func executeHook(ctx context.Context, gate *hookGate, harness, event, projectRoo
 	// hook (HIT, MISS, or PostToolUse) for a fresh linked worktree inheriting trust from its main repo.
 	worktreeBootstrapped := false
 	if ht != nil && ht.NeedsWorktreeBootstrap {
-		triggerBgSync(canonRoot)
+		gate.startBgSync(canonRoot)
 		worktreeBootstrapped = true
 	}
 	h := hookCtx{canonRoot: canonRoot, stateDir: stateDir, eventCwd: eventCwd, cfg: cfg, gate: gate, worktreeBootstrapped: worktreeBootstrapped}
@@ -497,23 +539,9 @@ func deliverRecall(ctx context.Context, h hookCtx, sessionID, turnKey, query str
 	if !solvedOnly && !retrieval.HasStrictSignal(query) {
 		return ""
 	}
-	idx, err := index.OpenReadOnlyContext(ctx, h.stateDir, h.canonRoot)
-	if err != nil {
-		// Linked git worktrees inherit trust from their main repo before their own .brain/.local/
-		// or index.sqlite3 exists; kick off a background sync once if executeHook did not already.
-		if !h.worktreeBootstrapped {
-			ht := workspace.HookTrustFromContext(ctx)
-			if errors.Is(err, os.ErrNotExist) || (ht != nil && ht.NeedsWorktreeBootstrap) {
-				triggerBgSync(h.canonRoot)
-			}
-		}
-		return ""
-	}
-	defer idx.Close()
-
-	// Overlap existing usage.sqlite3 open + SessionSnapshot with retrieval.Search ONLY AFTER
-	// index.OpenReadOnly succeeds AND usage.sqlite3 already exists (> 0 bytes), guaranteeing zero
-	// telemetry side effects when index is missing/unopened or on fresh abstentions.
+	// Opening usage.sqlite3 costs as much as the whole search on Windows. Start it together with
+	// the index, but ONLY when both databases already exist (> 0 bytes). The snapshot reads
+	// and never writes, so a missing or unopened index still leaves no telemetry behind.
 	type preUsageRes struct {
 		store          *telemetry.UsageStore
 		rem            int
@@ -522,8 +550,12 @@ func deliverRecall(ctx context.Context, h hookCtx, sessionID, turnKey, query str
 		turnSeen       bool
 		err            error
 	}
+	nonEmpty := func(name string) bool {
+		fi, serr := os.Stat(filepath.Join(h.stateDir, name))
+		return serr == nil && fi.Size() > 0
+	}
 	var preUsageCh chan preUsageRes
-	if fi, serr := os.Stat(filepath.Join(h.stateDir, "usage.sqlite3")); serr == nil && fi.Size() > 0 {
+	if nonEmpty("index.sqlite3") && nonEmpty("usage.sqlite3") {
 		preUsageCh = make(chan preUsageRes, 1)
 		go func() {
 			sent := false
@@ -567,6 +599,20 @@ func deliverRecall(ctx context.Context, h hookCtx, sessionID, turnKey, query str
 			_ = r.store.Close()
 		}
 	}()
+
+	idx, err := index.OpenReadOnlyContext(ctx, h.stateDir, h.canonRoot)
+	if err != nil {
+		// Linked git worktrees inherit trust from their main repo before their own .brain/.local/
+		// or index.sqlite3 exists; kick off a background sync once if executeHook did not already.
+		if !h.worktreeBootstrapped {
+			ht := workspace.HookTrustFromContext(ctx)
+			if errors.Is(err, os.ErrNotExist) || (ht != nil && ht.NeedsWorktreeBootstrap) {
+				h.gate.startBgSync(h.canonRoot)
+			}
+		}
+		return ""
+	}
+	defer idx.Close()
 
 	opts := retrieval.SearchOpts{
 		Query: query, Strict: true, SolvedOnly: solvedOnly, BudgetTokens: h.cfg.TokenBudgetTurn,
@@ -791,23 +837,15 @@ type signedPendingEventLine struct {
 	Raw json.RawMessage `json:"raw"`
 }
 
-func formatPendingEventLine(stateDir string, ev schema.EventV2) (string, error) {
-	return formatPendingEventLineContext(context.Background(), stateDir, ev)
+func formatPendingEventLine(raw []byte, hmacKey, projID string, hmacRequired bool) (string, error) {
+	return encodePendingLine(raw, hmacKey, projID, pendingEventHMACDomain, hmacRequired)
 }
 
-func formatPendingEventLineContext(ctx context.Context, stateDir string, ev schema.EventV2) (string, error) {
-	raw, err := json.Marshal(ev)
-	if err != nil {
-		return "", err
-	}
-	hmacKey, projID, hmacRequired, kerr := workspace.ProjectHMACKeyContext(ctx, stateDir, "")
-	if hmacRequired && kerr != nil {
-		return "", kerr
-	}
+func encodePendingLine(raw []byte, hmacKey, projID, domain string, hmacRequired bool) (string, error) {
 	if !hmacRequired {
 		return string(raw), nil
 	}
-	mac, merr := workspace.ComputeHMAC(hmacKey, pendingEventHMACDomain, projID, raw)
+	mac, merr := workspace.ComputeHMAC(hmacKey, domain, projID, raw)
 	if merr != nil {
 		return "", merr
 	}
@@ -828,8 +866,47 @@ func QueueEvent(stateDir string, ev schema.EventV2) error {
 	return QueueEventContext(context.Background(), stateDir, ev)
 }
 
+// Hooks must remain silent. Count an unconfirmed publication only when
+// telemetry is already available, with no event data or new time budget.
+func queueHookEvent(ctx context.Context, stateDir string, ev schema.EventV2) {
+	err := QueueEventContext(ctx, stateDir, ev)
+	if err == nil || ctx.Err() != nil || errors.Is(err, workspace.ErrUntrustedState) {
+		return
+	}
+	if fi, err := os.Lstat(filepath.Join(stateDir, "usage.sqlite3")); err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if u, err := telemetry.OpenContext(ctx, stateDir); err == nil {
+		_ = u.RecordQueueUnconfirmed(ctx)
+		_ = u.Close()
+	}
+}
+
+type pendingWrite struct {
+	ctx    context.Context
+	raw    []byte
+	result chan error
+}
+
+type pendingGroupKey struct {
+	dir   string
+	trust *workspace.HookTrustContext
+}
+
+// A writer waiting for the file lock can publish other ready events from
+// this process in the same atomic rename. Never share batches across roots.
+var pendingWriters = struct {
+	sync.Mutex
+	groups map[pendingGroupKey][]pendingWrite
+}{groups: make(map[pendingGroupKey][]pendingWrite)}
+
 // QueueEventContext is like QueueEvent and reuses any immutable per-hook HookTrustContext on ctx.
 func QueueEventContext(ctx context.Context, stateDir string, ev schema.EventV2) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if strings.TrimSpace(stateDir) == "" {
 		return errors.New("stateDir must not be empty")
 	}
@@ -857,17 +934,60 @@ func QueueEventContext(ctx context.Context, stateDir string, ev schema.EventV2) 
 	if ev.Timestamp == "" {
 		ev.Timestamp = time.Now().UTC().Format(time.RFC3339)
 	}
-	formattedLine, err := formatPendingEventLineContext(ctx, stateDir, ev)
+	raw, err := json.Marshal(ev)
 	if err != nil {
 		return err
 	}
-	unlock, err := workspace.AcquireLock(filepath.Join(stateDir, "pending-events.lock"), 50*time.Millisecond)
-	if err != nil {
-		return err
+	req := pendingWrite{ctx, raw, make(chan error, 1)}
+	key := pendingGroupKey{stateDir, workspace.HookTrustFromContext(ctx)}
+	pendingWriters.Lock()
+	group := pendingWriters.groups[key]
+	pendingWriters.groups[key] = append(group, req)
+	pendingWriters.Unlock()
+	if len(group) == 0 {
+		// Resolve once per group, outside the file lock. The key never enters
+		// shared state and every event still receives its own signature.
+		secret, id, required, writeErr := workspace.ProjectHMACKeyContext(ctx, stateDir, "")
+		var unlock func()
+		var handedOff bool
+		var until time.Time
+		if writeErr == nil {
+			wait := pendingWait
+			if deadline, ok := ctx.Deadline(); ok {
+				wait = min(wait, time.Until(deadline)-25*time.Millisecond)
+			}
+			if wait <= 0 {
+				writeErr = context.DeadlineExceeded
+			} else {
+				until = time.Now().Add(wait)
+				unlock, handedOff, writeErr = acquirePendingWriter(stateDir, req, until, secret, id, required)
+			}
+		}
+		pendingWriters.Lock()
+		batch := pendingWriters.groups[key]
+		delete(pendingWriters.groups, key)
+		pendingWriters.Unlock()
+		if handedOff {
+			req.result <- nil
+			batch = batch[1:]
+			if len(batch) != 0 {
+				unlock, writeErr = workspace.AcquireLock(filepath.Join(stateDir, "pending-events.lock"), time.Until(until))
+			}
+		}
+		if unlock != nil {
+			writeErr = appendPendingBatch(stateDir, batch, secret, id, required)
+			unlock()
+		}
+		for _, w := range batch {
+			if w.result != nil {
+				w.result <- writeErr
+			}
+		}
 	}
-	defer unlock()
-	// Re-verify under lock that a legacy external projects/<id>/ directory has not just been
-	// migrated to project mode (.brain/.local/) while we waited on pending-events.lock.
+	return <-req.result
+}
+
+func checkPendingState(stateDir string) error {
 	migrated, merr := isMigratedLegacyExternalStateDir(stateDir)
 	if merr != nil {
 		return merr
@@ -875,16 +995,49 @@ func QueueEventContext(ctx context.Context, stateDir string, ev schema.EventV2) 
 	if migrated {
 		return fmt.Errorf("%w: legacy external state directory migrated to project mode", workspace.ErrUntrustedState)
 	}
+	return nil
+}
+
+func appendPendingBatch(stateDir string, batch []pendingWrite, secret, id string, required bool) error {
+	// Recheck migration under lock even if the writer already checked before staging.
+	if err := checkPendingState(stateDir); err != nil {
+		return err
+	}
 	qPath := filepath.Join(stateDir, PendingEventsFile)
 	lines, rerr := readNonEmptyLinesStrict(qPath)
 	if rerr != nil {
 		return fmt.Errorf("read pending queue: %w", rerr)
 	}
-	lines = append(lines, formattedLine)
+	start := len(lines)
+	for i, w := range batch {
+		if err := w.ctx.Err(); err != nil {
+			w.result <- err
+			batch[i].result = nil
+			continue
+		}
+		line, err := formatPendingEventLine(w.raw, secret, id, required)
+		if err != nil {
+			return err
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == start {
+		return nil
+	}
+	claims := claimPendingOffers(stateDir, secret, id, required)
+	for _, c := range claims {
+		lines = append(lines, c.line)
+	}
 	if len(lines) > MaxPendingEvents {
 		lines = lines[len(lines)-MaxPendingEvents:]
 	}
-	return workspace.WriteFileAtomicNoSync(qPath, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	if err := workspace.WriteFileAtomicNoSync(qPath, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		return err
+	}
+	for _, c := range claims {
+		_ = os.Rename(c.base+".claim", c.ack)
+	}
+	return nil
 }
 
 // DrainPendingEvents reads and clears queued events from <stateDir>/pending-events.jsonl.
@@ -1003,11 +1156,15 @@ func SyncWorkspaceWithOpts(ctx context.Context, projectRoot string, opts SyncOpt
 	}
 	stateDir := ps.StateDir
 	var rep SyncReport
+	if !opts.Incremental && len(opts.Paths) == 0 {
+		if err := consistency.FinishPendingWikiCommit(canonRoot, stateDir, ps.MetaDir); err != nil {
+			return rep, err
+		}
+	}
 	var events []schema.EventV2
 	var consumedLines []string
 	processQueue := opts.Full || len(opts.Paths) == 0
 	var procErr error
-	var memoryTouched []string
 	if processQueue {
 		unlockQueue, qerr := workspace.AcquireLock(filepath.Join(stateDir, "queue-process.lock"), 5*time.Second)
 		if qerr != nil {
@@ -1022,7 +1179,6 @@ func SyncWorkspaceWithOpts(ctx context.Context, projectRoot string, opts SyncOpt
 		if len(events) > 0 && !cfg.Off {
 			proc, perr := memory.ProcessSessionEvents(canonRoot, stateDir, events, cfg)
 			rep.MemoryWritten = proc.Written
-			memoryTouched = proc.Touched
 			if perr != nil {
 				// Never block index freshness sync on an autonomous memory journal error:
 				// preserve pending-events.jsonl unconsumed, still refresh index.sqlite3 below
@@ -1038,20 +1194,9 @@ func SyncWorkspaceWithOpts(ctx context.Context, projectRoot string, opts SyncOpt
 	switch {
 	case len(opts.Paths) > 0 && !opts.Full:
 		rep.IndexStats, err = st.SyncPaths(ctx, canonRoot, opts.Paths)
-	case opts.Incremental && !opts.Full && procErr == nil && st.CanSkipFullWalk(ctx, 24*time.Hour):
-		extraMem := make([]string, 0, len(rep.MemoryWritten)+len(memoryTouched))
-		extraMem = append(extraMem, rep.MemoryWritten...)
-		extraMem = append(extraMem, memoryTouched...)
-		dirty := collectDirtyPaths(events, extraMem)
-		// Fast O(changed) SyncPaths when we have explicit changed paths and no shell commands
-		// that could have mutated untracked files. When no ChangedPaths were queued (e.g. Bash edits
-		// or external changes), run fast mtime-skip incremental st.Sync so new/edited files are never missed.
-		if len(dirty) > 0 && len(dirty) <= 500 && !hasShellEvents(events) {
-			rep.IndexStats, err = st.SyncPaths(ctx, canonRoot, dirty)
-		} else {
-			rep.IndexStats, err = st.Sync(ctx, canonRoot, false)
-		}
 	default:
+		// Stop receives a partial event stream. Walk once to discover new,
+		// deleted or renamed files while skipping unchanged content.
 		rep.IndexStats, err = st.Sync(ctx, canonRoot, opts.Full)
 	}
 	closeErr := st.Close()
@@ -1078,46 +1223,13 @@ func SyncWorkspaceWithOpts(ctx context.Context, projectRoot string, opts SyncOpt
 	return rep, nil
 }
 
-func hasShellEvents(events []schema.EventV2) bool {
-	for _, ev := range events {
-		if strings.TrimSpace(ev.Command) != "" {
-			return true
-		}
-		tn := strings.ToLower(strings.TrimSpace(ev.ToolName))
-		if tn == "bash" || tn == "shell" || tn == "run_command" || tn == "exec_command" {
-			return true
-		}
-	}
-	return false
-}
-
-func collectDirtyPaths(events []schema.EventV2, written []string) []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(p string) {
-		p = strings.Trim(p, "\r\n")
-		if strings.TrimSpace(p) != "" && !seen[p] {
-			seen[p] = true
-			out = append(out, p)
-		}
-	}
-	for _, ev := range events {
-		for _, p := range ev.ChangedPaths {
-			add(p)
-		}
-	}
-	for _, p := range written {
-		add(p)
-	}
-	return out
-}
-
 func peekPendingEvents(stateDir string) ([]schema.EventV2, []string, error) {
 	unlock, err := workspace.AcquireLock(filepath.Join(stateDir, "pending-events.lock"), 2*time.Second)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer unlock()
+	scanPendingOffers(stateDir, false)
 	lines, rerr := readNonEmptyLinesStrict(filepath.Join(stateDir, PendingEventsFile))
 	if rerr != nil {
 		return nil, nil, fmt.Errorf("read pending queue: %w", rerr)
@@ -1754,18 +1866,31 @@ func extractMultiEditPaths(raw json.RawMessage) []string {
 	return out
 }
 
-func extractApplyPatchPaths(raw json.RawMessage) []string {
-	initProtocolRegexes()
-	if len(raw) == 0 {
+func extractApplyPatchPaths(toolName string, raw json.RawMessage) []string {
+	tool := strings.ToLower(strings.TrimSpace(toolName))
+	if len(raw) == 0 || (tool != "apply_patch" && tool != "patch") {
 		return nil
 	}
 	var text string
 	if json.Unmarshal(raw, &text) != nil {
-		text = extractToolInputField(raw, "patch", "input", "diff", "content")
+		// Codex uses command for both Bash and apply_patch. Only the latter
+		// carries a patch, and the body must never become a queued command.
+		if tool == "apply_patch" {
+			text = extractToolInputField(raw, "command")
+		}
+		if text != "" {
+			text = strings.ReplaceAll(text, "\r\n", "\n")
+			if !strings.HasPrefix(text, "*** Begin Patch\n") || !strings.HasSuffix(text, "\n*** End Patch") {
+				return nil
+			}
+		} else {
+			text = extractToolInputField(raw, "patch", "input", "diff", "content")
+		}
 	}
 	if text == "" {
 		return nil
 	}
+	initProtocolRegexes()
 	var out []string
 	for _, m := range applyPatchPathRe.FindAllStringSubmatch(text, -1) {
 		if len(m) > 1 && strings.TrimSpace(m[1]) != "" {
@@ -1773,6 +1898,189 @@ func extractApplyPatchPaths(raw json.RawMessage) []string {
 		}
 	}
 	return out
+}
+
+// toolObject keeps JSON types intact. The hook envelope has already passed
+// json.Unmarshal, but a duplicate key must not hide a conflicting signal.
+func toolObject(raw json.RawMessage) map[string]any {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil
+	}
+	fields := make(map[string]any)
+	for dec.More() {
+		key, err := dec.Token()
+		name, ok := key.(string)
+		if err != nil || !ok {
+			return nil
+		}
+		if _, duplicate := fields[name]; duplicate {
+			return nil
+		}
+		var value any
+		if dec.Decode(&value) != nil {
+			return nil
+		}
+		fields[name] = value
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil
+	}
+	return fields
+}
+
+// A timeout requested in tool_input is a limit. Timeout metadata in a
+// response, and any indication of asynchronous execution, preclude capture.
+func foregroundTool(fields map[string]any, input bool) bool {
+	for key, v := range fields {
+		k := strings.ToLower(strings.ReplaceAll(key, "_", ""))
+		switch k {
+		case "runinbackground", "background", "isbackground", "async", "isasync",
+			"interrupted", "isinterrupt", "isinterrupted", "cancelled", "canceled", "isimage":
+			if v != false {
+				return false
+			}
+		case "timeout":
+			if _, numeric := v.(json.Number); !input || !numeric {
+				return false
+			}
+		default:
+			if strings.Contains(k, "background") || strings.Contains(k, "timeout") || strings.Contains(k, "timedout") {
+				return false
+			}
+		}
+	}
+	return fields != nil
+}
+
+// Merge only structured status fields from the envelope and response. A
+// string, null or contradictory code cannot establish a completed test.
+type toolStatus struct {
+	code    *int
+	errText string
+	failed  bool
+}
+
+func (s *toolStatus) read(fields map[string]any) bool {
+	if !foregroundTool(fields, false) {
+		return false
+	}
+	for key, v := range fields {
+		switch key {
+		case "exit_code", "exitCode", "code":
+			n, ok := v.(json.Number)
+			code, err := strconv.Atoi(string(n))
+			if !ok || err != nil || (s.code != nil && *s.code != code) {
+				return false
+			}
+			s.code = &code
+		case "error":
+			msg, ok := v.(string)
+			if !ok {
+				return false
+			}
+			s.errText = firstNonEmpty(s.errText, msg)
+		case "isError", "is_error", "failed":
+			flag, ok := v.(bool)
+			if !ok {
+				return false
+			}
+			s.failed = s.failed || flag
+		case "success", "ok":
+			flag, ok := v.(bool)
+			if !ok {
+				return false
+			}
+			s.failed = s.failed || !flag
+		case "status":
+			// Status labels alone never establish completion.
+			switch v {
+			case "ok", "passed", "success":
+			case "failed", "failure", "error":
+				s.failed = true
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (s toolStatus) clean() bool {
+	return !s.failed && s.errText == "" && (s.code == nil || *s.code == 0)
+}
+
+// Only a failure event, an explicit error or a nonzero code can get here.
+// Legacy adapters may omit the numeric code even on a definite failure.
+func (s toolStatus) failureCode() (int, bool) {
+	if s.code == nil && s.errText == "" && !s.failed {
+		return 0, false
+	}
+	code := 1
+	if s.code != nil {
+		code = *s.code
+	}
+	if n, ok := parseExitCodeFromText(s.errText); ok {
+		if s.code != nil && code != n {
+			return 0, false
+		}
+		code = n
+	}
+	return code, code != 0 && !strings.Contains(strings.ToLower(s.errText), "command timed out")
+}
+
+// Match the command being run, not a mention of a test in a script, patch,
+// argument or pipeline. No shell parsing or execution takes place here.
+func foregroundTestCommand(input json.RawMessage, fallback string, keys ...string) string {
+	cmd := strings.TrimSpace(fallback)
+	if len(input) != 0 {
+		fields := toolObject(input)
+		if !foregroundTool(fields, true) {
+			return ""
+		}
+		for _, key := range keys {
+			if v, present := fields[key]; present {
+				value, ok := v.(string)
+				value = strings.TrimSpace(value)
+				if !ok || value == "" || (cmd != "" && cmd != value) {
+					return ""
+				}
+				cmd = value
+			}
+		}
+	}
+	if !isTestCommand(cmd) || noTestRunRe.MatchString(cmd) || strings.ContainsAny(cmd, "|;&<>\r\n\x00\x60$(){}#") {
+		return ""
+	}
+	return cmd
+}
+
+// Output may contradict a structured success, but never proves one.
+func cleanTestOutput(fields map[string]any) bool {
+	initProtocolRegexes()
+	for _, key := range []string{"stdout", "stderr", "output"} {
+		v, present := fields[key]
+		if !present {
+			continue
+		}
+		text, ok := v.(string)
+		if !ok || (key == "stderr" && strings.TrimSpace(text) != "") {
+			return false
+		}
+		for _, m := range exitCodeRe.FindAllStringSubmatch(text, -1) {
+			if m[1] != "0" {
+				return false
+			}
+		}
+		for _, line := range strings.Split(text, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "FAIL" || strings.HasPrefix(line, "FAIL\t") || strings.HasPrefix(line, "--- FAIL:") {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func parseExitCodeFromText(s string) (int, bool) {
@@ -1837,7 +2145,7 @@ func queueRuleIfPresent(ctx context.Context, h hookCtx, harness, sessionID, turn
 	if ruleText == "" {
 		return
 	}
-	_ = QueueEventContext(ctx, h.stateDir, schema.EventV2{
+	queueHookEvent(ctx, h.stateDir, schema.EventV2{
 		EventType:   "user_rule_candidate",
 		Harness:     harness,
 		SessionID:   sessionID,

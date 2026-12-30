@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestGenManifestsValidAndDeterministic(t *testing.T) {
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 	sumsPath := filepath.Join(dir, "SHA256SUMS.txt")
 	sumsContent := strings.Join([]string{
 		strings.Repeat("1", 64) + "  kn_2.6.0_darwin_arm64.tar.gz",
@@ -79,7 +81,7 @@ func TestGenManifestsValidAndDeterministic(t *testing.T) {
 }
 
 func TestGenManifestsRejectsDuplicateOrMissingSums(t *testing.T) {
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 	dupPath := filepath.Join(dir, "dup.txt")
 	dup := strings.Repeat("1", 64) + "  kn_2.6.0_darwin_arm64.tar.gz\n" + strings.Repeat("1", 64) + "  kn_2.6.0_darwin_arm64.tar.gz\n"
 	_ = os.WriteFile(dupPath, []byte(dup), 0o644)

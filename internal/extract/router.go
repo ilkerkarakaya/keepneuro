@@ -3527,6 +3527,10 @@ func splitValueUnit(raw string) (string, string) {
 	return s, ""
 }
 
+// PathScope returns the environment that a file path suggests, such as "prod"
+// for deploy/production/. The word can also mean something else there.
+func PathScope(relPath string) string { return inferScope(relPath) }
+
 func inferScope(hints ...string) string {
 	initExtractRegexes()
 	for _, h := range hints {

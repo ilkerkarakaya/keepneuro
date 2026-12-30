@@ -53,9 +53,9 @@ func handleAntigravityHook(ctx context.Context, h hookCtx, event string, raw []b
 	cwd := firstNonEmpty(h.eventCwd, wsHint, p.Cwd, h.canonRoot)
 	switch normEventName(event) {
 	case "preinvocation":
-		// Fail closed: never inject on tool-loop re-invocations (invocationNum > 1)
-		// or without a verified user-turn sequence / initialNumSteps.
-		if p.InvocationNum > 1 || strings.TrimSpace(p.LastUserInput) == "" {
+		// invocationNum counts model calls within a turn from 0. Follow-up calls also
+		// raise initialNumSteps, so the turn key below cannot tell them from a new turn.
+		if p.InvocationNum != 0 || strings.TrimSpace(p.LastUserInput) == "" {
 			return nil
 		}
 		uSeq := p.UserTurnSeq
@@ -66,7 +66,7 @@ func handleAntigravityHook(ctx context.Context, h hookCtx, event string, raw []b
 		switch {
 		case uSeq > 0:
 			turnKey = fmt.Sprintf("agy-turn-%d", uSeq)
-		case p.InitialNumSteps != nil && *p.InitialNumSteps >= 0 && (p.InvocationNum == 0 || p.InvocationNum == 1):
+		case p.InitialNumSteps != nil && *p.InitialNumSteps >= 0:
 			turnKey = fmt.Sprintf("agy-step-%d", *p.InitialNumSteps)
 		default:
 			return nil
@@ -89,49 +89,51 @@ func handleAntigravityHook(ctx context.Context, h hookCtx, event string, raw []b
 		// Observe/queue ONLY; NEVER emit overwriteResult or stdout; ignore read tools & unverified errors.
 		toolName, toolArgs := p.ToolName, p.ToolInput
 		if p.ToolCall != nil {
-			toolName = firstNonEmpty(p.ToolCall.Name, toolName)
-			if len(p.ToolCall.Args) > 0 {
-				toolArgs = p.ToolCall.Args
-			}
-		}
-		ev := schema.EventV2{EventType: "post_tool_use", Harness: "antigravity", SessionID: convID, ToolName: toolName, Cwd: cwd}
-		if isWriteTool(toolName) {
-			if rel := toRelPathFrom(h.canonRoot, cwd, extractToolInputPathField(toolArgs, "Path", "TargetFile", "file_path", "path")); rel != "" {
-				ev.ChangedPaths = []string{rel}
-				_ = QueueEventContext(ctx, h.stateDir, ev)
+			// Never combine a nested tool name with another call's arguments.
+			if toolName != "" || len(toolArgs) != 0 {
 				return nil
 			}
+			toolName, toolArgs = p.ToolCall.Name, p.ToolCall.Args
 		}
-		if cmd := extractToolInputField(toolArgs, "CommandLine", "command"); cmd != "" && isTestCommand(cmd) {
-			errText := strings.TrimSpace(p.Error)
-			var exitCode int
-			hasExitCode := false
-			if p.ExitCode != nil {
-				exitCode, hasExitCode = *p.ExitCode, true
-			} else if errText != "" {
-				if parsed, ok := parseExitCodeFromText(errText); ok {
-					exitCode, hasExitCode = parsed, true
-				} else {
-					exitCode, hasExitCode = 1, true
-				}
-			}
-			if hasExitCode {
-				ev.Command, ev.ExitCode, ev.TestID = cmd, exitCode, deriveTestID(cmd, errText)
-				if exitCode == 0 && errText == "" {
-					ev.TestStatus = "pass"
-				} else if exitCode != 0 {
-					ev.TestStatus = "fail"
-					ev.ErrorSummary = extractErrorSummary(errText)
-				}
-				_ = QueueEventContext(ctx, h.stateDir, ev)
-			}
+		var status toolStatus
+		if !status.read(toolObject(raw)) {
+			return nil
 		}
+		ev := schema.EventV2{EventType: "post_tool_use", Harness: "antigravity", SessionID: convID, ToolName: toolName, Cwd: cwd}
+		if isWriteTool(toolName) && status.clean() {
+			if rel := toRelPathFrom(h.canonRoot, cwd, extractToolInputPathField(toolArgs, "Path", "TargetFile", "file_path", "path")); rel != "" {
+				ev.ChangedPaths = []string{rel}
+				queueHookEvent(ctx, h.stateDir, ev)
+			}
+			return nil
+		}
+		switch strings.ToLower(strings.TrimSpace(toolName)) {
+		case "run_command", "run_shell_command", "bash":
+		default:
+			return nil
+		}
+		cmd := foregroundTestCommand(toolArgs, "", "CommandLine", "command")
+		if cmd == "" {
+			return nil
+		}
+		// The documented result is replaceable text. Only explicit numeric
+		// exitCode extensions can establish a pass.
+		ev.Command, ev.TestID = cmd, deriveTestID(cmd, status.errText)
+		if status.clean() && status.code != nil {
+			ev.TestStatus = "pass"
+		} else if code, ok := status.failureCode(); ok {
+			ev.ExitCode, ev.TestStatus = code, "fail"
+			ev.ErrorSummary = extractErrorSummary(status.errText)
+		} else {
+			return nil
+		}
+		queueHookEvent(ctx, h.stateDir, ev)
 	case "stop":
 		// Never emit decision: "continue"; sync only when truly idle and not continuing/tool_call.
 		reason := strings.ToLower(strings.TrimSpace(p.TerminationReason))
 		if p.FullyIdle && !p.ContinuationActive && reason != "continue" && reason != "tool_call" {
 			if !h.worktreeBootstrapped {
-				triggerBgSync(h.canonRoot)
+				h.gate.startBgSync(h.canonRoot)
 			}
 		}
 	}

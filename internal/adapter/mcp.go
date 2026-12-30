@@ -22,13 +22,15 @@ import (
 const (
 	mcpMaxBudgetTokens = 600
 	mcpMinBudgetTokens = 40
-	mcpMaxQueryRunes   = 160
+	// A minimal empty result with the server metadata already needs ~70 tokens.
+	mcpAnnotatedMinBudget = 80
+	mcpMaxQueryRunes      = 160
 )
 
 // RecallToolInput defines the schema for the single kn_recall MCP tool.
 type RecallToolInput struct {
 	Query        string `json:"query" jsonschema:"Search query to recall verified project knowledge and memory"`
-	BudgetTokens int    `json:"budget_tokens,omitempty" jsonschema:"Optional token budget cap (hard-capped at 600)"`
+	BudgetTokens int    `json:"budget_tokens,omitempty" jsonschema:"Serialized response budget up to 600 tokens (minimum 80 with protocol metadata or 40 without)"`
 	MaxHits      int    `json:"max_hits,omitempty" jsonschema:"Optional maximum number of hits to return (default 3, max 8)"`
 }
 
@@ -70,11 +72,11 @@ func NewMCPServerWithOpts(projectRoot string, allowWrite bool) (*mcp.Server, err
 	if err != nil {
 		return nil, err
 	}
-	srv := mcp.NewServer(&mcp.Implementation{Name: "keepneuro", Version: schema.AppVersion}, nil)
+	srv := mcp.NewServer(mcpServerInfo(), nil)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "kn_recall",
-		Description: "Recall verified, evidence-backed project decisions, solved bugs, and code/doc citations within a 600-token cap.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in RecallToolInput) (*mcp.CallToolResult, any, error) {
+		Description: "Recall verified project decisions, solved bugs, and code or doc citations within 600 tokens. The index matches words. Start with a symbol, filename, or terms in the code's language. If no hits, retry once in the other language.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in RecallToolInput) (*mcp.CallToolResult, any, error) {
 		cfg, err := schema.LoadConfig(canonRoot)
 		if err != nil || cfg.Off {
 			return nil, nil, sanitizeMCPError(firstErr(err, errors.New("keepneuro is disabled (cfg.off)")))
@@ -91,11 +93,17 @@ func NewMCPServerWithOpts(projectRoot string, allowWrite bool) (*mcp.Server, err
 		if query == "" {
 			return nil, nil, errors.New("query must not be empty")
 		}
+		protocol, _ := req.Params.GetMeta()[mcp.MetaKeyProtocolVersion].(string)
+		annotated := protocol != ""
+		minBudget := mcpMinBudgetTokens
+		if annotated {
+			minBudget = mcpAnnotatedMinBudget
+		}
 		budget := in.BudgetTokens
 		if budget <= 0 || budget > mcpMaxBudgetTokens {
 			budget = mcpMaxBudgetTokens
-		} else if budget < mcpMinBudgetTokens {
-			budget = mcpMinBudgetTokens
+		} else if budget < minBudget {
+			budget = minBudget
 		}
 		maxHits := in.MaxHits
 		if maxHits <= 0 {
@@ -167,7 +175,7 @@ func NewMCPServerWithOpts(projectRoot string, allowWrite bool) (*mcp.Server, err
 			BudgetTokens: budget, UsedTokens: res.UsedTokens,
 			Hits: res.Hits, UnmatchedTerms: safeUnmatched,
 		}
-		out = enforceMCPResponseCap(out, budget)
+		out = enforceMCPResponseCap(out, budget, annotated)
 		raw, mErr := json.Marshal(out)
 		if mErr != nil {
 			return nil, nil, sanitizeMCPError(mErr)
@@ -222,9 +230,13 @@ func NewMCPServerWithOpts(projectRoot string, allowWrite bool) (*mcp.Server, err
 	return srv, nil
 }
 
+func mcpServerInfo() *mcp.Implementation {
+	return &mcp.Implementation{Name: "keepneuro", Version: schema.AppVersion}
+}
+
 // enforceMCPResponseCap ensures the ENTIRE serialized MCP CallToolResult wire JSON fits within capTokens (<= 600)
 // and always terminates monotonically even on tiny budgets or oversized queries.
-func enforceMCPResponseCap(out RecallToolOutput, capTokens int) RecallToolOutput {
+func enforceMCPResponseCap(out RecallToolOutput, capTokens int, annotated bool) RecallToolOutput {
 	if capTokens <= 0 || capTokens > mcpMaxBudgetTokens {
 		capTokens = mcpMaxBudgetTokens
 	}
@@ -237,11 +249,20 @@ func enforceMCPResponseCap(out RecallToolOutput, capTokens int) RecallToolOutput
 		if err != nil {
 			return 0
 		}
-		wire, err := json.Marshal(&mcp.CallToolResult{
+		// The SDK annotates successful responses after our handler returns.
+		result := &mcp.CallToolResult{
 			Content: []mcp.Content{&mcp.TextContent{Text: string(inner)}},
-		})
+		}
+		if annotated {
+			result.Meta = mcp.Meta{mcp.MetaKeyServerInfo: mcpServerInfo()}
+		}
+		wire, err := json.Marshal(result)
 		if err != nil {
 			return retrieval.EstimateTokens(string(inner))
+		}
+		if annotated {
+			// resultType is private in the SDK, so include its exact serialized size.
+			wire = append(wire, `,"resultType":"complete"`...)
 		}
 		return retrieval.EstimateTokens(string(wire))
 	}

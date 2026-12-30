@@ -62,7 +62,7 @@ func TestDeliverRecallCompactHeaderOnRepeatTurnAndIncrementalStopSync(t *testing
 		t.Fatalf("turn 2 should use CompactEnvelopeHeader, got %q", resp2.HookSpecificOutput.AdditionalContext)
 	}
 
-	// Queue 1 changed file (write tool, no shell commands) and run incremental Stop sync -> scans ONLY that 1 file.
+	// Stop must discover missed events, but only re-index changed files.
 	newDoc := filepath.Join(root, "docs", "new_note.md")
 	if err := os.MkdirAll(filepath.Dir(newDoc), 0o755); err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ func TestDeliverRecallCompactHeaderOnRepeatTurnAndIncrementalStopSync(t *testing
 	if err != nil {
 		t.Fatalf("incremental dirty sync: %v", err)
 	}
-	if repDirty.IndexStats.Indexed != 1 || repDirty.IndexStats.Scanned != 1 {
+	if repDirty.IndexStats.Indexed != 1 || repDirty.IndexStats.Skipped == 0 {
 		t.Fatalf("expected incremental dirty sync to index exactly 1 changed file, got %+v", repDirty.IndexStats)
 	}
 
@@ -97,7 +97,7 @@ func TestDeliverRecallCompactHeaderOnRepeatTurnAndIncrementalStopSync(t *testing
 	}
 
 	// Portable --root "." prefers stdin workspacePaths/cwd even when process cwd is unrelated!
-	agyPayload := `{"conversationId":"conv-dot","invocationNum":1,"initialNumSteps":0,"lastUserInput":"Why do we rotate refresh tokens in internal/auth/token.go ValidateSessionToken?","workspacePaths":[` + mustJSON(t, root) + `]}`
+	agyPayload := `{"conversationId":"conv-dot","invocationNum":0,"initialNumSteps":0,"lastUserInput":"Why do we rotate refresh tokens in internal/auth/token.go ValidateSessionToken?","workspacePaths":[` + mustJSON(t, root) + `]}`
 	var dotOut bytes.Buffer
 	if err := HandleHook(ctx, "antigravity", "PreInvocation", ".", strings.NewReader(agyPayload), &dotOut); err != nil {
 		t.Fatalf("portable dot root hook: %v", err)

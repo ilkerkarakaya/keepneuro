@@ -9,14 +9,15 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/memory"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestInitBootstrapOptInExtractsHighSignalGitCommitsIdempotently(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
-	root := t.TempDir()
-	stateBase := t.TempDir()
+	root := testutil.TempDir(t)
+	stateBase := testutil.TempDir(t)
 	t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
 
 	runGit := func(args ...string) {

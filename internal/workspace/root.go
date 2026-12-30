@@ -19,9 +19,9 @@ import (
 )
 
 const (
-	trustSchemaVersion   = 2
-	maxParentWalkDepth   = 32
-	worktreeRevokedFile  = "revoked.json"
+	trustSchemaVersion  = 2
+	maxParentWalkDepth  = 32
+	worktreeRevokedFile = "revoked.json"
 )
 
 // rootUserHomeDirFn is injectable for hermetic tests (never mutates real $HOME).
@@ -585,7 +585,14 @@ func IsWorktreeRevoked(stateDir, canonicalRoot string) bool {
 			}
 		}
 		if inRepo {
-			return false
+			// Before 2.6 the marker was written to the external state directory.
+			// Honor it until an explicit `kn init` registers this worktree.
+			stateBase, err := StateBaseForStateDir(cleanState)
+			if err != nil {
+				return true
+			}
+			id := ProjectID(canonRoot)
+			return checkLegacyRevokedFile(filepath.Join(stateBase, "projects", id, worktreeRevokedFile), canonRoot, id)
 		}
 	}
 

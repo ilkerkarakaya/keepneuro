@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/extract"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 // pdfBuilder constructs spec-valid synthetic PDF 1.4 documents with accurate xref offsets.
@@ -218,7 +219,7 @@ func buildDecompressionBombPDF() []byte {
 }
 
 func TestPDFExtractionMatrix(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := testutil.TempDir(t)
 
 	writeFixture := func(name string, data []byte) string {
 		t.Helper()

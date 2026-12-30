@@ -5,10 +5,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestFindTrustedAncestorFromSubdir(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome := filepath.Join(base, "home")
 	stateBase := filepath.Join(base, "state")
 	repo := filepath.Join(fakeHome, "work", "my-project")
@@ -44,7 +46,7 @@ func TestFindTrustedAncestorFromSubdir(t *testing.T) {
 }
 
 func TestFindTrustedAncestorStopsAtUntrustedGitAndBrainBoundaries(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome := filepath.Join(base, "home")
 	stateBase := filepath.Join(base, "state")
 	outer := filepath.Join(fakeHome, "workspace")
@@ -82,7 +84,7 @@ func TestFindTrustedAncestorStopsAtUntrustedGitAndBrainBoundaries(t *testing.T) 
 }
 
 func TestFindTrustedAncestorUninitializedZeroStateCreated(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome := filepath.Join(base, "home")
 	stateBase := filepath.Join(base, "state-fresh")
 	deep := filepath.Join(fakeHome, "a", "b", "c", "d", "e")
@@ -101,7 +103,7 @@ func TestFindTrustedAncestorUninitializedZeroStateCreated(t *testing.T) {
 }
 
 func TestWorktreeRevokeBlocksInheritedTrustAndWriteTrustClears(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	stateBase := filepath.Join(base, "state")
 	mainRepo := filepath.Join(base, "main-repo")
 	wtRepo := filepath.Join(base, "wt-repo")
@@ -156,7 +158,7 @@ func TestWorktreeRevokeBlocksInheritedTrustAndWriteTrustClears(t *testing.T) {
 }
 
 func TestResolveVerifiedGitCommonDirRejectsNonDotGitBacklink(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	mainRepo := filepath.Join(base, "main-repo")
 	wtRepo := filepath.Join(base, "wt-repo")
 	wtGitDir := filepath.Join(mainRepo, ".git", "worktrees", "wt1")
@@ -178,7 +180,7 @@ func TestResolveVerifiedGitCommonDirRejectsNonDotGitBacklink(t *testing.T) {
 }
 
 func TestWriteTrustFailurePreservesWorktreeRevocation(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	stateBase := filepath.Join(base, "state")
 	mainRepo := filepath.Join(base, "main-repo")
 	wtRepo := filepath.Join(base, "wt-repo")

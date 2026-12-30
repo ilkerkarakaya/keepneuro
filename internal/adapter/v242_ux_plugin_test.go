@@ -10,12 +10,13 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 func setupHermeticGlobalEnv(t *testing.T) (fakeHome, stateBase string) {
 	t.Helper()
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome = filepath.Join(base, "home")
 	stateBase = filepath.Join(base, "state")
 	if err := os.MkdirAll(fakeHome, 0o755); err != nil {
@@ -108,7 +109,7 @@ func TestHookAntigravityMultiWorkspaceAmbiguousFailsClosed(t *testing.T) {
 	ambig, _ := json.Marshal(map[string]any{
 		"conversationId":  "conv-ambig",
 		"lastUserInput":   "What is the max retry budget?",
-		"invocationNum":   1,
+		"invocationNum":   0,
 		"initialNumSteps": 0,
 		"workspacePaths":  []string{ws1, ws2},
 	})
@@ -122,7 +123,7 @@ func TestHookAntigravityMultiWorkspaceAmbiguousFailsClosed(t *testing.T) {
 	clearPay, _ := json.Marshal(map[string]any{
 		"conversationId":  "conv-clear",
 		"lastUserInput":   "What is the max retry budget?",
-		"invocationNum":   1,
+		"invocationNum":   0,
 		"initialNumSteps": 0,
 		"cwd":             ws1,
 		"workspacePaths":  []string{ws1, ws2},

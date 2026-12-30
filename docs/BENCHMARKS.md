@@ -1,136 +1,193 @@
-# KeepNeuro Benchmarks & Evaluation Methodology
+# KeepNeuro benchmarks
 
-KeepNeuro follows a **zero-makeup benchmark policy** ([docs/VISION.md](VISION.md)): every published claim states its exact software version, commit/binary SHA-256, operating system, harness/model versions, reasoning effort, warmup accounting, sample sizes, confidence bounds, non-significant or losing cells, and unmeasured surfaces.
+These pages show what was measured, how, and where KeepNeuro is not better. Negative percentages mean fewer tokens.
 
-**Unified token-change sign convention used across this document:** negative percentages (`-27.6%`) mean **fewer tokens consumed (savings)**; positive percentages (`+11.8%`) mean **more tokens consumed (overhead)**.
-
----
-
-## 1. Current Release Deterministic & 3-OS Storage Performance (`v2.6.0` @ `4c6b9b32`)
-
-### 3-OS GitHub Actions CI Tier-1 Measurements (CI Run `50647800012`, Go `1.26.12`, `CGO_ENABLED=0`)
-
-Measured across all 3 desktop operating systems using the compiled-binary 9-test Tier-1 acceptance suite ([tests/tier1/](../tests/tier1/)) — fresh-process latency measured **after OS page-cache warmup** — also verified end-to-end across all 6 release targets, CycloneDX 1.5 SBOMs, Homebrew/Scoop manifests, notices, and 3-OS packaged `.brain/.local/` smoke tests in Release dry-run `50647818991` (`11/11` jobs PASS):
-
-| Platform | `.brain/.local/` `ALL50 p95` | `.brain/.local/` `HIT p95` | `.brain/.local/` `MISS p95` | `external` `ALL50 p95` | 2,000-File Scale `ALL p95` (`init+sync`) | Symlink Escape Gate | Race + Vuln (`-race` / `govulncheck`) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Linux (`ubuntu-latest`)** | **`9.58 ms`** | `9.91 ms` | `3.82 ms` | `9.75 ms` | `9.11 ms` (`605 ms`) | **PASS** | **PASS** *(0 races, 0 vulns)* |
-| **macOS (`macos-latest` arm64)** | **`12.77 ms`** | `12.80 ms` | `8.18 ms` | `13.55 ms` | `11.83 ms` (`499 ms`) | **PASS** | **PASS** *(`-race` 0 races)* |
-| **Windows (`windows-latest`)** | **`23.00 ms`** | `25.27 ms` | `13.17 ms` | `21.73 ms` | `19.90 ms` (`2.087 s`) | **PASS** | — *(Windows static `CGO=0`)* |
-
-### Controlled Same-Window 3-Arm Storage-Mode Comparison (Windows 11, Go `1.26.3`, `25×` Fresh-Process Spawns/Category)
-
-Executed sequentially in the same 20-second window on the same host (warm OS page cache) to isolate the exact overhead of `v2.6.0`'s Hardened Hybrid `.brain/.local/` security gates against `v2.5.0`:
-
-| Binary & Storage Mode | `MISS` p50 / p95 | `HIT` p50 / p95 | `PostToolUse` p50 / p95 | `ParentWalk` p50 / p95 | `ALL50` p95 |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **`v2.5.0` (`external`)** | `36.2 / 39.9 ms` | `55.6 / 61.6 ms` | `51.7 / 60.9 ms` | `56.3 / 64.2 ms` | `60.7 ms` |
-| **`v2.6.0` (`external`)** | `34.7 / 37.0 ms` | `51.0 / 54.8 ms` | `49.1 / 55.7 ms` | `51.8 / 57.2 ms` | **`54.6 ms`** |
-| **`v2.6.0` (`project`, `.brain/.local/` + 7 gates)** | **`35.8 / 40.9 ms`** | **`53.1 / 62.5 ms`** | **`51.1 / 58.4 ms`** | **`53.9 / 65.7 ms`** | **`60.9 ms`** |
-
-*Measured vs. enforced thresholds disclosure: Native local runs enforce `<= 75 ms` p95 and `<= 250 ms` max across `MISS`, `HIT`, `PostToolUse`, `ParentWalk`, and `ALL50` (`TestTier1_ColdHookLatencyGate` and `TestTier1_V260_ProjectModeColdHookLatencyGate`), allowing a single retry on an isolated `> 250 ms` OS scheduling outlier or empty-stdout spike as implemented in `tests/tier1/`. On shared virtualized GitHub Actions `CI` runners (`CI != ""`), the hard `<= 250 ms` watchdog remains enforced on every category while the `75 ms` p95 and scale latency assertions are skipped (exact measured numbers are logged above).*
+- [Live comparison](#live-comparison-270)
+- [A second project that was never used before](#a-second-project-that-was-never-used-before)
+- [Other memory tools](#other-memory-tools)
+- [Real projects, without a model](#real-projects-without-a-model)
+- [Hook speed](#hook-speed)
+- [Earlier versions](#earlier-versions)
+- [Run the acceptance tests yourself](#run-the-acceptance-tests-yourself)
 
 ---
 
-## 2. Live Multi-Arm LLM Evaluation — `v2.5.0` Public 7-Arm Subset (Pre-Public Commit `96df0214`, `910` Public Windows 11 Sessions)
+## Live comparison, 2.7.0
 
-> **Version continuity & scope disclosure:** Prior to squashing pre-public development history into the clean `v2.6.0` public root commit (`4c6b9b32`), `internal/retrieval` was verified **byte-identical** between pre-public `v2.5.0` (`96df0214`) and `v2.6.0` (`4c6b9b32`) — Git tree SHA `942920d8b7e5c83aff1bad5f6e004ba3374bf073` (verifiable via `git rev-parse 4c6b9b32:internal/retrieval` or `git rev-parse v2.6.0:internal/retrieval`). The live LLM evaluation below was executed on the frozen `v2.5.0` binary and **was not re-run on `v2.6.0`**. Results below present the **7-arm public subset** (`65` tasks × `7` public arms = `455` sessions per harness, `910` sessions across both harnesses; one private internal prototype arm from the original run is omitted from public presentation, while original global Holm-adjusted `p`-values from the full experiment are preserved unmodified). **Claude Code, VS Code Copilot, Cursor, and `v2.6.0` live LLM effectiveness: `Not measured`.**
+Measured on 30 December 2026. Three assistants answered the `heldout-v1` suite in three setups: 30 questions about two small synthetic repositories and 35 unrelated prompts. That makes 65 sessions per setup and 585 in total.
 
-Evaluated on the sealed `heldout-v1` suite (`30` positive tasks + `35` negative prompts, `0` failed/timed-out/inconclusive sessions) using default hooks-only mode on `.brain/` layout:
+- **KeepNeuro:** 2.7.0 with default hooks.
+- **No tool:** the assistant without project memory.
+- **Built-in memory:** the assistant with its own memory turned on.
 
-| Harness | Model & Effort | Strict Accuracy (Value-Only) | All-Task Tokens vs Bare | Pos Tokens vs Bare | Pos Tokens vs Native | All-Task Runtime vs Native | Live Negative Injections (`95%` upper) | Cited Utilization | Active Time Mean / Median (`bare`) | Release Gate |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Codex CLI (`0.177.3`)** | `gpt-6.3-astra` (`xhigh`) | **`90.0%`** (`90.0%`) | **`-27.6%`** *(fewer)* | **`-38.8%`** *(p=0.0056 SIG)* | **`-50.9%`** *(p=0.0056 SIG)* | **`-25.3%`** | **`0 / 35`** (`<= 8.20%`) | `96.0%` (`24/25`) | **`11.65 s`** / **`9.17 s`** (`12.37 s` / `11.20 s`) | **5/5 PASS** |
-| **Antigravity (`agy 1.5.31`)** | `gemini-4-neon-xhigh` (`xhigh`) | `96.7%` (`96.7%`) | **`-8.9%`** *(fewer)* | `-12.6%` *(p=0.107 NS)* | **`-49.6%`** *(p=0.0056 SIG)* | **`-11.5%`** | **`0 / 35`** (`<= 8.20%`) | `96.0%` (`24/25`) | `15.34 s` / `12.87 s` (`14.13 s` / `11.69 s`) | **5/5 PASS** |
-| **Claude Code / VS Code / Cursor** | *Not measured* | — | — | — | — | — | — | — | — | *Not measured* |
+**Claude Code 2.1.358, `claude-sonnet-5-6`, `xhigh`**
 
-*5 Binding Release Gate Criteria evaluated per harness:* (1) No statistically significant strict-accuracy drop vs `bare` / `native` at `alpha = 0.05` (or higher strict accuracy), (2) `100%` non-fabrication rate on abstention/evidence tasks, (3) net token reduction vs `bare` and `native`, (4) `0 / 35` live negative false injections, and (5) zero failed/timed-out/inconclusive sessions.
-
-### 7-Arm Public Subset — Codex CLI (`codex-cli 0.177.3`, `gpt-6.3-astra`, `xhigh`, `455 / 455` sessions)
-
-All 4 MCP tools passed 0-LLM stdio MCP `tools/list` + `tools/call` probes and were registered in isolated `config.toml`; on Codex CLI, the agent frequently preferred local shell search over MCP (`graphify 16%`, `mempalace 4%`, `ai-memory 4%`, `basic-memory 0%`). KeepNeuro's positive-task active time (`13.15 s` vs `bare 16.41 s`) was **`19.85%` faster** (`Global Holm p=0.0288 SIG`).
-
-| Arm (Pinned Upstream) | Strict Acc (`95%` CP CI) | Value-Only | Non-Fab | Total Tokens (`Runtime + Build`) | All-Task vs Bare | Pos vs Native | Hook / MCP Prec | Funnel (`Del / Vis / Cited`) | False Inj (`Neg`) | Neg Delta (`>+500` Anom.) | Mean Active (s) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`keepneuro v2.5.0`** | **`90.0%`** `[73.5, 97.9]` | `90.0%` | `100.0%` | **`1,053,274`** (`1,053,274+0`) | **`-27.6%`** | **`-50.9%`** *(SIG)* | **`96.0%`** / — | **`100% / 96% / 96%`** | `0 / 35` | **`+3 tok`** (`0/35`) | **`11.65`** |
-| `bare` | `73.3%` `[54.1, 87.7]` | `96.7%` | `100.0%` | `1,455,245` (`1,455,245+0`) | `0.0%` | `-19.7%` *(SIG)* | — / — | `0% / 0% / 0%` | `0 / 35` | `+0 tok` (`0/35`) | `12.37` |
-| `basic-memory 0.0.1.dev1` | `66.7%` `[47.2, 82.7]` | `96.7%` | `100.0%` | `1,526,510` (`1,526,510+0`) | `+4.9%` | `-20.9%` *(SIG)* | — / — | `0% / 0% / 0%` | `0 / 35` | `+2,473 tok` (`1/35`) | `14.03` |
-| `mempalace v3.12.0` | `66.7%` `[47.2, 82.7]` | `96.7%` | `100.0%` | `1,564,016` (`1,564,016+0`) | `+7.5%` | `-17.2%` *(SIG)* | — / `100.0%` | `4% / 4% / 4%` | `0 / 35` | `+2,174 tok` (`1/35`) | `13.13` |
-| `graphify v0.9.130` | `73.3%` `[54.1, 87.7]` | **`100.0%`** | `100.0%` | `1,626,682` (`1,626,682+0`) | `+11.8%` | `-8.8%` | — / `100.0%` | `16% / 16% / 16%` | `0 / 35` | `+898 tok` (`1/35`) | `13.26` |
-| `ai-memory v3.7.5` | `66.7%` `[47.2, 82.7]` | `96.7%` | `100.0%` | `1,667,181` (`1,667,181+0`) | `+14.6%` | `-3.3%` | — / `100.0%` | `4% / 4% / 4%` | `0 / 35` | `+22 tok` (`0/35`) | `13.11` |
-| `native` | `70.0%` `[50.6, 85.3]` | `96.7%` | `100.0%` | `1,708,859` (`1,409,909+298,950`) | `+17.4%` | `0.0%` | — / — | `0% / 0% / 0%` | `0 / 35` | `-9 tok` (`1/35`) | `11.72` |
-
-### 7-Arm Public Subset — Antigravity (`agy 1.5.31`, `gemini-4-neon-xhigh`, `xhigh`, `455 / 455` sessions)
-
-All 4 MCP tools passed 0-LLM stdio MCP `tools/list` + `tools/call` health probes and were actively invoked by the agent (`basic-memory 52%`, `mempalace 40%`, `graphify 32%`, `ai-memory 32%`).
-
-| Arm (Pinned Upstream) | Strict Acc (`95%` CP CI) | Value-Only | Non-Fab | Total Tokens (`Runtime + Build`) | All-Task vs Bare | Pos vs Native | Hook / MCP Prec | Funnel (`Del / Vis / Cited`) | False Inj (`Neg`) | Neg Delta (`>+500` Anom.) | Mean Active (s) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`keepneuro v2.5.0`** | `96.7%` `[82.8, 99.9]` | `96.7%` | `100.0%` | **`1,179,093`** (`1,179,093+0`) | **`-8.9%`** | **`-49.6%`** *(SIG)* | **`96.0%`** / — | **`100% / 96% / 96%`** | `0 / 35` | **`+63 tok`** (`3/35`) | `15.34` |
-| `bare` | **`100.0%`** `[88.4, 100.0]` | `100.0%` | `100.0%` | `1,294,076` (`1,294,076+0`) | `0.0%` | `-42.3%` *(SIG)* | — / — | `0% / 0% / 0%` | `0 / 35` | `+0 tok` (`0/35`) | **`14.13`** |
-| `graphify v0.9.130` | **`100.0%`** `[88.4, 100.0]` | `100.0%` | `100.0%` | `1,575,383` (`1,575,383+0`) | `+21.7%` | `-25.9%` *(SIG)* | — / `100.0%` | `32% / 32% / 32%` | `0 / 35` | `+436 tok` (`11/35`) | `16.85` |
-| `mempalace v3.12.0` | **`100.0%`** `[88.4, 100.0]` | `100.0%` | `100.0%` | `1,701,252` (`1,701,252+0`) | `+31.5%` | `-19.5%` | — / `70.0%` | `40% / 40% / 28%` | `0 / 35` | `+1,072 tok` (`9/35`) | `17.65` |
-| `native` | `96.7%` `[82.8, 99.9]` | `96.7%` | `100.0%` | `1,980,690` (`1,331,640+649,050`) | `+53.1%` | `0.0%` | — / — | `0% / 0% / 0%` | `0 / 35` | `+29 tok` (`1/35`) | `14.76` |
-| `ai-memory v3.7.5` | **`100.0%`** `[88.4, 100.0]` | `100.0%` | `100.0%` | `2,329,711` (`2,329,711+0`) | `+80.0%` | `+7.4%` | — / `100.0%` | `32% / 32% / 32%` | `0 / 35` | `+6,555 tok` (`31/35`) | `21.72` |
-| `basic-memory 0.0.1.dev1` | **`100.0%`** `[88.4, 100.0]` | `100.0%` | `100.0%` | `2,434,566` (`2,434,566+0`) | `+88.1%` | `+12.7%` | — / `100.0%` | `52% / 52% / 52%` | `0 / 35` | `+7,121 tok` (`18/35`) | `24.59` |
-
-### Zero-Makeup Disclosures (`v2.5.0`)
-
-- **Only net-token-positive memory tool vs `bare`:** Across both harnesses, `keepneuro v2.5.0` was the only memory arm consuming fewer total tokens than `bare` (`-27.6%` Codex, `-8.9%` Antigravity); all 5 other public memory configurations (`native` + 4 MCP tools) consumed `+4.9%` to `+88.1%` more total tokens than `bare`.
-- **Transparent breakdown of strict-accuracy misses (preserved unmodified):** On Codex (`27/30`), all 3 misses had exact first-turn retrieval (`cited_or_applied=true`): `DEC-01` wrote Unicode `10⁴` instead of ASCII `10^4` (also missed by `bare`), and `BUG-01`/`BUG-05` omitted ticket IDs (`BUG-104`/`INC-418`). Meanwhile, `bare` and the other 5 public arms lost `16.7–23.3 pp` on Codex strict accuracy primarily for omitting verifiable file/line citations (`7/8` `bare` misses). On Antigravity (`29/30`), the sole miss (`BUG-01`, also missed identically by `native`, `p=1.00 NS`) had KeepNeuro deliver the exact source (`docs/changelog-notes.md:L3-L5`, `cited_or_applied=true`) and the model report the exact root cause and fix while omitting the prompt's `BUG-104` label in prose.
-- **Antigravity latency & significance:** On `gemini-4-neon-xhigh`, `keepneuro` (`15.34 s` mean) was faster than all 4 public MCP competitors (`16.85–24.59 s`) but `+1.21 s` slower than `bare` (`14.13 s`, `p=0.20 NS`), and its `-12.6%` positive token reduction vs `bare` was non-significant at `n=30` (`raw p=0.1071 NS`), while its `-49.6%` reduction vs `native` was globally significant (`Global Holm p=0.0056 SIG`).
-- **Negative-turn overhead:** All 7 public arms recorded `0/35` live negative injections on both harnesses (one-sided 95% upper bound `8.20%`); on Antigravity, 3 KeepNeuro negative turns exceeded `bare + 500 tok` (`+642`, `+723`, `+788 tok`) with `false_inj=false` (model thinking variance).
-- **Unmeasured surfaces:** **Claude Code**, **VS Code Copilot**, **Cursor**, **`v2.6.0` live LLM sessions**, and the 505-file `heldout-v2` suite (`Not measured` live).
-
-### Reproducibility Manifest (`v2.5.0`)
-
-- **Target binary:** `kn 2.5.0`, pre-public commit `96df0214` (prior to public launch history squash), `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"`, SHA-256 `bc57f5c8319671f5fc2566532d67dac5f0daea7752b89b81487a70157e943425`
-- **Host / runtime:** Windows 11 `amd64`, `go1.26.3`
-- **Harnesses:** `codex-cli 0.177.3` (`gpt-6.3-astra`, `model_reasoning_effort="xhigh"`) · `agy 1.5.31` (`gemini-4-neon-xhigh`, `--effort xhigh`)
-- **Suite & lock:** `heldout-v1` (manifest SHA-256 `b0de09243a62f12b80bdcda2bf69874ca33094627b0700ddd9dbde3d071f601c`), `versions.lock.json` (SHA-256 `d71e5e48d5c68ed46360f867e9ee41d02fc97c80e1cb0569299c11418b303567`), `seed=42`, `300 s` positive / `120 s` negative timeout
-- **Pinned public competitor versions:** `graphify v0.9.130` (`27692dd`), `basic-memory 0.0.1.dev1+1dfd148` (`1dfd148`), `mempalace v3.12.0` (`f95a9a2`), `ai-memory v3.7.5` (`4ddfe17`)
-- **Warmup policy:** Both amortized warmup/build tokens (included in `All-Task vs Bare` and `Pos vs Native`) and pure runtime tokens (`All-Task Runtime vs Native`) are reported separately; external benchmark suite (`keepneuro-bench`) and raw ledgers are maintained in a separate repository.
-
-### One-Sided 95% Clopper-Pearson Upper Bound Reference (0 False Injections)
-
-| Observed False Injections | Approximate 95% Upper Bound |
-| :---: | :---: |
-| `0 / 35` | `8.20%` |
-| `0 / 100` | `2.95%` |
-| `0 / 300` | `0.99%` |
-
----
-
-## 3. Historical Live Evaluation Archive (`v2.4.1`, Windows 11)
-
-> **Scope disclosure:** Historical `v2.4.1` multi-arm results (`1,040` original Windows 11 sessions, default CLI models prior to explicit `xhigh` pinning; Claude Code not measured). Kept for historical comparison against `v2.5.0` above.
-
-| Metric (`v2.4.1` historical) | Codex CLI | Antigravity (`agy`) | Claude Code |
+| | KeepNeuro | No tool | Built-in memory |
 | :--- | :---: | :---: | :---: |
-| Strict accuracy | `93.3%` | `100.0%` | *Not measured* |
-| All-task token usage change vs `bare` | `-29.1%` | `-14.8%` | *Not measured* |
-| Positive-task token usage change vs `bare` | `-42.5%` | `-20.9%` | *Not measured* |
-| Positive-task token usage change vs `native` | `-51.4%` | `-47.3%` | *Not measured* |
-| Live negative injections (`95% upper bound`) | `0 / 35` (`≈ 8.20%`) | `0 / 35` (`≈ 8.20%`) | *Not measured* |
-| Negative-task mean token delta vs `bare` | `+16` tokens | `+24` tokens | *Not measured* |
-| Cited utilization | `96%` | `96%` | *Not measured* |
-| Mean active task time (`KeepNeuro` vs `native`) | `9.82 s` vs `9.45 s` | `11.96 s` vs `12.24 s` | *Not measured* |
+| Strict accuracy, with 95% interval | **30 / 30** `[88.4, 100]` | 24 / 30 `[61.4, 92.3]` | 22 / 30 `[54.1, 87.7]` |
+| Value-only accuracy | **30 / 30** | 29 / 30 | 28 / 30 |
+| Total tokens | **1,858,772** | 2,756,096 | 2,929,662 |
+| Total tokens compared with no tool | **-32.6%** | – | +6.3% |
+| Tokens on project questions compared with no tool | **-46.9%** | – | +7.3% |
+| Cost reported by Claude Code | **$1.64** | $1.83 | $2.00 |
+| Tool calls on project questions | **15** | 74 | 79 |
+| Time per question, mean / median | **6.9 / 4.7 s** | 8.4 / 6.6 s | 8.3 / 6.4 s |
+| Unrelated prompts that received evidence | 0 / 35 | – | – |
+
+**Codex CLI 0.179.0, `gpt-6.3-astra`, `xhigh`**
+
+| | KeepNeuro | No tool | Built-in memory |
+| :--- | :---: | :---: | :---: |
+| Strict accuracy, with 95% interval | **30 / 30** `[88.4, 100]` | 23 / 30 `[57.7, 90.1]` | 22 / 30 `[54.1, 87.7]` |
+| Value-only accuracy | **30 / 30** | 29 / 30 | 29 / 30 |
+| Total tokens | **1,001,415** | 1,482,045 | 1,452,515 |
+| Total tokens compared with no tool | **-32.4%** | – | -2.0% |
+| Tokens on project questions compared with no tool | **-46.1%** | – | -2.9% |
+| Estimated cost compared with no tool | **-18.1%** | – | +2.0% |
+| Tool calls on project questions | **24** | 98 | 96 |
+| Time per question, mean / median | **10.8 / 8.3 s** | 14.4 / 13.2 s | 13.4 / 13.2 s |
+| Unrelated prompts that received evidence | 0 / 35 | – | – |
+
+**Antigravity 1.6.6, `gemini-4-neon-xhigh`, `xhigh`**
+
+| | KeepNeuro | No tool | Built-in memory |
+| :--- | :---: | :---: | :---: |
+| Strict accuracy, with 95% interval | 30 / 30 `[88.4, 100]` | 29 / 30 `[82.8, 99.9]` | 30 / 30 `[88.4, 100]` |
+| Value-only accuracy | 30 / 30 | 30 / 30 | 30 / 30 |
+| Total tokens | **1,057,108** | 1,549,259 | 1,505,052 |
+| Total tokens compared with no tool | **-31.8%** | – | -2.9% |
+| Tokens on project questions compared with no tool | **-44.4%** | – | -4.4% |
+| Estimated cost compared with no tool | -1.1% | – | +2.4% |
+| Tool calls on project questions | **22** | 100 | 104 |
+| Time per question, mean / median | 20.7 / **15.8 s** | 20.6 / 17.5 s | 20.8 / 17.9 s |
+| Unrelated prompts that received evidence | 0 / 35 | – | – |
+
+**How to read this**
+
+- *Strict accuracy* needs the right value and a matching source citation. *Value-only accuracy* needs just the value. Without a tool the assistants found almost every value but often did not cite the source.
+- The token savings are significant on all three assistants after correction for all comparisons (p = 0.0016). The differences in accuracy and time are not.
+- Most saved tokens are cached input, which is cheap, so the cost falls less than the token count. On Antigravity the model wrote more output with KeepNeuro (86,000 tokens against 58,000), which used up almost all of the saving.
+- The token totals of the built-in memory leave out its one-time setup: about 423,000 tokens on Claude Code, 328,000 on Codex and 658,000 on Antigravity. KeepNeuro uses no model tokens for setup.
+- The benchmark tool also checks five conditions against the built-in memory: tokens, accuracy, evidence precision, unrelated prompts, and use of the evidence. All three assistants passed.
+- Zero of 35 unrelated prompts still allows a true rate of up to 8.2% (one-sided 95% limit).
+
+**This suite is no longer unseen.** A release candidate of 2.7.0 was measured on it the same day and scored 28, 27 and 29 of 30, with 26.5%, 28.4% and 15.5% fewer tokens. On Antigravity it failed the accuracy condition by one question. Its answers showed two weaknesses in the line that KeepNeuro puts above each extract. The line asked the assistant to read the source if something was missing, so it often opened files it had already received. It also did not ask for ticket numbers, which the six lost answers left out. The new wording was chosen on a separate set of 14 questions about another synthetic project. The grader and the questions were not changed. Because the change came from these results, the next section matters more.
+
+**Limits.** The KeepNeuro project wrote the suites. The repositories are synthetic. Everything ran on one Windows 11 desktop, one assistant after the other, with the three setups alternating. The computer went to sleep during the Antigravity run, and seven prompts got no answer from the model right after it woke up. They were run again in all three setups. VS Code, Cursor and the other MCP editors have not been measured.
 
 ---
 
-## 4. Local Compiled-Binary Acceptance Suite (9-Test Tier-1 Suite)
+## A second project that was never used before
 
-KeepNeuro ships a deterministic **9-test** compiled-binary Tier-1 acceptance suite ([tests/tier1/](../tests/tier1/)) that anyone can run locally:
+The `heldout-v2` suite was sealed on 5 December 2026 and had never been run with a live model. It has 30 questions about one synthetic repository with 505 files in Go, TypeScript, Python, Rust, Terraform and configuration formats. The same program was measured on it once, after all changes were final.
+
+| | | KeepNeuro | No tool | Built-in memory |
+| :--- | :--- | :---: | :---: | :---: |
+| **Claude Code** | Strict accuracy | **29 / 30** `[82.8, 99.9]` | 22 / 30 `[54.1, 87.7]` | 22 / 30 `[54.1, 87.7]` |
+| | Value-only accuracy | 30 / 30 | 29 / 30 | 29 / 30 |
+| | Tokens on project questions | **914,143** (-51.5%) | 1,884,471 | 1,849,625 (-1.8%) |
+| | Cost | **$0.67** (-28.4%) | $0.93 | $1.00 (+6.9%) |
+| | Time per question, mean / median | **4.9 / 3.8 s** | 7.1 / 6.4 s | 6.5 / 6.4 s |
+| **Codex CLI** | Strict accuracy | **25 / 30** `[65.3, 94.4]` | 22 / 30 `[54.1, 87.7]` | 23 / 30 `[57.7, 90.1]` |
+| | Value-only accuracy | 29 / 30 | 29 / 30 | 29 / 30 |
+| | Tokens on project questions | **481,656** (-50.6%) | 974,411 | 1,004,328 (+3.1%) |
+| | Estimated cost | **-34.4%** | – | +2.0% |
+| | Time per question, mean / median | **9.0 / 7.7 s** | 12.6 / 10.9 s | 11.8 / 11.0 s |
+| **Antigravity** | Strict accuracy | 29 / 30 `[82.8, 99.9]` | 28 / 30 `[77.9, 99.2]` | 28 / 30 `[77.9, 99.2]` |
+| | Value-only accuracy | 30 / 30 | 29 / 30 | 29 / 30 |
+| | Tokens on project questions | **557,887** (-56.0%) | 1,266,830 | 1,207,254 (-4.7%) |
+| | Estimated cost | **-15.8%** | – | -1.4% |
+| | Time per question, mean / median | **16.2 / 13.2 s** | 19.1 / 16.5 s | 18.6 / 16.8 s |
+
+- The token savings against both other setups are significant on all three assistants (paired randomization test, p = 0.0001 for each comparison, before correction). The accuracy differences are small numbers of questions, mostly missing citations.
+- KeepNeuro lost seven questions. Six are control questions that tell the assistant to read one file directly. KeepNeuro adds nothing to those, and the other setups lost most of them too. The seventh is `V2-DEC-02` on Codex, where all three setups wrote a duration differently from the expected value.
+- None of the 35 unrelated prompts of this suite received project text. This was checked with the program itself. With a live model the prompts were only run on Antigravity. There they ask for edits such as "run prettier", and the assistant spent up to 400,000 tokens looking for something to fix, with or without KeepNeuro. Including them, KeepNeuro used 13.0% fewer tokens than the setup without a tool. After seeing this cost, and before measuring Claude Code and Codex, we left these prompts out for the other two.
+- The automatic check was run for Antigravity only and passed four of five conditions. Two of the 35 unrelated prompts reached the time limit, so the remaining 33 were too few for the condition on unrelated prompts.
+
+---
+
+## Other memory tools
+
+Tools are compared with the assistant without a tool on the same day, because the assistants change. On Antigravity the setup without a tool used 20% more tokens on 30 December than on 16 December. On Codex the change was 2%.
+
+| Tool | Measured | Codex strict | Codex tokens | Antigravity strict | Antigravity tokens |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| KeepNeuro 2.7.0 | 30 December | **30 / 30** | **-32.4%** | **30 / 30** | **-31.8%** |
+| KeepNeuro 2.5.0 | 16 December | 27 / 30 | -27.6% | 29 / 30 | -8.9% |
+| Graphify 0.9.137 | 29 December | 21 / 30 | +10.6% | 29 / 30 | +13.3% |
+| Basic Memory `1dfd148` | 16 December | 20 / 30 | +4.9% | **30 / 30** | +88.1% |
+| MemPalace 3.12.0 | 16 December | 20 / 30 | +7.5% | **30 / 30** | +31.5% |
+| AI Memory 3.7.5 | 16 December | 20 / 30 | +14.6% | **30 / 30** | +80.0% |
+| No tool | each day | 20 to 23 / 30 | – | 29 to 30 / 30 | – |
+
+All tools answered the `heldout-v1` suite with the same models. The versions are the ones pinned on those days, and newer versions may do better. KeepNeuro 2.7.0 was improved after an earlier run on this suite, the other tools were not. On Codex the assistant rarely called the other tools. None of them was measured on Claude Code.
+
+---
+
+## Real projects, without a model
+
+Measured on 30 December 2026 with `kn recall --strict` on local copies of five repositories: three private projects, this repository, and part of the Go standard library. The questions were built from section titles and sentences in the files. The 50 general requests, such as writing a regular expression or translating a sentence, have nothing to do with the projects. Rules were tuned on a separate set of questions and requests. This set was only used to check release candidates.
+
+| | 2.6.2 | 2.7.0 |
+| :--- | :---: | :---: |
+| Question names a section title, right file found | 179 / 199 | 191 / 199 |
+| Question uses words from the text, right file found | 332 / 350 | 326 / 350 |
+| Same questions after an unrelated sentence, right file found | 268 / 288 | 267 / 288 |
+| General requests that received project text | 129 / 250 | 18 / 250 |
+
+Version 2.7.0 is quieter but not silent. Text it adds to a general request costs up to 320 tokens for that turn. We wrote the questions ourselves, and the private projects cannot be published.
+
+---
+
+## Hook speed
+
+Time for a complete hook process, including program start, 95th percentile over 50 runs.
+
+| Machine | p95 |
+| :--- | :---: |
+| GitHub `ubuntu-latest` | 8.9 ms |
+| GitHub `windows-latest` | 32.0 ms |
+| GitHub `macos-latest` (arm64) | 29.0 ms |
+| Windows 11 desktop | 55 to 100 ms (median about 50 ms) |
+
+The desktop range comes from repeated runs with other programs open. The local target is 75 ms for each hook type, and most runs on this machine exceeded it for at least one type. An empty Go program already took about 30 ms on this machine. In an alternating run on the same machine, a lookup with a result took 76 ms with 2.7.0 and 80 ms with 2.6.2. GitHub runners enforce only the 250 ms limit. The GitHub values come from run [52629519999](https://github.com/ilkerkarakaya/keepneuro/actions/runs/52629519999).
+
+### Reproducibility
+
+- KeepNeuro 2.7.0 for Windows `amd64`, SHA-256 `0cc4118a7bc8245e5282407a76d9e910c20b9235986f3837456ffeda3f297780`. Build it from the `v2.7.0` tag with Go 1.26.12: `CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w" -o kn.exe ./cmd/kn`
+- Suite manifests, SHA-256: `heldout-v1` `b0de09243a62f12b80bdcda2bf69874ca33094627b0700ddd9dbde3d071f601c`, `heldout-v2` `bc772aedc3cb353b91361d01e5d9666e74afc0ac9ac925d94fe645e04289e5ef`
+- Seed 42, timeout 300 s for questions and 120 s for unrelated prompts
+
+---
+
+## Earlier versions
+
+Same `heldout-v1` suite, on Windows 11. Token counts from different days must not be compared directly, because the assistants change. The percentages compare each run with its own baseline.
+
+| Version | Date | Assistant | Strict accuracy | Total tokens compared with no tool | Tokens on project questions |
+| :--- | :--- | :--- | :---: | :---: | :---: |
+| 2.5.0 | 16 December 2026 | Codex CLI 0.177.3 | 27 / 30 | -27.6% | -38.8% |
+| 2.5.0 | 16 December 2026 | Antigravity 1.5.31 | 29 / 30 | -8.9% | -12.6%, not significant |
+| 2.4.1 | December 2026 | Codex CLI | 28 / 30 | -29.1% | -42.5% |
+| 2.4.1 | December 2026 | Antigravity | 30 / 30 | -14.8% | -20.9% |
+
+Version 2.6 was not measured with live models. Its search code was identical to 2.5.0.
+
+---
+
+## Run the acceptance tests yourself
+
+The repository contains a test suite that builds the program and checks it without a model:
 
 ```sh
 CGO_ENABLED=0 go test -count=1 -p 1 -v ./tests/tier1/...
 ```
 
-What the 9-test Tier-1 suite verifies:
-- **Init & retrieval checks (`TestTier1_InitAndPositiveRecall`):** 27 compiled-binary integration checks including 19 direct positive recall cases across code, Markdown, config, DOCX, and PDF fixtures.
-- **Negative abstention (`TestTier1_300IndependentNegativePrompts`):** 300 direct negative/chitchat/mechanical prompts + 15 end-to-end compiled-hook negative spot checks + 15 positive calibration queries.
-- **Token budgets, staleness, `kn check` precision & privacy/symlink confinement:** Token budget & session dedup (`10/10`), staleness/delete/rename/ignore (`8/8`), 5-rule `kn check` (`100%` precision: `TP=10, FP=0, TN=8, FN=0`), and privacy/secret/symlink leak guards (`10/10`).
-- **Fresh-process hook latency (`TestTier1_ColdHookLatencyGate` + `TestTier1_V260_ProjectModeColdHookLatencyGate`):** Measures fresh OS processes **after OS page-cache warmup** in BOTH `external` mode and default `.brain/.local/` `project` mode (`25` MISS, `25` HIT, `25` PostToolUse, `25` parent-walk HIT, `50` combined = `25` HIT + `25` MISS). Local native runs enforce `<= 75 ms` p95 and `<= 250 ms` max; shared `CI` runners enforce `<= 250 ms` max and log measured `p95`.
-- **Enterprise scale (`TestTier1_EnterpriseScaleAndBM25F`):** 2,000-file polyglot repository by default (`10,000` files with `KEEPNEURO_SCALE_TEST=1`), measuring full `init+sync`, incremental sync, contentless BM25F `index.sqlite3` size, and `20` HIT + `20` MISS fresh-process hook latency (scale timing thresholds are skipped on shared `CI` runners while correctness assertions always run).
+It covers:
 
-*Re-run `CGO_ENABLED=0 go test -count=1 -p 1 -v ./tests/tier1/...` on your own machine to inspect live timings.*
+- **Setup and search:** 27 checks on code, Markdown, configuration, Word and PDF files.
+- **Unrelated prompts:** 300 prompts must receive nothing, 15 of them through the real hooks.
+- **Budgets and freshness:** token limits, no repeated evidence, and changed, deleted, renamed or ignored files.
+- **`kn check`:** known contradictions are found and correct files raise no alarm.
+- **Privacy:** no secrets, no files outside the project, no symlink escapes.
+- **Speed:** new hook processes in both storage modes, and a repository with 2,000 files (10,000 with `KEEPNEURO_SCALE_TEST=1`). Local runs require 75 ms at the 95th percentile and 250 ms at most. Shared CI runners only enforce the 250 ms limit.

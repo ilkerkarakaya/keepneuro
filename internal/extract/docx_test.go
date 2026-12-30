@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/extract"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func buildSyntheticDOCX(t *testing.T, files map[string][]byte) []byte {
@@ -150,7 +151,7 @@ func TestExtractDOCXCorruptAndZipBomb(t *testing.T) {
 }
 
 func TestExtractFileRouterEndToEnd(t *testing.T) {
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 
 	write := func(rel string, data []byte) string {
 		t.Helper()

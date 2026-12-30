@@ -8,10 +8,11 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestWriteAndLoadRecords(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 
 	decPath, err := WriteRecord(root, schema.MemoryRecordV2{
 		ID:             "dec-sqlite",
@@ -83,7 +84,7 @@ func TestWriteAndLoadRecords(t *testing.T) {
 }
 
 func TestWriteRecordIdempotency(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 
 	p1, err := WriteRecord(root, schema.MemoryRecordV2{
 		Kind:           "decision",
@@ -208,7 +209,7 @@ func TestWriteRecordSecurityFailClosedZeroDiskWrites(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
+			root := testutil.TempDir(t)
 			rel, err := WriteRecord(root, tc.rec, tc.body)
 			if err == nil {
 				t.Fatalf("expected security error, got path %q", rel)
@@ -224,7 +225,7 @@ func TestWriteRecordSecurityFailClosedZeroDiskWrites(t *testing.T) {
 }
 
 func TestRuleScopeNewlineCollapseAndFrontmatterRoundTrip(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	if _, err := AppendRule(root, "Always use gofmt\nin this repo.", "project\nscope", "manual", "idem-nl-1"); err != nil {
 		t.Fatalf("AppendRule failed: %v", err)
 	}
@@ -272,14 +273,14 @@ func TestRuleScopeNewlineCollapseAndFrontmatterRoundTrip(t *testing.T) {
 }
 
 func TestWriteRecordRejectsInvalidKind(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	if _, err := WriteRecord(root, schema.MemoryRecordV2{Kind: "unknown", Title: "Bad"}, "body"); err == nil {
 		t.Fatal("expected error for invalid kind")
 	}
 }
 
 func TestMemoryLoadRespectsIgnoreAndWritesRejectInRootSymlinks(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(root, ".brain", "memory", "decisions"), 0o755); err != nil {
 		t.Fatal(err)
 	}

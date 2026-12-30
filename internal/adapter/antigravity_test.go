@@ -12,10 +12,10 @@ import (
 func TestAntigravityPreInvocationInjectsExactlyOncePerTurnNestedShape(t *testing.T) {
 	root, _, _ := setupTestProject(t, true)
 
-	// (a) With verified initialNumSteps=2 and invocationNum=1,2,3 (or repeated calls),
+	// (a) With verified initialNumSteps=2 and invocationNum=0,1,2 (or repeated calls),
 	// emit nested {"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]} EXACTLY ONCE.
 	injected := 0
-	for inv := 1; inv <= 3; inv++ {
+	for inv := 0; inv <= 2; inv++ {
 		payload := fmt.Sprintf(`{"conversationId":"conv-1","invocationNum":%d,"initialNumSteps":2,"lastUserInput":"Why do we rotate refresh tokens in internal/auth/token.go ValidateSessionToken?","workspacePaths":[%s]}`, inv, mustJSON(t, root))
 		var out bytes.Buffer
 		if err := HandleHook(context.Background(), "antigravity", "PreInvocation", root, strings.NewReader(payload), &out); err != nil {
@@ -40,7 +40,7 @@ func TestAntigravityPreInvocationInjectsExactlyOncePerTurnNestedShape(t *testing
 		injected++
 	}
 	if injected != 1 {
-		t.Fatalf("PreInvocation across invocationNum 1..3 emitted %d times, want EXACTLY 1", injected)
+		t.Fatalf("PreInvocation across invocationNum 0..2 emitted %d times, want EXACTLY 1", injected)
 	}
 
 	// Snake_case user_turn_seq also works and deduplicates across repeated calls.
@@ -55,6 +55,29 @@ func TestAntigravityPreInvocationInjectsExactlyOncePerTurnNestedShape(t *testing
 	}
 	if snakeInjected != 1 {
 		t.Fatalf("snake_case user_turn_seq emitted %d times, want EXACTLY 1", snakeInjected)
+	}
+}
+
+// The documented contract counts model calls from 0 within a turn, and
+// initialNumSteps grows after every tool result. Only call 0 may inject.
+func TestAntigravityPreInvocationIgnoresFollowUpCallsInTurn(t *testing.T) {
+	root, _, _ := setupTestProject(t, true)
+	call := func(conv string, inv, steps int) string {
+		payload := fmt.Sprintf(`{"conversationId":%q,"invocationNum":%d,"initialNumSteps":%d,"lastUserInput":"Why do we rotate refresh tokens in internal/auth/token.go ValidateSessionToken?","workspacePaths":[%s]}`, conv, inv, steps, mustJSON(t, root))
+		var out bytes.Buffer
+		if err := HandleHook(context.Background(), "antigravity", "PreInvocation", root, strings.NewReader(payload), &out); err != nil {
+			t.Fatalf("call %d: %v", inv, err)
+		}
+		return out.String()
+	}
+	if got := call("conv-start", 0, 0); !strings.Contains(got, "dec-session-rotation") {
+		t.Fatalf("first call of the turn must inject, got %q", got)
+	}
+	// A fresh conversation proves the gate itself, without help from session dedupe.
+	for inv := 1; inv <= 3; inv++ {
+		if got := call(fmt.Sprintf("conv-follow-%d", inv), inv, inv*4); got != "" {
+			t.Fatalf("follow-up call %d must stay silent, got %q", inv, got)
+		}
 	}
 }
 
@@ -82,9 +105,9 @@ func TestAntigravityPreInvocationFailClosedWithoutTurnSequence(t *testing.T) {
 func TestAntigravityPreInvocationAcceptsTurnOneInitialNumStepsZero(t *testing.T) {
 	root, _, _ := setupTestProject(t, true)
 
-	// Official Antigravity Turn 1 emits initialNumSteps=0 with invocationNum=1.
+	// Official Antigravity Turn 1 emits initialNumSteps=0 with invocationNum=0.
 	injected := 0
-	for inv := 1; inv <= 3; inv++ {
+	for inv := 0; inv <= 2; inv++ {
 		payload := fmt.Sprintf(`{"conversationId":"conv-turn1","invocationNum":%d,"initialNumSteps":0,"lastUserInput":"Why do we rotate refresh tokens in internal/auth/token.go ValidateSessionToken?","workspacePath":%s}`, inv, mustJSON(t, root))
 		var out bytes.Buffer
 		if err := HandleHook(context.Background(), "antigravity", "PreInvocation", root, strings.NewReader(payload), &out); err != nil {
@@ -98,7 +121,7 @@ func TestAntigravityPreInvocationAcceptsTurnOneInitialNumStepsZero(t *testing.T)
 		}
 	}
 	if injected != 1 {
-		t.Fatalf("Turn 1 initialNumSteps=0 across invocationNum 1..3 emitted %d times, want EXACTLY 1", injected)
+		t.Fatalf("Turn 1 initialNumSteps=0 across invocationNum 0..2 emitted %d times, want EXACTLY 1", injected)
 	}
 }
 

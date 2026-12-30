@@ -10,8 +10,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/extract"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
-	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 	"gopkg.in/yaml.v3"
 )
 
@@ -88,16 +88,102 @@ func renderSupersededMarkdownRecord(raw []byte, fallback schema.MemoryRecordV2, 
 	if !ok {
 		return nil, errors.New("record missing YAML frontmatter")
 	}
-	rec := fallback
+	if extract.HasMergeConflict(raw) {
+		return nil, errors.New("resolve the merge conflict before superseding")
+	}
+	var rec schema.MemoryRecordV2
 	if err := yaml.Unmarshal(fmBytes, &rec); err != nil {
 		return nil, err
 	}
-	rec.Status, rec.SupersededBy, rec.UpdatedAt = "superseded", newID, updatedAt
-	updatedFM, err := yaml.Marshal(rec)
-	if err != nil {
+	if rec.ID != fallback.ID {
+		return nil, ErrPreconditionFailed
+	}
+	// Edit only simple, top-level scalars. Re-encoding the struct would
+	// discard unknown fields, comments and the original line endings.
+	var doc yaml.Node
+	if err := yaml.Unmarshal(fmBytes, &doc); err != nil {
 		return nil, err
 	}
-	return append(append([]byte("---\n"), updatedFM...), tail...), nil
+	unsafe := errors.New("cannot safely update complex YAML metadata")
+	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode || doc.Content[0].Style&yaml.FlowStyle != 0 {
+		return nil, unsafe
+	}
+	keys := []string{"status", "superseded_by", "updated_at"}
+	values := map[string]string{"status": "superseded", "superseded_by": newID, "updated_at": updatedAt}
+	lines := strings.SplitAfter(string(fmBytes), "\n")
+	fields := doc.Content[0].Content
+	for i := 0; i < len(fields); i += 2 {
+		k, v := fields[i], fields[i+1]
+		if k.Tag == "!!merge" || k.Column != 1 {
+			return nil, unsafe
+		}
+		value, managed := values[k.Value]
+		if !managed {
+			continue
+		}
+		if k.Line != v.Line || v.Kind != yaml.ScalarNode || v.Anchor != "" || v.Style&(yaml.LiteralStyle|yaml.FoldedStyle|yaml.TaggedStyle) != 0 || v.Line < 1 || v.Line >= len(lines) {
+			return nil, unsafe
+		}
+		line := lines[v.Line-1]
+		runes := []rune(line)
+		if v.Column < 1 || v.Column > len(runes) {
+			return nil, unsafe
+		}
+		start := len(string(runes[:v.Column-1]))
+		end := len(strings.TrimRight(line, "\r\n"))
+		if v.LineComment != "" {
+			end = strings.LastIndex(line, v.LineComment)
+			if end < start {
+				return nil, unsafe
+			}
+		}
+		if end <= start {
+			return nil, unsafe
+		}
+		end = start + len(strings.TrimRight(line[start:end], " \t"))
+		// Reject folded or ambiguous spans, even if they decode to a scalar.
+		var scalar yaml.Node
+		if err := yaml.Unmarshal([]byte(line[start:end]), &scalar); err != nil || len(scalar.Content) != 1 || scalar.Content[0].Value != v.Value {
+			return nil, unsafe
+		}
+		encoded, err := yaml.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		text := strings.TrimSuffix(string(encoded), "\n")
+		if strings.ContainsAny(text, "\r\n") {
+			return nil, unsafe
+		}
+		lines[v.Line-1] = line[:start] + text + line[end:]
+		delete(values, k.Value)
+	}
+	eol := "\n"
+	if strings.HasSuffix(lines[0], "\r\n") {
+		eol = "\r\n"
+	}
+	var out strings.Builder
+	out.Write(raw[:len(raw)-len(fmBytes)-len(tail)])
+	out.WriteString(strings.Join(lines, ""))
+	for _, key := range keys {
+		if value, missing := values[key]; missing {
+			encoded, err := yaml.Marshal(value)
+			if err != nil {
+				return nil, err
+			}
+			text := strings.TrimSuffix(string(encoded), "\n")
+			if strings.ContainsAny(text, "\r\n") {
+				return nil, unsafe
+			}
+			out.WriteString(key + ": " + text + eol)
+		}
+	}
+	out.Write(tail)
+	result := []byte(out.String())
+	got, _, err := parseFrontmatterRecord(result)
+	if err != nil || got.ID != rec.ID || got.Status != "superseded" || got.SupersededBy != newID || got.UpdatedAt != updatedAt {
+		return nil, unsafe
+	}
+	return result, nil
 }
 
 // SupersedeExactAt marks oldID as superseded by newID using the caller-supplied RFC3339 timestamp
@@ -155,6 +241,9 @@ func SupersedeCheckedAt(projectRoot, oldID, newID, now, expectedPreSHA string) (
 			if expectedPreSHA != "" && sha256Hex(string(raw)) != expectedPreSHA {
 				return fmt.Errorf("%w: %s", ErrPreconditionFailed, oldRec.RelPath)
 			}
+			if _, err := InspectRecords(oldRec.RelPath, raw); err != nil {
+				return err
+			}
 			content := string(raw)
 			for _, b := range parseRuleBlocks(content) {
 				if b.rec.ID != oldID {
@@ -166,7 +255,7 @@ func SupersedeCheckedAt(projectRoot, oldID, newID, now, expectedPreSHA string) (
 					return err
 				}
 				next := content[:b.metaStart] + string(meta) + content[b.metaEnd:]
-				if err := workspace.WriteFileAtomic(abs, []byte(next), perm); err != nil {
+				if err := publishMemoryEdit(projectRoot, oldRec.RelPath, []byte(next), perm, sha256Hex(content)); err != nil {
 					return err
 				}
 				writtenSHA = sha256Hex(next)
@@ -185,7 +274,7 @@ func SupersedeCheckedAt(projectRoot, oldID, newID, now, expectedPreSHA string) (
 		if err != nil {
 			return fmt.Errorf("record %q: %w", oldRec.RelPath, err)
 		}
-		if err := workspace.WriteFileAtomic(abs, rendered, perm); err != nil {
+		if err := publishMemoryEdit(projectRoot, oldRec.RelPath, rendered, perm, sha256Hex(string(raw))); err != nil {
 			return err
 		}
 		writtenSHA = sha256Hex(string(rendered))

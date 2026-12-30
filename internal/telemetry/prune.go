@@ -308,7 +308,7 @@ func classifyStateDir(entryDir, id string, now time.Time) (PruneCandidate, strin
 			return PruneCandidate{}, "contains_symlink", false
 		}
 		switch {
-		case low == "worktree-revoked.json":
+		case low == "revoked.json", low == "worktree-revoked.json":
 			return PruneCandidate{}, "worktree_revocation_protected", false
 		case low == "ingest-tx.json":
 			return PruneCandidate{}, "ingest_recovery_protected", false

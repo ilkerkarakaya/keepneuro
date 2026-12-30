@@ -1761,7 +1761,9 @@ func TestExtractMarkdownEdgeAndSecurityRegressions(t *testing.T) {
 			t.Logf("Claude Opus P1 O(N) %s: %v", tc.name, dur)
 			tCaseCap := 4 * time.Second
 			if raceDetectorEnabled {
-				tCaseCap = 20 * time.Second
+				// The detector costs 15-25x here and varies by runner (10s to 26s for the same input).
+				// The 4s cap in normal builds is the speed gate; this one only catches runaway growth.
+				tCaseCap = 60 * time.Second
 			}
 			if dur > tCaseCap {
 				t.Fatalf("Claude Opus P1 O(N) gate: %s took %v (expected < %v)", tc.name, dur, tCaseCap)

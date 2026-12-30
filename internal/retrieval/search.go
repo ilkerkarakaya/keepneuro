@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"unicode"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/extract"
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
@@ -44,7 +46,18 @@ type SearchOpts struct {
 	IncludeDiagnostics bool
 }
 
-type queryAnchors struct{ paths, symbols, errors, records []string }
+// mentions keeps the record-like IDs that a saved note can answer. If the query
+// names a ticket (ZEBRA-4417, adr-10), versions such as node-20 are left out.
+// records keeps only the IDs that verifyRecordAnchors accepted. names groups the
+// spellings of each two-part capitalized name in symbols, foreign holds the ones that
+// foreignNames rejected.
+type queryAnchors struct {
+	paths, symbols, errors, records, mentions []string
+	ticketed                                  bool
+	phrase                                    string // folded words of the query, for headingInQuery
+	names                                     [][]string
+	foreign                                   map[string]bool
+}
 
 type ftsRow struct {
 	passageID                                                int64
@@ -52,6 +65,7 @@ type ftsRow struct {
 	filePath, heading, body, fileSHA, kind, recID, recStatus string
 	errSigs, evidPaths, evidHashes                           string
 	rank                                                     float64
+	definition                                               bool
 }
 
 // IsComparisonQuery reports whether query explicitly requests a comparison or contradiction check.
@@ -131,7 +145,8 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 	verifyFresh := opts.VerifyFreshness || opts.Strict
 	res := schema.RecallResultV2{SchemaVersion: schema.SchemaVersion, Query: safeResQuery, Strict: opts.Strict, BudgetTokens: budget}
 
-	terms := capStrings(dedupeStrings(NormalizeTokens(query)), maxQueryTerms)
+	queryTerms := dedupeStrings(NormalizeTokens(query))
+	terms := capStrings(queryTerms, maxQueryTerms)
 	anchors := extractAnchors(query)
 	if opts.SolvedOnly {
 		if normKeys := index.ErrorSignatureAnchorKeys(query); len(normKeys) > 0 {
@@ -183,6 +198,9 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 	if len(anchors.records) > 0 {
 		anchors.records = verifyRecordAnchors(ctx, store, anchors.records)
 	}
+	if opts.Strict {
+		anchors.foreign = foreignNames(ctx, store, anchors.names)
+	}
 
 	candLimit := max(maxHits*8, 32)
 	excludeInactive := !opts.IncludeSuperseded
@@ -214,28 +232,47 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 	}
 
 	type scoredRow struct {
-		row        ftsRow
-		score      float64
-		recPrimary bool
-		recMatch   bool
+		row      ftsRow
+		score    float64
+		recMatch bool
+	}
+	// Prefer source for topical queries only. Keep exact lookups (including
+	// symbols defined in tests) and solved-error matching on their usual scores.
+	unscoped := len(anchors.paths)+len(anchors.errors)+len(anchors.records) == 0
+	preferSource := unscoped && len(anchors.symbols) == 0 && !opts.SolvedOnly && !hasTestIntent(queryTerms)
+	rankScore := func(filePath string, score float64) float64 {
+		if preferSource && isTestPath(filePath) {
+			// Apply only after confirmation, preserving eligibility at the floor.
+			score = max(0, score-0.15)
+			if opts.Strict {
+				score = max(floor, score)
+			}
+		}
+		return math.Round(score*10000) / 10000
 	}
 	errSigKeyCache := map[string]map[string]bool{}
 	var scored []scoredRow
 	for i, r := range rawRows {
-		sc, confirmed, recPrimary, recMatch := scoreCandidate(r, rowWords[i], terms, nonPathTerms, termDF, totalDocs, anchors, opts.Strict, errSigKeyCache)
+		sc, confirmed, recMatch := scoreCandidate(r, rowWords[i], terms, nonPathTerms, termDF, totalDocs, anchors, opts.Strict, errSigKeyCache)
 		if opts.Strict && (sc < floor || !confirmed) {
 			continue
 		}
-		scored = append(scored, scoredRow{row: r, score: math.Round(sc*10000) / 10000, recPrimary: recPrimary, recMatch: recMatch})
+		// Rank an indexed declaration ahead of incidental references only after
+		// confirmation. An explicit path, error or record retains its own priority.
+		if r.definition && unscoped {
+			sc += 0.20
+		}
+		scored = append(scored, scoredRow{row: r, score: rankScore(r.filePath, sc), recMatch: recMatch})
 	}
 	// On strict queries explicitly citing record ID(s) (e.g. ADR-010, BUG-104, INC-418) without a
 	// cross-source comparison or extra file path, keep only matching record passages (preferring primary
-	// record_id/path/heading matches, and abstaining cleanly if the cited record does not exist).
+	// record_id/path/heading matches, keeping own memory records that mention the ID, and
+	// abstaining cleanly if the cited record does not exist).
 	recordScoped := opts.Strict && len(anchors.records) > 0 && len(anchors.paths) == 0 && !comparisonCueRe.MatchString(foldText(query))
 	if recordScoped {
 		filtered := scored[:0]
 		for _, sc := range scored {
-			if sc.recPrimary {
+			if sc.recMatch {
 				filtered = append(filtered, sc)
 			}
 		}
@@ -287,6 +324,42 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 	evidPathCache, liveFallbackReason := map[string]bool{}, map[string]string{}
 	legacyPreV25DB := store.SchemaVersion() == "" || index.CompareSchemaVersion(store.SchemaVersion(), "2.5") < 0
 	perFileCount := map[string]int{}
+	if verifyFresh && !ignoreLoadFailed && !legacyPreV25DB {
+		// Opening files one by one dominates a cold lookup on Windows. Check the
+		// distinct files that the loop below reaches first at the same time. It
+		// still applies every rule in rank order and verifies any other file itself.
+		var paths, shas []string
+		planned, taken := map[string]int{}, 0
+		for _, sc := range scored {
+			r := sc.row
+			if taken >= candCap {
+				break
+			}
+			if (perFileCap > 0 && planned[r.filePath] >= perFileCap) || (excludeInactive && extract.IsInactiveStatus(r.recStatus)) ||
+				(opts.SkipIDs != nil && opts.SkipIDs[deriveRecordID(r)] == r.fileSHA) {
+				continue
+			}
+			if planned[r.filePath] == 0 {
+				paths, shas = append(paths, r.filePath), append(shas, r.fileSHA)
+			}
+			planned[r.filePath]++
+			taken++
+		}
+		if len(paths) > 1 {
+			results := make([]fileVerifyResult, len(paths))
+			var wg sync.WaitGroup
+			for i := range paths {
+				wg.Go(func() {
+					fresh, ignored, tooLarge := verifyFileFresh(rootHandle, store.CanonicalRoot(), paths[i], shas[i], ignoreMatcher)
+					results[i] = fileVerifyResult{fresh: fresh, ignored: ignored, tooLarge: tooLarge}
+				})
+			}
+			wg.Wait()
+			for i := range paths {
+				freshCache["raw\x00"+paths[i]+"\x00"+shas[i]] = results[i]
+			}
+		}
+	}
 	rejected, staleEvidence, missingEvHash, invalidEvHash, verifySizeLimit, excludedIgnore, skippedDedup, liveFallbacks := 0, 0, 0, 0, 0, 0, 0, 0
 	for _, sc := range scored {
 		if ctx.Err() != nil {
@@ -364,6 +437,7 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 						liveFallbacks++
 						if hit, ok, liveReason := extractFreshSourceHit(rootHandle, store.CanonicalRoot(), ignoreMatcher, evidItemCache, r, terms, nonPathTerms, termDF, totalDocs, anchors, opts.Strict, recordScoped, excludeInactive, floor, opts.SkipIDs); ok {
 							liveFallbackReason[r.filePath] = ""
+							hit.Score = rankScore(r.filePath, hit.Score)
 							verifiedCands = append(verifiedCands, hit)
 							perFileCount[r.filePath]++
 							continue
@@ -501,6 +575,8 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 		res.Abstained, res.Reason = true, "no_matches"
 		totalDropped := excludedIgnore + invalidEvHash + missingEvHash + verifySizeLimit + staleEvidence + rejected + skippedDedup
 		switch {
+		case len(verifiedCands) > 0 && budget < minimumEnvelopeBudget(withEnvelope, opts.CompactHeader):
+			res.Reason = "budget_exhausted"
 		case excludedIgnore > 0 && excludedIgnore == totalDropped:
 			res.Reason = "excluded_ignore"
 		case invalidEvHash > 0 && invalidEvHash == totalDropped:
@@ -520,6 +596,54 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 	}
 	res.Hits, res.UsedTokens = packed, used
 	return res, nil
+}
+
+// hasTestIntent uses the already folded and stemmed query terms, including
+// cues beyond the FTS term cap. Substrings like "latest" and "inspect" do not count.
+func hasTestIntent(terms []string) bool {
+	for _, term := range terms {
+		switch term {
+		case "test", "tests", "testing", "testdata", "fixture", "fixtures",
+			"spec", "specs", "specification", "specifications",
+			"testi", "speci", "sinam", "sinama", "spesifikasyon", "spesifikasyonu":
+			return true
+		}
+		// Turkish case and possessive endings can survive nominal stemming,
+		// especially in queries without diacritics (testinde, testlerimizi).
+		if strings.HasPrefix(term, "testler") || strings.HasPrefix(term, "testin") ||
+			strings.HasPrefix(term, "specler") || strings.HasPrefix(term, "specin") {
+			return true
+		}
+	}
+	return false
+}
+
+// Match complete directories and filename markers on slash-separated index
+// paths without compiling a regular expression on cold hook invocations.
+func isTestPath(filePath string) bool {
+	p := strings.ToLower(filePath)
+	for {
+		dir, rest, ok := strings.Cut(p, "/")
+		if !ok {
+			break
+		}
+		switch dir {
+		case "test", "tests", "__tests__", "spec", "testdata", "fixtures":
+			return true
+		}
+		p = rest
+	}
+	ext := path.Ext(p)
+	stem := strings.TrimSuffix(p, ext)
+	switch ext {
+	case ".go", ".rs":
+		return strings.HasSuffix(stem, "_test")
+	case ".py":
+		return strings.HasSuffix(stem, "_test") || (strings.HasPrefix(stem, "test_") && len(stem) > len("test_"))
+	case ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".mjsx", ".cjsx", ".mtsx", ".ctsx":
+		return strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, ".spec")
+	}
+	return false
 }
 
 func deriveRecordID(r ftsRow) string {
@@ -603,15 +727,18 @@ func fetchCandidates(ctx context.Context, store *index.Store, terms []string, an
 	if len(directRows) == 0 {
 		return ftsRows, nil
 	}
-	seen := make(map[int64]bool, len(ftsRows)+len(directRows))
+	seen := make(map[int64]int, len(ftsRows)+len(directRows))
 	out := make([]ftsRow, 0, len(ftsRows)+len(directRows))
 	for _, r := range ftsRows {
-		seen[r.passageID] = true
+		seen[r.passageID] = len(out)
 		out = append(out, r)
 	}
 	for _, r := range directRows {
-		if !seen[r.passageID] {
-			seen[r.passageID] = true
+		if i, ok := seen[r.passageID]; ok {
+			// Keep the BM25 rank, but carry over the indexed declaration line.
+			out[i].definition = out[i].definition || r.definition
+		} else {
+			seen[r.passageID] = len(out)
 			out = append(out, r)
 		}
 	}
@@ -641,7 +768,7 @@ func queryFTS(ctx context.Context, store *index.Store, matchExpr string, strict,
 	rows, err := store.DB().QueryContext(ctx, `
 		SELECT p.id, p.file_path, p.heading, p.body, p.line_start, p.line_end, p.page,
 		       p.file_sha, p.derived, f.kind, f.record_id, f.record_status, f.error_signatures, f.evidence_paths, `+evidHashCol+`,
-		       `+bm25Expr+` AS rank
+		       `+bm25Expr+` AS rank, 0 AS is_definition
 		FROM passages_fts JOIN passages p ON p.id = passages_fts.rowid JOIN files f ON f.path = p.file_path
 		WHERE passages_fts MATCH ?
 		  AND f.sha256 != '' AND p.file_sha = f.sha256
@@ -688,6 +815,29 @@ func verifyRecordAnchors(ctx context.Context, store *index.Store, candidates []s
 	return verified
 }
 
+// foreignNames returns the spellings of two-part capitalized names, such as JavaScript or
+// GitHub, that no code in the project defines. A text that mentions one is not
+// evidence by itself. On a query error every name keeps its weight.
+func foreignNames(ctx context.Context, store *index.Store, names [][]string) map[string]bool {
+	foreign := map[string]bool{}
+	for _, spellings := range names {
+		args := make([]any, len(spellings))
+		for i, s := range spellings {
+			args[i] = s
+		}
+		var defined bool
+		err := store.DB().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM symbols
+			WHERE name COLLATE NOCASE IN (?`+strings.Repeat(",?", len(args)-1)+`) AND kind NOT IN ('import','env'))`, args...).Scan(&defined)
+		if err != nil || defined {
+			continue
+		}
+		for _, s := range spellings {
+			foreign[s] = true
+		}
+	}
+	return foreign
+}
+
 func queryDirectAnchors(ctx context.Context, store *index.Store, anchors queryAnchors, strict, solvedOnly bool, limit int) ([]ftsRow, error) {
 	if len(anchors.errors) == 0 && len(anchors.symbols) == 0 && len(anchors.paths) == 0 && len(anchors.records) == 0 {
 		return nil, nil
@@ -718,13 +868,19 @@ func queryDirectAnchors(ctx context.Context, store *index.Store, anchors queryAn
 		addIn(`SELECT file_path FROM file_anchors WHERE kind = 'error' AND key IN `, errKeys)
 		addIn(`SELECT file_path FROM file_anchors WHERE kind = 'record' AND key IN `, anchors.records)
 	}
+	symbolCTE, definition := "", "0"
 	if len(anchors.symbols) > 0 {
 		ph := make([]string, len(anchors.symbols))
+		symbolArgs := make([]any, len(anchors.symbols))
 		for i, s := range anchors.symbols {
 			ph[i] = "?"
-			args = append(args, s)
+			symbolArgs[i] = s
 		}
-		unions = append(unions, `SELECT file_path FROM symbols WHERE name COLLATE NOCASE IN (`+strings.Join(ph, ",")+`)`)
+		args = append(symbolArgs, args...)
+		symbolCTE = `matched_symbols AS (SELECT file_path, line, kind FROM symbols WHERE name COLLATE NOCASE IN (` + strings.Join(ph, ",") + `)), `
+		unions = append(unions, `SELECT file_path FROM matched_symbols`)
+		definition = `EXISTS (SELECT 1 FROM matched_symbols s WHERE s.file_path = p.file_path
+			AND s.kind NOT IN ('import','env') AND s.line BETWEEN p.line_start AND p.line_end)`
 	}
 	if hasAnchors && len(anchors.paths) > 0 {
 		pathKeys := make([]string, 0, len(anchors.paths)*2)
@@ -766,17 +922,17 @@ func queryDirectAnchors(ctx context.Context, store *index.Store, anchors queryAn
 	}
 	args = append(args, max(limit, 32))
 
-	q := `WITH matched_files(file_path) AS (` + strings.Join(unions, " UNION ") + `)
+	q := `WITH ` + symbolCTE + `matched_files(file_path) AS (` + strings.Join(unions, " UNION ") + `)
 	      SELECT p.id, p.file_path, p.heading, p.body, p.line_start, p.line_end, p.page,
 	             p.file_sha, p.derived, f.kind, f.record_id, f.record_status, f.error_signatures, f.evidence_paths, ` + evidHashCol + `,
-	             -1.0 AS rank
+	             -1.0 AS rank, ` + definition + ` AS is_definition
 	      FROM matched_files m
 	      JOIN files f ON f.path = m.file_path
 	      JOIN passages p ON p.file_path = f.path
 	      WHERE f.sha256 != '' AND p.file_sha = f.sha256
 	        AND (? = 0 OR lower(f.record_status) NOT IN ('superseded', 'deprecated'))
 	        AND (? = 0 OR lower(f.kind) = 'solved' OR lower(p.file_path) LIKE 'brain/memory/solved/%')
-	      ORDER BY ` + orderPrefix + `p.derived DESC, p.file_path ASC, p.line_start ASC LIMIT ?`
+	      ORDER BY ` + orderPrefix + `is_definition DESC, p.derived DESC, p.file_path ASC, p.line_start ASC LIMIT ?`
 	rows, err := store.DB().QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("direct anchor query: %w", err)
@@ -794,7 +950,7 @@ func scanFTSRows(rows interface {
 	for rows.Next() {
 		var r ftsRow
 		if err := rows.Scan(&r.passageID, &r.filePath, &r.heading, &r.body, &r.lineStart, &r.lineEnd, &r.page,
-			&r.fileSHA, &r.derived, &r.kind, &r.recID, &r.recStatus, &r.errSigs, &r.evidPaths, &r.evidHashes, &r.rank); err != nil {
+			&r.fileSHA, &r.derived, &r.kind, &r.recID, &r.recStatus, &r.errSigs, &r.evidPaths, &r.evidHashes, &r.rank, &r.definition); err != nil {
 			return nil, fmt.Errorf("scan fts hit: %w", err)
 		}
 		out = append(out, r)
@@ -802,7 +958,7 @@ func scanFTSRows(rows interface {
 	return out, rows.Err()
 }
 
-func scoreCandidate(r ftsRow, fullWords map[string]bool, terms, nonPathTerms []string, termDF map[string]int, totalDocs int, anchors queryAnchors, strict bool, errSigCache map[string]map[string]bool) (float64, bool, bool, bool) {
+func scoreCandidate(r ftsRow, fullWords map[string]bool, terms, nonPathTerms []string, termDF map[string]int, totalDocs int, anchors queryAnchors, strict bool, errSigCache map[string]map[string]bool) (float64, bool, bool) {
 	rawText := r.filePath + " " + r.heading + " " + r.body + " " + r.errSigs + " " + r.evidPaths
 	headWords := foldWordsSet(r.heading)
 	rawFold := foldText(rawText)
@@ -810,6 +966,9 @@ func scoreCandidate(r ftsRow, fullWords map[string]bool, terms, nonPathTerms []s
 
 	symHit, errHit, recPrimaryHit, recBodyHit := false, false, false, false
 	for _, s := range anchors.symbols {
+		if anchors.foreign[s] {
+			continue
+		}
 		if fullWords[s] || containsIdent(rawFold, s) {
 			symHit = true
 			break
@@ -843,17 +1002,33 @@ func scoreCandidate(r ftsRow, fullWords map[string]bool, terms, nonPathTerms []s
 			recBodyHit = true
 		}
 	}
-
-	lowPath, base := strings.ToLower(r.filePath), path.Base(strings.ToLower(r.filePath))
-	pathHit := false
-	for _, ap := range anchors.paths {
-		if lowPath == ap || strings.HasSuffix(lowPath, "/"+ap) || base == ap {
-			pathHit = true
-			break
+	// A saved decision, solution or rule that names the ticket is evidence about
+	// it. A passing mention in other files is not.
+	ownRecHit := false
+	if !recPrimaryHit && r.derived == 1 && (r.kind == "decision" || r.kind == "solved" || r.kind == "rule") {
+		named := 0
+		for _, id := range anchors.mentions {
+			if containsExactRecordID(r.body, id) || containsExactRecordID(r.heading, id) {
+				named++
+			}
 		}
-		if r.derived == 1 && (matchesEvidencePath(r.evidPaths, ap) || containsPathRef(bodyFold, ap)) {
-			pathHit = true
-			break
+		// Lowercase IDs can be tickets or versions, so all of them must match.
+		ownRecHit = named > 0 && (anchors.ticketed || named == len(anchors.mentions))
+	}
+
+	pathHit := false
+	if len(anchors.paths) > 0 {
+		lowPath := strings.ToLower(r.filePath)
+		base := path.Base(lowPath)
+		for _, ap := range anchors.paths {
+			if lowPath == ap || strings.HasSuffix(lowPath, "/"+ap) || base == ap {
+				pathHit = true
+				break
+			}
+			if r.derived == 1 && (matchesEvidencePath(r.evidPaths, ap) || containsPathRef(bodyFold, ap)) {
+				pathHit = true
+				break
+			}
 		}
 	}
 
@@ -865,15 +1040,20 @@ func scoreCandidate(r ftsRow, fullWords map[string]bool, terms, nonPathTerms []s
 		}
 	}
 
-	matched, distinctive, headHit := 0, 0, false
+	matched, distinctive, informative, headHit := 0, 0, 0, false
+	var seekable [][]string // variants of each distinctive term
 	for _, t := range effTerms {
+		isGeneric := strict && (len(t) < 3 || genericCodeWords[t] || isASCIIDigits(t))
+		if !isGeneric {
+			informative++
+		}
 		vs := ExpandQueryVariants(t)
 		if setMatchesAny(matchWords, vs) {
 			matched++
-			isGeneric := strict && (len(t) < 3 || genericCodeWords[t] || isASCIIDigits(t))
 			if !isGeneric {
 				if df := termDF[t]; df > 0 && (totalDocs <= 4 || float64(df)/float64(totalDocs) <= 0.5) {
 					distinctive++
+					seekable = append(seekable, vs)
 				}
 			}
 			headHit = headHit || setMatchesAny(headWords, vs)
@@ -895,16 +1075,82 @@ func scoreCandidate(r ftsRow, fullWords map[string]bool, terms, nonPathTerms []s
 	for _, b := range []struct {
 		on bool
 		w  float64
-	}{{recPrimaryHit, 0.55}, {recBodyHit && !recPrimaryHit, 0.25}, {effPathHit, 0.35}, {symHit, 0.30}, {errHit, 0.30}, {r.derived == 1, 0.12}, {headHit, 0.08}} {
+	}{{recPrimaryHit, 0.55}, {(recBodyHit || ownRecHit) && !recPrimaryHit, 0.25}, {effPathHit, 0.35}, {symHit, 0.30}, {errHit, 0.30}, {r.derived == 1, 0.12}, {headHit, 0.08}} {
 		if b.on {
 			score += b.w
 		}
 	}
-	confirmed := recPrimaryHit || (!strict && recBodyHit) || effPathHit || symHit || errHit ||
-		distinctive >= 2 ||
+	// A pair of incidental words can match half or less of a longer question.
+	// Require a third independent signal for strict, unanchored matches. Keep
+	// short queries and explicit identifiers usable without extra prose.
+	need := 2
+	if strict && informative >= 4 {
+		need = 3
+	}
+	termMatch := distinctive >= need
+	// Words of a general question can be scattered over a long passage by
+	// chance. Without a stronger signal they must meet in one place.
+	if strict && termMatch && r.derived == 0 && !headHit && !recPrimaryHit && !ownRecHit && !effPathHit && !symHit && !errHit {
+		termMatch = termsMeet(r.body, seekable, need)
+	}
+	// Code passages have the file path as their heading, which is no title.
+	if strict && !termMatch && r.heading != r.filePath {
+		termMatch = headingInQuery(r.heading, anchors.phrase)
+	}
+	confirmed := recPrimaryHit || ownRecHit || (!strict && recBodyHit) || effPathHit || symHit || errHit ||
+		termMatch ||
 		(!strict && matched >= 2 && distinctive >= 1) ||
 		(len(effTerms) == 1 && distinctive >= 1 && len(effTerms[0]) >= 8 && (r.derived == 1 || headHit))
-	return score, confirmed, recPrimaryHit, recPrimaryHit || recBodyHit
+	return score, confirmed, recPrimaryHit || ownRecHit
+}
+
+// termsMeet reports whether at least need different terms, each given as its
+// spelling variants, occur within meetWindow consecutive words of body.
+func termsMeet(body string, terms [][]string, need int) bool {
+	owner := make(map[string]int)
+	for i, vs := range terms {
+		for _, v := range vs {
+			owner[v] = i
+		}
+	}
+	last := make([]int, len(terms)) // latest 1-based position of each term
+	for i, w := range NormalizeTokens(body) {
+		term, ok := owner[w]
+		if !ok {
+			continue
+		}
+		last[term] = i + 1
+		near := 0
+		for _, at := range last {
+			if at > 0 && i+1-at < meetWindow {
+				near++
+			}
+		}
+		if near >= need {
+			return true
+		}
+	}
+	return false
+}
+
+const meetWindow = 16
+
+// headingInQuery reports whether the query contains the title of the section
+// word for word. Common project words then still identify that section.
+func headingInQuery(heading, phrase string) bool {
+	if i := strings.LastIndex(heading, " > "); i >= 0 {
+		heading = heading[i+3:]
+	}
+	words := phraseWords(heading)
+	for len(words) > 0 && isASCIIDigits(words[0]) { // section number
+		words = words[1:]
+	}
+	title := strings.Join(words, " ")
+	return len(title) >= 10 && len(NormalizeTokens(title)) >= 2 && strings.Contains(phrase, " "+title+" ")
+}
+
+func phraseWords(s string) []string {
+	return strings.FieldsFunc(foldText(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
 func matchesEvidencePath(evidPaths, anchorPath string) bool {
@@ -947,6 +1193,15 @@ func verifyFileFresh(root *os.Root, canonRoot, relPath, expectedSHA string, igno
 		return false, false, false
 	}
 	defer f.Close()
+	// A pre-upgrade index can contain conflicted passages with a matching SHA.
+	if schema.IsAnyBrainMemoryPath(relPath) || schema.IsAnyBrainWikiPath(relPath) {
+		data, readErr := io.ReadAll(io.LimitReader(f, maxVerifyFileBytes+1))
+		if readErr != nil || len(data) > maxVerifyFileBytes || extract.HasMergeConflict(data) {
+			return false, false, len(data) > maxVerifyFileBytes
+		}
+		sum := sha256.Sum256(data)
+		return hex.EncodeToString(sum[:]) == expectedSHA, false, false
+	}
 	h := sha256.New()
 	n, err := io.Copy(h, io.LimitReader(f, maxVerifyFileBytes+1))
 	if err != nil {
@@ -1195,11 +1450,11 @@ func extractFreshSourceHit(root *os.Root, canonRoot string, ignoreMatcher *works
 			rank:      -1.0,
 		}
 		words := foldWordsSet(candRow.filePath + " " + candRow.heading + " " + candRow.body + " " + candRow.recID)
-		sc, confirmed, recPrimary, _ := scoreCandidate(candRow, words, terms, nonPathTerms, termDF, totalDocs, anchors, strict, nil)
+		sc, confirmed, recMatch := scoreCandidate(candRow, words, terms, nonPathTerms, termDF, totalDocs, anchors, strict, nil)
 		if strict && (sc < floor || !confirmed) {
 			continue
 		}
-		if recordScoped && !recPrimary {
+		if recordScoped && !recMatch {
 			continue
 		}
 		if sc <= bestScore {
@@ -1224,7 +1479,7 @@ func extractFreshSourceHit(root *os.Root, canonRoot string, ignoreMatcher *works
 		bestHit = schema.RecallHitV2{
 			RecordID: cleanID, RecordSHA: liveSHA, Kind: candRow.kind, Status: liveStatus, Title: title, Path: cleanPath,
 			Heading: cleanHead, LineStart: candRow.lineStart, LineEnd: candRow.lineEnd, Page: candRow.page,
-			Snippet: cleanBody, Score: math.Round(sc*10000) / 10000, Verified: hitVerified,
+			Snippet: cleanBody, Score: sc, Verified: hitVerified,
 		}
 	}
 	return bestHit, bestScore >= 0, ""
@@ -1406,7 +1661,7 @@ func filterRuleBlocksForRecall(body string, origStart, origEnd int, strict, excl
 var (
 	pathAnchorRe     = regexp.MustCompile(`(?i)(?:[a-z0-9_.-]+/[a-z0-9_./-]+|\b[a-z0-9_.-]+\.(?:go|md|markdown|yaml|yml|json|toml|mod|sum|cfg|ini|conf|xml|csv|ts|tsx|js|jsx|py|ps1|psm1|rs|java|kt|cs|c|cc|cpp|h|hpp|sh|tf|pdf|docx|txt|sql|env)\b|\b(?:Dockerfile|Makefile)\b)`)
 	errorAnchorRe    = regexp.MustCompile(`\b(?:Err[A-Z][A-Za-z0-9_]+|ERR_[A-Z0-9_]{2,}|SQLITE_[A-Z_]+|(?i:HTTP\s*[45]\d{2}|status\s+[45]\d{2}|exit\s+(?:code\s+)?[1-9]\d*)|EPERM|ENOENT|EACCES|EBUSY|EEXIST|ENOTDIR|EISDIR|EINVAL|EMFILE|EPIPE|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EADDRINUSE)\b`)
-	recordAnchorRe   = regexp.MustCompile(`(?i)[a-z]{2,8}-[0-9]{2,6}(?:-[0-9]{1,6})?`)
+	recordAnchorRe   = regexp.MustCompile(`(?i)[a-z]{2,8}-[0-9]{1,6}(?:-[0-9]{1,6})?`)
 	symAnchorRe      = regexp.MustCompile(`\b(?:[A-Za-z][A-Za-z0-9_]*[a-z][0-9]*[A-Z][A-Za-z0-9_]*|[a-z][0-9]*[A-Z][A-Za-z0-9_]*|[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+|[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]+)\b`)
 	mechanicalEditRe = regexp.MustCompile(`\b(?:gofmt|goimports|prettier|eslint|black|ruff|rustfmt|clang-format|lint|linter|format|reformat|beautify|prettify|indent|reindent|bicimlendir)\b|\b(?:rename|yeniden\s+adlandir)\s+(?:this\s+|the\s+)?(?:var|variable|ident|identifier|symbol|param|parameter|field|degisken)\b|\b(?:sort|order|organize|remove\s+unused)\s+(?:the\s+)?(?:imports?|includes?|usings?)\b|\b(?:fix|correct|remove|clean|strip|duzelt)\s+(?:a\s+|the\s+|this\s+|all\s+)?(?:typo|typos|spelling|whitespace|trailing\s+spaces?|spaces?|indentation|formatting|yazim\s+hatasi)\b|\b(?:yazim\s+hatas\w*|bosluk\w*|girinti\w*|satir\s+son\w*)\s+(?:duzelt|temizle|sil|duzenle)\b`)
 	directReadRe     = regexp.MustCompile(`^\s*(?:please\s+)?(?:read|open|inspect|cat|view|show)\b.*\bdirectly\b|\bdosyas\w*\s+(?:dogrudan\s+)?(?:oku|ac|goster)\b|\bdogrudan\s+(?:oku|ac|goster)\b|^\s*(?:lutfen\s+)?(?:'?[a-z]{1,4}\s+)?(?:oku|ac|goster)\b`)
@@ -1416,7 +1671,18 @@ var (
 	nonRecordPrefix  = map[string]bool{"UTF": true, "ISO": true, "SHA": true, "AES": true, "RSA": true, "MD": true, "HTTP": true, "TLS": true, "ASCII": true, "IEC": true, "IEEE": true, "ANSI": true}
 )
 
+// A request to rewrite or translate the quoted text carries its own subject.
+var (
+	quotedTextRe = regexp.MustCompile(`:\s*['"“‘«].{30,}['"”’»]\s*$`)
+	textTaskRe   = regexp.MustCompile(`^\s*(?:please\s+|(?:can|could)\s+you\s+)?(?:rewrite|rephrase|paraphrase|translate|summari[sz]e|shorten|proofread|convert|turn|count|(?:check|fix|correct)\s+(?:the\s+)?grammar)\b|\b(?:cumle|metin|metn|paragraf|e-?posta)\w*\b.*\b(?:cevir|yeniden\s+yaz|ozetle|kisalt|birlestir|donustur|duzenle)\w*\s*$`)
+)
+
 func isMechanicalEditPrompt(raw string, anchors queryAnchors) bool {
+	if len(anchors.paths)+len(anchors.symbols)+len(anchors.errors)+len(anchors.records) == 0 {
+		if loc := quotedTextRe.FindStringIndex(raw); loc != nil && textTaskRe.MatchString(foldText(raw[:loc[0]])) {
+			return true
+		}
+	}
 	if len(anchors.errors) > 0 || strings.Contains(raw, "?") {
 		return false
 	}
@@ -1464,7 +1730,13 @@ func extractRecordIDs(raw string) []string {
 		if dash <= 0 {
 			continue
 		}
-		if nonRecordPrefix[strings.ToUpper(tok[:dash])] {
+		pref := tok[:dash]
+		if nonRecordPrefix[strings.ToUpper(pref)] {
+			continue
+		}
+		// One digit is a ticket only after a known or capitalized prefix, as in
+		// ADR-7 or PROJ-7. Otherwise it is usually prose, such as step-2.
+		if len(tok) == dash+2 && !canonicalRecordPrefixes[strings.ToLower(pref)] && pref != strings.ToUpper(pref) {
 			continue
 		}
 		out = append(out, strings.ToLower(tok))
@@ -1503,15 +1775,41 @@ func extractAnchors(raw string) queryAnchors {
 		}
 	}
 	a.records = extractRecordIDs(raw)
+	a.mentions = ticketIDs(raw, a.records)
+	if a.ticketed = len(a.mentions) > 0; a.ticketed {
+		a.records = a.mentions
+	} else {
+		a.mentions = a.records
+	}
 	for _, m := range symAnchorRe.FindAllString(raw, -1) {
 		if !pathAnchorRe.MatchString(m) {
 			if f, _ := foldRunes([]rune(m)); len(f) >= 4 {
-				a.symbols = append(a.symbols, f)
-				a.symbols = append(a.symbols, expandSymbolCaseVariants(m)...)
+				spellings := append([]string{f}, expandSymbolCaseVariants(m)...)
+				a.symbols = append(a.symbols, spellings...)
+				// Longer compounds are specific enough to be project names, and
+				// names such as fileEntries can be local variables.
+				if m[0] < 'a' && !strings.ContainsAny(m, "_.") && len(splitIdentifierRun([]rune(m))) <= 2 {
+					a.names = append(a.names, spellings)
+				}
 			}
 		}
 	}
-	return queryAnchors{dedupeStrings(a.paths), dedupeStrings(a.symbols), dedupeStrings(a.errors), a.records}
+	a.paths, a.symbols, a.errors = dedupeStrings(a.paths), dedupeStrings(a.symbols), dedupeStrings(a.errors)
+	a.phrase = " " + strings.Join(phraseWords(raw), " ") + " "
+	return a
+}
+
+// ticketIDs returns the IDs that are written like a ticket: a known prefix, or
+// a prefix in capitals.
+func ticketIDs(raw string, ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		pref, num, _ := strings.Cut(id, "-")
+		if canonicalRecordPrefixes[pref] || strings.Contains(raw, strings.ToUpper(pref)+"-"+num) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // expandSymbolCaseVariants generates deterministic snake_case <-> camelCase lookup keys

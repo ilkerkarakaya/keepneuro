@@ -15,10 +15,11 @@ import (
 
 	"github.com/ilkerkarakaya/keepneuro/internal/consistency"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestCLIV242VersionIDEMCPAndBatchIngest(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	stateDir := filepath.Join(base, "state")
 	repo := filepath.Join(base, "repo")
 	docsDir := filepath.Join(repo, "docs")
@@ -119,7 +120,7 @@ func TestCLIV242VersionIDEMCPAndBatchIngest(t *testing.T) {
 }
 
 func TestCLIIngestApplyPropagatesSyncFailure(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	stateBase := filepath.Join(base, "state")
 	repo := filepath.Join(base, "repo")
 	docsDir := filepath.Join(repo, "docs")
@@ -181,7 +182,7 @@ func TestCLIIngestApplyPropagatesSyncFailure(t *testing.T) {
 }
 
 func TestCLITwoProcessConcurrentIngestApplySerialized(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	stateBase := filepath.Join(base, "state")
 	repo := filepath.Join(base, "repo")
 	docsDir := filepath.Join(repo, "docs")
@@ -270,10 +271,10 @@ func TestCLITwoProcessConcurrentIngestApplySerialized(t *testing.T) {
 }
 
 func TestCLIRecallAndStatusNeverLeakSecretsOrIgnoredRecords(t *testing.T) {
-	repo := t.TempDir()
-	stateDir := t.TempDir()
+	repo := testutil.TempDir(t)
+	stateDir := testutil.TempDir(t)
 	t.Setenv("KEEPNEURO_STATE_DIR", stateDir)
-	t.Setenv("HOME", t.TempDir())
+	t.Setenv("HOME", testutil.TempDir(t))
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 
 	if err := os.MkdirAll(filepath.Join(repo, "docs"), 0o755); err != nil {
@@ -355,9 +356,9 @@ func TestCLIRecallAndStatusNeverLeakSecretsOrIgnoredRecords(t *testing.T) {
 }
 
 func TestCLIDoctorPruneDryRunAndApply(t *testing.T) {
-	stateBase := t.TempDir()
+	stateBase := testutil.TempDir(t)
 	t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
-	t.Setenv("HOME", t.TempDir())
+	t.Setenv("HOME", testutil.TempDir(t))
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 
 	runCLI := func(args ...string) (string, string, int) {
@@ -367,8 +368,8 @@ func TestCLIDoctorPruneDryRunAndApply(t *testing.T) {
 	}
 
 	// Create one live project and one deleted project inside stateBase.
-	liveRepo := t.TempDir()
-	deadRepo := filepath.Join(t.TempDir(), "gone-repo")
+	liveRepo := testutil.TempDir(t)
+	deadRepo := filepath.Join(testutil.TempDir(t), "gone-repo")
 	if err := os.MkdirAll(deadRepo, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +389,7 @@ func TestCLIDoctorPruneDryRunAndApply(t *testing.T) {
 	}
 
 	// Dry-run works even from an uninitialized cwd and leaves dead state dir untouched.
-	outDry, errDry, codeDry := runCLI("doctor", "--prune", "--root", t.TempDir())
+	outDry, errDry, codeDry := runCLI("doctor", "--prune", "--root", testutil.TempDir(t))
 	if codeDry != 0 {
 		t.Fatalf("doctor --prune dry-run failed (%d): %s", codeDry, errDry)
 	}
@@ -397,7 +398,7 @@ func TestCLIDoctorPruneDryRunAndApply(t *testing.T) {
 	}
 
 	// --prune --apply deletes only the deleted project's state dir and preserves liveRepo.
-	outApp, errApp, codeApp := runCLI("doctor", "--prune", "--apply", "--root", t.TempDir())
+	outApp, errApp, codeApp := runCLI("doctor", "--prune", "--apply", "--root", testutil.TempDir(t))
 	if codeApp != 0 {
 		t.Fatalf("doctor --prune --apply failed (%d): %s", codeApp, errApp)
 	}

@@ -9,10 +9,12 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestResolveRoot(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 
 	// Unicode + Turkish İ/ı + spaces
 	unicodeDir := filepath.Join(base, "İstanbul Işık Projesi")
@@ -173,7 +175,7 @@ func TestProjectID(t *testing.T) {
 	}
 
 	// ProjectID uses runtime.GOOS deterministically
-	p := filepath.Join(t.TempDir(), "İstanbul", "ışık")
+	p := filepath.Join(testutil.TempDir(t), "İstanbul", "ışık")
 	id1 := ProjectID(p)
 	id2 := ProjectID(p)
 	if id1 != id2 || !hex16.MatchString(id1) {
@@ -182,14 +184,14 @@ func TestProjectID(t *testing.T) {
 }
 
 func TestStateDir(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	canonRoot, err := ResolveRoot(root)
 	if err != nil {
 		t.Fatalf("ResolveRoot: %v", err)
 	}
 
 	// Override outside repo succeeds and creates projects/<id>
-	override := t.TempDir()
+	override := testutil.TempDir(t)
 	sd, err := StateDir(canonRoot, override)
 	if err != nil {
 		t.Fatalf("StateDir(override) error: %v", err)
@@ -222,7 +224,7 @@ func TestStateDir(t *testing.T) {
 	}
 
 	// Refuses override symlink/junction resolving inside <root>/brain
-	linkToBrain := filepath.Join(t.TempDir(), "brain-link")
+	linkToBrain := filepath.Join(testutil.TempDir(t), "brain-link")
 	linkOK := os.Symlink(brainDir, linkToBrain) == nil
 	if !linkOK && runtime.GOOS == "windows" {
 		linkOK = exec.Command("cmd", "/c", "mklink", "/J", linkToBrain, brainDir).Run() == nil
@@ -282,16 +284,16 @@ func TestStateDir(t *testing.T) {
 }
 
 func TestTrust(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	canonRoot, err := ResolveRoot(root)
 	if err != nil {
 		t.Fatalf("ResolveRoot: %v", err)
 	}
-	otherRoot, err := ResolveRoot(t.TempDir())
+	otherRoot, err := ResolveRoot(testutil.TempDir(t))
 	if err != nil {
 		t.Fatalf("ResolveRoot other: %v", err)
 	}
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 
 	// Untrusted by default
 	if IsTrusted(stateDir, canonRoot) {
@@ -344,8 +346,8 @@ func TestTrust(t *testing.T) {
 }
 
 func TestGitWorktreeTrustBidirectionalAndRejectsSpoof(t *testing.T) {
-	base := t.TempDir()
-	stateBase := t.TempDir()
+	base := testutil.TempDir(t)
+	stateBase := testutil.TempDir(t)
 	t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
 
 	mainRepo := filepath.Join(base, "main-repo")

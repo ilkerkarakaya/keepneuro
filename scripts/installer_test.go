@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func buildKnBinary(t *testing.T, repoRoot, version, outPath string) {
@@ -134,7 +135,7 @@ func TestInstallerEndToEndLifecycleAndFailureGuards(t *testing.T) {
 		ext = "zip"
 	}
 
-	buildDir := t.TempDir()
+	buildDir := testutil.TempDir(t)
 	binOld := filepath.Join(buildDir, "old-"+binName)
 	binNew := filepath.Join(buildDir, "new-"+binName)
 	buildKnBinary(t, repoRoot, "2.4.9", binOld)
@@ -171,7 +172,7 @@ func TestInstallerEndToEndLifecycleAndFailureGuards(t *testing.T) {
 	defer srv.Close()
 
 	// Install dir with spaces to verify safe quoting across OSes.
-	installDir := filepath.Join(t.TempDir(), "keepneuro bin dir")
+	installDir := filepath.Join(testutil.TempDir(t), "keepneuro bin dir")
 	dstBin := filepath.Join(installDir, binName)
 
 	// 1. Clean install v2.4.9
@@ -284,7 +285,7 @@ func TestInstallerEndToEndLifecycleAndFailureGuards(t *testing.T) {
 
 	// 8. Fresh-install failure-injection: when NO prior binary or LICENSE existed and THIRD_PARTY_NOTICES.txt
 	// fails to install, rollback MUST leave NEITHER binary NOR newly created LICENSE behind!
-	freshDir := filepath.Join(t.TempDir(), "fresh-bin")
+	freshDir := filepath.Join(testutil.TempDir(t), "fresh-bin")
 	freshNoticeDir := filepath.Join(freshDir, "..", "share", "keepneuro")
 	if isWin {
 		freshNoticeDir = filepath.Join(freshDir, "licenses")
@@ -305,7 +306,7 @@ func TestInstallerEndToEndLifecycleAndFailureGuards(t *testing.T) {
 	}
 
 	// 9. Existing directory at destination binary path MUST fail cleanly without nesting binary inside it!
-	dirDst := filepath.Join(t.TempDir(), "dir-bin")
+	dirDst := filepath.Join(testutil.TempDir(t), "dir-bin")
 	if err := os.MkdirAll(filepath.Join(dirDst, binName), 0o755); err != nil {
 		t.Fatalf("mkdir dirDst binary collision: %v", err)
 	}

@@ -1,0 +1,27 @@
+{
+  "failure": {
+    "hook_event_name": "PostToolUseFailure",
+    "session_id": "synthetic-claude",
+    "tool_use_id": "tool-1",
+    "tool_name": "Bash",
+    "tool_input": {"command": "go test ./internal/auth -run TestRefresh"},
+    "error": "Exit code 2\nFAIL TestRefresh",
+    "is_interrupt": false
+  },
+  "edit": {
+    "hook_event_name": "PostToolUse",
+    "session_id": "synthetic-claude",
+    "tool_use_id": "tool-2",
+    "tool_name": "Edit",
+    "tool_input": {"file_path": "internal/auth/token.go"},
+    "tool_response": {"filePath": "internal/auth/token.go"}
+  },
+  "pass": {
+    "hook_event_name": "PostToolUse",
+    "session_id": "synthetic-claude",
+    "tool_use_id": "tool-3",
+    "tool_name": "Bash",
+    "tool_input": {"command": "go test ./internal/auth -run TestRefresh", "run_in_background": false},
+    "tool_response": {"stdout": "ok", "stderr": "", "interrupted": false, "isImage": false}
+  }
+}

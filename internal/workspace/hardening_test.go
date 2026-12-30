@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestIgnoreMatcherGitInfoExcludeAndBalancedBlocks(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	gitInfoDir := filepath.Join(root, ".git", "info")
 	if err := os.MkdirAll(gitInfoDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -83,7 +85,7 @@ func TestIgnoreMatcherGitInfoExcludeAndBalancedBlocks(t *testing.T) {
 
 func TestIgnoreMatcherFailClosedMalformedGlobAndNestedSubtree(t *testing.T) {
 	t.Run("root_malformed_glob_fails_closed", func(t *testing.T) {
-		root := t.TempDir()
+		root := testutil.TempDir(t)
 		if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("[z-a].txt\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +95,7 @@ func TestIgnoreMatcherFailClosedMalformedGlobAndNestedSubtree(t *testing.T) {
 	})
 
 	t.Run("nested_malformed_glob_excludes_subtree_even_with_later_negation", func(t *testing.T) {
-		root := t.TempDir()
+		root := testutil.TempDir(t)
 		if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +120,7 @@ func TestIgnoreMatcherFailClosedMalformedGlobAndNestedSubtree(t *testing.T) {
 
 func TestLockTouchPreventsStaleReclaimAndCrossHostSkipsPIDCheck(t *testing.T) {
 	t.Run("touch_keeps_live_lock_fresh_past_created_at", func(t *testing.T) {
-		lockPath := filepath.Join(t.TempDir(), "touch.lock")
+		lockPath := filepath.Join(testutil.TempDir(t), "touch.lock")
 		fl, err := acquireManagedLockWithAge(lockPath, time.Second, 80*time.Millisecond)
 		if err != nil {
 			t.Fatalf("acquire: %v", err)
@@ -137,7 +139,7 @@ func TestLockTouchPreventsStaleReclaimAndCrossHostSkipsPIDCheck(t *testing.T) {
 	})
 
 	t.Run("different_host_skips_dead_pid_fast_reclaim", func(t *testing.T) {
-		lockPath := filepath.Join(t.TempDir(), "crosshost.lock")
+		lockPath := filepath.Join(testutil.TempDir(t), "crosshost.lock")
 		created := time.Now().Add(-5 * time.Second).UTC().Format(time.RFC3339Nano)
 		payload := `{"pid":4194303,"host":"other-container-host-xyz","token":"remote","created_at":"` + created + `"}`
 		if err := os.WriteFile(lockPath, []byte(payload), 0o600); err != nil {
@@ -150,7 +152,7 @@ func TestLockTouchPreventsStaleReclaimAndCrossHostSkipsPIDCheck(t *testing.T) {
 }
 
 func TestScanGitExcludeBlocksRejectsNestedUnclosedBegin(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	gitInfoDir := filepath.Join(root, ".git", "info")
 	if err := os.MkdirAll(gitInfoDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -188,7 +190,7 @@ func TestScanGitExcludeBlocksRejectsNestedUnclosedBegin(t *testing.T) {
 }
 
 func TestWriteFileAtomicInRootCreateOnlyAndPreHash(t *testing.T) {
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -228,7 +230,7 @@ func TestWriteFileAtomicInRootCreateOnlyAndPreHash(t *testing.T) {
 }
 
 func TestWriteTrustClearsRevocationBeforeTrust(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	stateDir := filepath.Join(base, "state")
 	repo := filepath.Join(base, "wt-child")
 	if err := os.MkdirAll(repo, 0o755); err != nil {
@@ -270,7 +272,7 @@ func TestDarwinCaseSensitiveProjectIDNoCollisionWithLegacyLowercase(t *testing.T
 }
 
 func TestWriteFileAtomicInRootCheckedRejectsIgnoredTarget(t *testing.T) {
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("secret/\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +297,7 @@ func TestIgnoreMatcherHonorsSeparateGitDirInfoExclude(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	repo := filepath.Join(base, "worktree-sep")
 	sepGit := filepath.Join(base, "separate-git-dir")
 	if err := os.MkdirAll(repo, 0o755); err != nil {

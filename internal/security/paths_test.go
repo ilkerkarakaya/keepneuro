@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func samePath(a, b string) bool {
@@ -17,7 +19,7 @@ func samePath(a, b string) bool {
 }
 
 func TestSafeJoin_ValidAndInvalidPaths(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	existingDir := filepath.Join(root, "brain", "solved")
 	if err := os.MkdirAll(existingDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -100,7 +102,7 @@ func TestIsWithin_WindowsCaseFolding(t *testing.T) {
 }
 
 func TestSafeJoin_BlocksSymlinkAndJunctionEscape(t *testing.T) {
-	parent := t.TempDir()
+	parent := testutil.TempDir(t)
 	root := filepath.Join(parent, "project")
 	outside := filepath.Join(parent, "outside")
 	if err := os.MkdirAll(root, 0o755); err != nil {
@@ -178,7 +180,7 @@ func TestSafeJoin_BlocksSymlinkAndJunctionEscape(t *testing.T) {
 }
 
 func TestSafeJoin_ResolvedSymlinkEscapeContract(t *testing.T) {
-	parent := t.TempDir()
+	parent := testutil.TempDir(t)
 	root := filepath.Join(parent, "project")
 	outside := filepath.Join(parent, "outside")
 	if err := os.MkdirAll(filepath.Join(root, "real_sub"), 0o755); err != nil {

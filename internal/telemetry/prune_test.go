@@ -6,18 +6,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 func TestPruneOrphanStatesDryRunApplyAndSafetyGuards(t *testing.T) {
-	stateBase := t.TempDir()
+	stateBase := testutil.TempDir(t)
 	projectsDir := filepath.Join(stateBase, "projects")
 	if err := os.MkdirAll(projectsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 
 	// 1. Live active project -> MUST be preserved.
-	liveRepo := t.TempDir()
+	liveRepo := testutil.TempDir(t)
 	canonLive, err := workspace.ResolveRoot(liveRepo)
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +32,7 @@ func TestPruneOrphanStatesDryRunApplyAndSafetyGuards(t *testing.T) {
 	}
 
 	// 2. Deleted project root -> MUST be detected as missing_root orphan and removed on --apply.
-	deadRepo := filepath.Join(t.TempDir(), "deleted-repo")
+	deadRepo := filepath.Join(testutil.TempDir(t), "deleted-repo")
 	if err := os.MkdirAll(deadRepo, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +72,7 @@ func TestPruneOrphanStatesDryRunApplyAndSafetyGuards(t *testing.T) {
 	}
 
 	// 5. Protected state dir with worktree revocation -> MUST be skipped even if root deleted.
-	revRepo := filepath.Join(t.TempDir(), "revoked-wt")
+	revRepo := filepath.Join(testutil.TempDir(t), "revoked-wt")
 	if err := os.MkdirAll(revRepo, 0o755); err != nil {
 		t.Fatal(err)
 	}

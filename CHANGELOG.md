@@ -2,6 +2,54 @@
 
 All notable changes to KeepNeuro are documented in this file.
 
+## [2.7.0] - 2026-12-30
+
+**Upgrade note.** Version 2.6.2 can overwrite a wiki page that you edited by hand when you run ingest for the same page again. Version 2.7.0 stops with `target_conflict` and keeps your text. Until you upgrade, back up `.brain/wiki/` before you run ingest.
+
+After upgrading, run `kn install --status`. If it reports outdated hooks, run the command it prints. In projects with project-local hooks, run `kn init` again. Use the 2.7.0 `/kn` skill together with the 2.7.0 binary.
+
+### Changed
+- **Ingest protects manual edits.** Apply schema v3 refuses to replace a page that changed since KeepNeuro wrote it, and keeps one previous version of each page it updates. Payloads in the older v2 format still work. See the [ingest guide](docs/INGEST.md).
+- **Automatic rules need a prefix.** A line that starts with `Rule:` or `Kural:` is saved as a project rule. Other wording is no longer captured. Existing rules and `kn remember` work as before.
+- **`kn check --strict` fails less often on tables.** Rows that differ within one table, and rows without a scope in tables from sibling folders, are now warnings. A folder name such as `parts_production` does not count as a scope. Conflicts with configuration files, within one folder, or with a shared parent document stay errors.
+- **Assistants reopen fewer files.** The line above each extract now says that the text is current and that a sufficient extract can be answered from directly. It also asks for the ticket number, if there is one. Assistants used about a third fewer tokens than without a memory tool. See the [benchmarks](docs/BENCHMARKS.md#live-comparison-270).
+- **Fewer unrelated matches.** General requests such as "write a regular expression" receive project text far less often than with 2.6.2. Matching words must stand close together, and a product name such as JavaScript no longer counts as a project symbol. A question that names a section title finds that section more often. See the [measurements](docs/BENCHMARKS.md#real-projects-without-a-model).
+- **Homebrew and Scoop recipes moved into this repository.** If you installed 2.6 with either of them, [switch once](docs/INSTALL.md#package-managers--pre-built-static-binaries).
+- Manual writes require an initialized project. Records with unresolved merge conflicts are rejected everywhere until you fix them.
+
+### Added
+- `kn install --status` reports global hooks that miss an event or tool of this version.
+- `kn status --json` and `kn doctor --json` report stale or unreadable records, incomplete evidence checks and unconfirmed hook deliveries (`usage.queue_unconfirmed`). See [event delivery](docs/ADAPTERS.md#checking-event-delivery).
+- A [support table](docs/ADAPTERS.md#what-each-assistant-supports) shows what works in each assistant.
+
+### Fixed
+- **Files changed outside the assistant's edit tools are found.** Every `Stop` compares the project with the index, so changes from shell commands, other programs or a lost event are picked up.
+- **Slow program starts on Windows no longer cancel the background sync.** If a virus scan delayed the start by more than 250 ms, new files were never indexed.
+- **Claude Code:** the PowerShell tool is supported, and solutions are captured from the documented tool response. Commands that only list or compile tests no longer count as a passing run.
+- **Codex CLI:** edited paths are read from the current `apply_patch` format.
+- **Antigravity:** evidence is added once per turn. Follow-up model calls in the same turn could receive it a second time.
+- A ticket number such as `PROJ-123` or `ADR-7` finds the decision, solution or rule that mentions it. A ticket that does not exist is no longer answered with a note about a version such as `node-20`.
+- `kn status --undo-last` stops at the newest automatic note if that note was edited or has a merge conflict. After a crash it could skip that note and remove an older one.
+- If an ingest batch fails and you edited a page in the meantime, the page from before the batch is kept as the previous version, next to your edit.
+- A merge conflict in a note is found even if its YAML header contains a code fence.
+- `kn init` repairs an emptied `.brain/.local/.gitignore`. It refuses a project folder that contains KeepNeuro's own machine-local data, such as the home directory.
+- Project hooks stay active if the global hooks are incomplete, and `kn install --status` reports a hook that runs the wrong event.
+- A worktree that was removed from KeepNeuro with version 2.5 stays removed after the main repository is upgraded.
+- `kn install --uninstall` removes Codex hooks after `CODEX_HOME` changed.
+- Declarations rank ahead of references, and project code ahead of test files unless the question mentions tests.
+- A lock left behind by an interrupted process is reclaimed after two seconds. It could block sync for up to 10 minutes.
+- Superseding a record keeps custom frontmatter and comments. Independent Helm charts have separate scopes in `kn check`.
+- `kn deinit` restores your settings after the project folder was moved.
+
+### Performance
+- Hooks open the index and the usage database at the same time and verify candidate files in parallel, which shortens lookups on Windows.
+
+### Known limits
+- Codex and Antigravity do not give hooks a reliable exit code, so automatic solutions are captured only in Claude Code.
+- Search matches words. A question in one language rarely finds code or text written in another unless they share terms. The `/kn` skill and the MCP tool tell the assistant to retry with terms from the code.
+- Under heavy load on Windows a hook can take longer than the 75 ms target.
+- After an upgrade from 2.6.2, `kn deinit` can leave an empty `{}` settings file.
+
 ## [2.6.2] - 2026-12-21
 
 ### Added

@@ -11,12 +11,12 @@ import (
 )
 
 const (
-	winDriveRemote                 = 4 // DRIVE_REMOTE
-	winFileAttrPinned              = 0x00080000
-	winFileAttrUnpinned            = 0x00100000
-	winFileAttrRecallOnOpen        = 0x00040000
-	winFileAttrRecallOnDataAccess  = 0x00400000
-	winCloudFilesAttrMask          = winFileAttrPinned | winFileAttrUnpinned | winFileAttrRecallOnOpen | winFileAttrRecallOnDataAccess
+	winDriveRemote                = 4 // DRIVE_REMOTE
+	winFileAttrPinned             = 0x00080000
+	winFileAttrUnpinned           = 0x00100000
+	winFileAttrRecallOnOpen       = 0x00040000
+	winFileAttrRecallOnDataAccess = 0x00400000
+	winCloudFilesAttrMask         = winFileAttrPinned | winFileAttrUnpinned | winFileAttrRecallOnOpen | winFileAttrRecallOnDataAccess
 )
 
 func detectPlatformExternalStorageReason(clean string) string {

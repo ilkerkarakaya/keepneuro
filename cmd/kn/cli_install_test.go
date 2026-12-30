@@ -10,6 +10,7 @@ import (
 
 	"github.com/ilkerkarakaya/keepneuro/internal/adapter"
 	"github.com/ilkerkarakaya/keepneuro/internal/consistency"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
@@ -51,8 +52,8 @@ func TestCLIIngestSchemaAndDefaultPrepareDot(t *testing.T) {
 	}
 
 	// 4. `kn ingest --prepare --root <repo>` without positional path defaults to "." and extracts repo files.
-	repo := t.TempDir()
-	state := t.TempDir()
+	repo := testutil.TempDir(t)
+	state := testutil.TempDir(t)
 	t.Setenv("KEEPNEURO_STATE_DIR", state)
 	if err := os.WriteFile(filepath.Join(repo, "spec.md"), []byte("# Spec\nHeartbeat interval is 15s.\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -78,7 +79,7 @@ func TestCLIIngestSchemaAndDefaultPrepareDot(t *testing.T) {
 }
 
 func TestCLIInstallProjectDryRunApplyUninstall(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	fakeHome := filepath.Join(base, "home")
 	stateBase := filepath.Join(base, "state")
 	repo := filepath.Join(base, "repo")

@@ -9,18 +9,20 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
-// TestTier1_EnterpriseScaleAndBM25F validates KeepNeuro at realistic multi-thousand-file scale:
+// TestTier1_LargeRepositoryAndBM25F validates KeepNeuro at realistic multi-thousand-file scale:
 // 2,000 files by default in standard test runs; 10,000 files when KEEPNEURO_SCALE_TEST=1.
-func TestTier1_EnterpriseScaleAndBM25F(t *testing.T) {
+func TestTier1_LargeRepositoryAndBM25F(t *testing.T) {
 	fileCount := 2000
 	if os.Getenv("KEEPNEURO_SCALE_TEST") == "1" {
 		fileCount = 10000
 	}
 
-	root := t.TempDir()
-	stateBase := t.TempDir()
+	root := testutil.TempDir(t)
+	stateBase := testutil.TempDir(t)
 
 	// Seed realistic polyglot repository structure across 20 services.
 	for i := 0; i < fileCount; i++ {
@@ -106,14 +108,20 @@ func TestTier1_EnterpriseScaleAndBM25F(t *testing.T) {
 	}
 
 	// 3. Measure 20x cold kn hook HIT (indexed file_anchors + BM25F) and 20x MISS latency at scale!
+	control := newProcessControl(t, func(p []byte) (string, string, int) {
+		return env.runKN(p, nil, "hook", "claude", "UserPromptSubmit", "--root", root)
+	})
 	missPayload := []byte(`{"session_id":"scale-miss","turn_id":"t1","prompt":"thanks, please continue"}`)
-	_, _, _ = env.runKN(missPayload, nil, "hook", "claude", "UserPromptSubmit", "--root", root)
-	_, _, _ = env.runKN([]byte(`{"session_id":"scale-warm","turn_id":"t1","prompt":"Why does EnforceQuorumLease require lease_ttl in ADR-404?"}`), nil, "hook", "claude", "UserPromptSubmit", "--root", root)
+	warmUp(t, "chat", func() { _, _, _ = env.runKN(missPayload, nil, "hook", "claude", "UserPromptSubmit", "--root", root) })
+	warmUp(t, "hit", func() {
+		_, _, _ = env.runKN([]byte(`{"session_id":"scale-warm","turn_id":"t1","prompt":"Why does EnforceQuorumLease require lease_ttl in ADR-404?"}`), nil, "hook", "claude", "UserPromptSubmit", "--root", root)
+	})
 
 	const runs = 20
 	hitDurs := make([]time.Duration, 0, runs)
 	missDurs := make([]time.Duration, 0, runs)
 	for i := 0; i < runs; i++ {
+		control(i)
 		st := time.Now()
 		hout, _, hcode := env.runKN(missPayload, nil, "hook", "claude", "UserPromptSubmit", "--root", root)
 		missDurs = append(missDurs, time.Since(st))

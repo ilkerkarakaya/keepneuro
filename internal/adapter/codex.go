@@ -24,37 +24,6 @@ type codexPayload struct {
 	ChangedPaths []string        `json:"changed_paths"`
 }
 
-func parseCodexResponse(raw json.RawMessage) (exitCode *int, errText, respText string) {
-	if len(raw) == 0 {
-		return nil, "", ""
-	}
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		if code, ok := parseExitCodeFromText(s); ok {
-			exitCode = &code
-		}
-		return exitCode, "", s
-	}
-	var obj struct {
-		ExitCode *int   `json:"exit_code"`
-		Error    string `json:"error"`
-		Output   string `json:"output"`
-		Stderr   string `json:"stderr"`
-		Stdout   string `json:"stdout"`
-	}
-	if json.Unmarshal(raw, &obj) == nil {
-		txt := strings.TrimSpace(strings.Join([]string{obj.Error, obj.Stderr, obj.Output, obj.Stdout}, " "))
-		ec := obj.ExitCode
-		if ec == nil {
-			if code, ok := parseExitCodeFromText(txt); ok {
-				ec = &code
-			}
-		}
-		return ec, strings.TrimSpace(obj.Error), txt
-	}
-	return nil, "", ""
-}
-
 func handleCodexHook(ctx context.Context, h hookCtx, event string, raw []byte, stdout io.Writer) error {
 	var p codexPayload
 	if len(bytes.TrimSpace(raw)) > 0 {
@@ -72,58 +41,86 @@ func handleCodexHook(ctx context.Context, h hookCtx, event string, raw []byte, s
 		turnKey := firstNonEmpty(p.TurnID, "codex-"+promptHash(p.Prompt)[:16])
 		return writeHookAdditionalContext(stdout, "UserPromptSubmit", deliverRecall(ctx, h, sess, turnKey, p.Prompt, false))
 	case "posttooluse":
-		cmd := firstNonEmpty(p.Command, extractToolInputField(p.ToolInput, "command"))
-		var changed []string
-		if isWriteTool(p.ToolName) {
-			candidates := append([]string(nil), p.ChangedPaths...)
-			candidates = append(candidates, extractApplyPatchPaths(p.ToolInput)...)
-			if fp := extractToolInputPathField(p.ToolInput, "file_path", "path"); fp != "" {
-				candidates = append(candidates, fp)
-			}
-			for _, cp := range candidates {
-				if rel := toRelPathFrom(h.canonRoot, cwd, cp); rel != "" {
-					changed = append(changed, rel)
-				}
-			}
+		var status toolStatus
+		if !status.read(toolObject(raw)) {
+			return nil
 		}
-		respCode, respErr, respText := parseCodexResponse(p.ToolResponse)
-		errText := firstNonEmpty(p.Error, respErr)
-		var exitCode int
-		hasExit := false
-		if p.ExitCode != nil {
-			exitCode, hasExit = *p.ExitCode, true
-		} else if respCode != nil {
-			exitCode, hasExit = *respCode, true
-		} else if code, ok := parseExitCodeFromText(errText); ok {
-			exitCode, hasExit = code, true
+		var response map[string]any
+		var text string
+		if len(p.ToolResponse) != 0 && json.Unmarshal(p.ToolResponse, &text) != nil {
+			response = toolObject(p.ToolResponse)
+			if !status.read(response) {
+				return nil
+			}
 		}
 		ev := schema.EventV2{
 			EventType: "post_tool_use", Harness: "codex", SessionID: sess, TurnID: strings.TrimSpace(p.TurnID),
-			ToolName: p.ToolName, Command: cmd, Cwd: cwd, ExitCode: exitCode, ChangedPaths: changed,
+			ToolName: p.ToolName, Cwd: cwd,
 		}
-		lowTool := strings.ToLower(p.ToolName)
-		isShell := strings.Contains(lowTool, "bash") || strings.Contains(lowTool, "shell") || cmd != ""
-		if isShell && ((hasExit && exitCode != 0) || errText != "") {
-			if !hasExit || exitCode == 0 {
-				ev.ExitCode = 1
+		if isWriteTool(p.ToolName) {
+			if !status.clean() {
+				return nil
 			}
-			errBlob := strings.TrimSpace(errText + " " + respText)
-			ev.TestID, ev.TestStatus, ev.ErrorSummary = deriveTestID(cmd, errBlob), "fail", extractErrorSummary(errBlob)
-			_ = QueueEventContext(ctx, h.stateDir, ev)
-			errQuery := strings.TrimSpace(errBlob + "\n" + cmd)
-			turnKey := "codex-err-" + strings.TrimSpace(p.TurnID) + "-" + promptHash(errQuery)[:12]
-			return writeHookAdditionalContext(stdout, "PostToolUse", deliverRecall(ctx, h, sess, turnKey, errQuery, true))
+			candidates := append([]string(nil), p.ChangedPaths...)
+			candidates = append(candidates, extractApplyPatchPaths(p.ToolName, p.ToolInput)...)
+			if fp := extractToolInputPathField(p.ToolInput, "file_path", "path"); fp != "" {
+				candidates = append(candidates, fp)
+			}
+			seen := map[string]bool{}
+			for _, cp := range candidates {
+				if rel := toRelPathFrom(h.canonRoot, cwd, cp); rel != "" && !seen[rel] {
+					seen[rel] = true
+					ev.ChangedPaths = append(ev.ChangedPaths, rel)
+				}
+			}
+			if len(ev.ChangedPaths) > 0 {
+				queueHookEvent(ctx, h.stateDir, ev)
+				return writeHookAdditionalContext(stdout, "PostToolUse", checkEditedEvidenceGuard(ctx, h, sess, ev.ChangedPaths))
+			}
+			return nil
 		}
-		if isShell && hasExit && exitCode == 0 && errText == "" && isTestCommand(cmd) {
-			ev.TestID, ev.TestStatus = deriveTestID(cmd, ""), "pass"
-			_ = QueueEventContext(ctx, h.stateDir, ev)
-		} else if len(changed) > 0 {
-			_ = QueueEventContext(ctx, h.stateDir, ev)
-			return writeHookAdditionalContext(stdout, "PostToolUse", checkEditedEvidenceGuard(ctx, h, sess, changed))
+		if !strings.EqualFold(strings.TrimSpace(p.ToolName), "Bash") {
+			return nil
 		}
+		cmd := foregroundTestCommand(p.ToolInput, p.Command, "command")
+		// Codex sends model-facing output even for nonzero Bash exits.
+		// Preserve the legacy failure envelope, never infer a pass from text.
+		if strings.HasPrefix(text, "Command failed with Exit code ") {
+			if code, ok := parseExitCodeFromText(text); !ok || code == 0 {
+				return nil
+			}
+			status.errText = text
+		}
+		if status.clean() {
+			if cmd != "" && status.code != nil && (len(p.ToolResponse) == 0 || response != nil) && cleanTestOutput(response) {
+				ev.Command, ev.TestID, ev.TestStatus = cmd, deriveTestID(cmd, ""), "pass"
+				queueHookEvent(ctx, h.stateDir, ev)
+			}
+			return nil
+		}
+		code, ok := status.failureCode()
+		if !ok {
+			return nil
+		}
+		if response != nil {
+			stderr, _ := response["stderr"].(string)
+			output, _ := response["output"].(string)
+			stdout, _ := response["stdout"].(string)
+			text = strings.Join([]string{stderr, output, stdout}, " ")
+		}
+		errBlob := strings.TrimSpace(status.errText + " " + text)
+		if cmd != "" {
+			ev.Command, ev.ExitCode, ev.TestID, ev.TestStatus = cmd, code, deriveTestID(cmd, errBlob), "fail"
+			ev.ErrorSummary = extractErrorSummary(errBlob)
+			queueHookEvent(ctx, h.stateDir, ev)
+		}
+		// Known fixes help with any failing command, not only with tests.
+		errQuery := strings.TrimSpace(errBlob + "\n" + firstNonEmpty(extractToolInputField(p.ToolInput, "command"), p.Command))
+		turnKey := "codex-err-" + strings.TrimSpace(p.TurnID) + "-" + promptHash(errQuery)[:12]
+		return writeHookAdditionalContext(stdout, "PostToolUse", deliverRecall(ctx, h, sess, turnKey, errQuery, true))
 	case "stop":
 		if !h.worktreeBootstrapped {
-			triggerBgSync(h.canonRoot)
+			h.gate.startBgSync(h.canonRoot)
 		}
 	}
 	return nil

@@ -583,24 +583,6 @@ func (s *Store) CachedPassageCount(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-// CanSkipFullWalk reports whether the store has completed a recent full sync (within maxAge)
-// and does not require a schema reindex, allowing Stop-hook background syncs to use O(changed) SyncPaths.
-func (s *Store) CanSkipFullWalk(ctx context.Context, maxAge time.Duration) bool {
-	var flag string
-	if s.db.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = 'needs_full_reindex'`).Scan(&flag) == nil && flag == "1" {
-		return false
-	}
-	var lastFull string
-	if s.db.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = 'last_full_sync_at'`).Scan(&lastFull) != nil || lastFull == "" {
-		return false
-	}
-	ts, err := time.Parse(time.RFC3339, lastFull)
-	if err != nil {
-		return false
-	}
-	return time.Since(ts) <= maxAge
-}
-
 // Stats returns a consistent snapshot of index row counts and last sync timestamp.
 func (s *Store) Stats(ctx context.Context) (StoreStats, error) {
 	var st StoreStats

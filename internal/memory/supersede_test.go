@@ -7,10 +7,11 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestSupersedeExactPreservesBodyAndRejectsInvalid(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 
 	origBody := "Line one.\n  Indented line two.\n\n- Bullet verbatim."
 	oldPath, err := WriteRecord(root, schema.MemoryRecordV2{
@@ -90,7 +91,7 @@ func TestSupersedeExactPreservesBodyAndRejectsInvalid(t *testing.T) {
 }
 
 func TestSupersedeExactRulePreservesBulletBodyVerbatim(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	if _, err := AppendRule(root, "Old rule text in this repo.", "project", "manual", "r-old-key"); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +140,7 @@ func TestSupersedeExactRulePreservesBulletBodyVerbatim(t *testing.T) {
 }
 
 func TestFindSimilarWarningsReadOnly(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 
 	p1, err := WriteRecord(root, schema.MemoryRecordV2{
 		ID:    "dec-a",

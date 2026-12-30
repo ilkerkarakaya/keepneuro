@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 type chunkedEOFReader struct {
@@ -103,7 +105,7 @@ func TestHashEvidenceReaderBinaryAndSizeLimit(t *testing.T) {
 }
 
 func TestVerifyEvidenceFileThreeStatesAndCrossOS(t *testing.T) {
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 	lfContent := "package app\nconst Timeout = 30\n"
 	crlfContent := "package app\r\nconst Timeout = 30\r\n"
 	lfSHA, _, _ := HashEvidenceBytes("app.go", []byte(lfContent))

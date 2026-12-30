@@ -8,12 +8,13 @@ import (
 	"time"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func setupIndexedProject(t *testing.T, files map[string]string) (string, *index.Store) {
 	t.Helper()
-	root := t.TempDir()
-	stateDir := t.TempDir()
+	root := testutil.TempDir(t)
+	stateDir := testutil.TempDir(t)
 	for rel, content := range files {
 		abs := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
@@ -64,6 +65,176 @@ func assertTwoProofs(t *testing.T, f Finding) {
 }
 
 func TestRule1_NumericUnit(t *testing.T) {
+	t.Run("product_rows_have_distinct_identities", func(t *testing.T) {
+		_, store := setupIndexedProject(t, map[string]string{
+			"catalog.md": "| Marka | Ürün | Güç |\n| --- | --- | --- |\n| Acme | Alpha | 10 W |\n| Acme | Beta | 20 W |\n| Acme | Alpha | 12 W |\n",
+		})
+		rep, err := Check(context.Background(), store, CheckOpts{Strict: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := filterRule(rep.Findings, "numeric_unit")
+		if !rep.StrictExitNonZero || len(got) != 1 || got[0].Severity != "error" ||
+			got[0].EvidenceA.LineStart != 3 || got[0].EvidenceB.LineStart != 5 {
+			t.Fatalf("want only the conflict for Alpha, got %+v", got)
+		}
+	})
+
+	t.Run("ambiguous_rows_warn_but_matching_scope_conflicts", func(t *testing.T) {
+		_, store := setupIndexedProject(t, map[string]string{
+			"limits.md": `| Service | Timeout | Scope |
+| --- | --- | --- |
+| worker | 1 s | |
+| worker | 2 s | |
+| worker | 3 s | prod |
+| worker | 4 s | production |
+`,
+		})
+		rep, err := Check(context.Background(), store, CheckOpts{Strict: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := filterRule(rep.Findings, "numeric_unit")
+		if !rep.StrictExitNonZero || len(got) != 2 || got[0].Severity != "warning" ||
+			got[0].Scope != "" || got[1].Severity != "error" || got[1].Scope != "prod" {
+			t.Fatalf("want an unscoped warning and one prod error, got %+v", got)
+		}
+	})
+
+	t.Run("tables_in_sibling_folders_warn_without_a_scope", func(t *testing.T) {
+		table := func(part, scope string) string {
+			return "| Part | Package | Scope |\n| --- | --- | --- |\n| C1 | " + part + " | " + scope + " |\n"
+		}
+		for _, tc := range []struct {
+			name, a, b, scope, want string
+		}{
+			{"sibling boards", "board_a/bom.md", "board_b/bom.md", "", "warning"},
+			{"explicit scope", "board_a/bom.md", "board_b/bom.md", "prod", "error"},
+			{"parent document", "README.md", "docs/bom.md", "", "error"},
+			{"same folder", "docs/a.md", "docs/b.md", "", "error"},
+			{"folder name suggests an environment", "boards/pcb_production/bom.md", "draft/led_production/bom.md", "", "warning"},
+			{"same production folder", "pcb_production/a.md", "pcb_production/b.md", "", "error"},
+		} {
+			_, store := setupIndexedProject(t, map[string]string{tc.a: table("1206", tc.scope), tc.b: table("1210", tc.scope)})
+			rep, err := Check(context.Background(), store, CheckOpts{Strict: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := filterRule(rep.Findings, "numeric_unit")
+			if len(got) != 1 || got[0].Severity != tc.want || rep.StrictExitNonZero != (tc.want == "error") {
+				t.Fatalf("%s: want one %s, got %+v", tc.name, tc.want, got)
+			}
+		}
+	})
+
+	// A table in an unrelated folder must not downgrade or hide a conflict
+	// between two documents that belong together, whatever the file order.
+	t.Run("sibling_folder_does_not_hide_a_conflict", func(t *testing.T) {
+		table := func(part string) string {
+			return "| Part | Package |\n| --- | --- |\n| C1 | " + part + " |\n"
+		}
+		for _, other := range []struct{ path, value string }{
+			{"a/bom.md", "1206"}, {"a/bom.md", "1210"}, {"a/bom.md", "0805"}, {"z/bom.md", "1206"}, {"z/bom.md", "1210"},
+		} {
+			for _, pair := range [][2]string{{"docs/a.md", "docs/b.md"}, {"docs/a.md", "docs/sub/b.md"}} {
+				_, store := setupIndexedProject(t, map[string]string{
+					pair[0]: table("1206"), pair[1]: table("1210"), other.path: table(other.value),
+				})
+				for _, changed := range [][]string{nil, {pair[0]}, {pair[1]}} {
+					rep, err := Check(context.Background(), store, CheckOpts{Strict: true, ChangedPaths: changed})
+					if err != nil {
+						t.Fatal(err)
+					}
+					errorsFound := 0
+					for _, f := range filterRule(rep.Findings, "numeric_unit") {
+						if f.Severity == "error" {
+							errorsFound++
+							if f.EvidenceA.Path == other.path || f.EvidenceB.Path == other.path {
+								t.Errorf("sibling folder reported as an error: %+v", f)
+							}
+						}
+					}
+					if errorsFound != 1 || !rep.StrictExitNonZero {
+						t.Errorf("other=%v pair=%v changed=%v: want one error, got %+v", other, pair, changed, rep.Findings)
+					}
+				}
+			}
+		}
+	})
+
+	t.Run("matching_measurement_alone_does_not_identify_a_product", func(t *testing.T) {
+		_, store := setupIndexedProject(t, map[string]string{
+			"designs.md": "| Part | Modules | Power |\n| --- | --- | --- |\n| Driver | 2 | 48 W |\n| Driver | 4 | 48 W |\n",
+		})
+		rep, err := Check(context.Background(), store, CheckOpts{Strict: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := filterRule(rep.Findings, "numeric_unit")
+		if rep.StrictExitNonZero || len(got) != 1 || got[0].Severity != "warning" || got[0].Key != "Driver.Modules" {
+			t.Fatalf("want one non-blocking difference in module counts, got %+v", got)
+		}
+	})
+
+	t.Run("repeated_scenario_after_a_different_first_row", func(t *testing.T) {
+		_, store := setupIndexedProject(t, map[string]string{
+			"catalog.md": `| Brand | Model | Modules | Power |
+| --- | --- | --- | --- |
+| Acme | Alpha | 2 | 48 W |
+| Acme | Alpha | 4 | 96 W |
+| Acme | Alpha | 4 | 100 W |
+`,
+		})
+		rep, err := Check(context.Background(), store, CheckOpts{Strict: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := filterRule(rep.Findings, "numeric_unit")
+		errors := 0
+		for _, f := range got {
+			if f.Severity == "error" {
+				errors++
+				if f.Key != "Acme.Power" || f.EvidenceA.LineStart != 4 || f.EvidenceB.LineStart != 5 {
+					t.Fatalf("only the four-module rows conflict, got %+v", f)
+				}
+			}
+		}
+		if !rep.StrictExitNonZero || errors != 1 {
+			t.Fatalf("want one error for the repeated configuration, got %+v", got)
+		}
+	})
+
+	t.Run("later_shared_row_conflicts_with_changed_service", func(t *testing.T) {
+		const changed = "services/worker/limits.yaml"
+		_, store := setupIndexedProject(t, map[string]string{
+			"shared.md": "| Service | Timeout |\n| --- | --- |\n| worker | 1 s |\n| worker | 2 s |\n",
+			changed:     "worker:\n  timeout: 1000 ms\n",
+		})
+		rep, err := Check(context.Background(), store, CheckOpts{Strict: true, ChangedPaths: []string{changed}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := filterRule(rep.Findings, "numeric_unit")
+		if !rep.StrictExitNonZero || len(got) != 1 || got[0].Severity != "error" ||
+			got[0].EvidenceA.Path != "shared.md" || got[0].EvidenceA.LineStart != 4 || got[0].EvidenceB.Path != changed {
+			t.Fatalf("want a cross-file error against the second shared row, got %+v", got)
+		}
+	})
+
+	t.Run("product_aliases_preserve_cross_document_conflicts", func(t *testing.T) {
+		_, store := setupIndexedProject(t, map[string]string{
+			"catalog.md": "| Brand | Product | Power |\n| --- | --- | --- |\n| Acme | Alpha | 10 W |\n| Acme | Beta | 20 W |\n",
+			"spec.md":    "| Brand | Power | Ürün |\n| --- | --- | --- |\n| Acme | 22 W | Beta |\n",
+		})
+		rep, err := Check(context.Background(), store, CheckOpts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := filterRule(rep.Findings, "numeric_unit")
+		if len(got) != 1 || got[0].EvidenceA.LineStart != 4 || got[0].EvidenceB.Path != "spec.md" {
+			t.Fatalf("want the cross-document conflict for Beta, got %+v", got)
+		}
+	})
 
 	t.Run("equivalent_units_zero_findings", func(t *testing.T) {
 		_, store := setupIndexedProject(t, map[string]string{

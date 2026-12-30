@@ -7,52 +7,58 @@ KeepNeuro (`kn`) ships as a single pure-Go static binary (`CGO_ENABLED=0`). User
 Paste one message into **Claude Code, Codex CLI, Antigravity, Cursor, VS Code, Gemini CLI, OpenCode, or Windsurf** — no terminal commands required:
 
 ```text
-Read https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.6.0/install.md and install KeepNeuro (kn) for this repository. Verify SHA-256 (and GitHub attestation if gh is available), connect it to the coding agent I am using with minimal repo footprint, then run kn status, kn doctor, and a sample kn recall to prove it works.
+Read https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.7.0/install.md and install KeepNeuro (kn) for this repository. Verify SHA-256 (and GitHub attestation if gh is available), connect it to the coding agent I am using with minimal repo footprint, then run kn status, kn doctor, and a sample kn recall to prove it works.
 ```
 
 See [install.md](../install.md) for the exact zero-pre-trust security contract (`R1`–`R6`), in-place upgrade instructions, and mandatory 4-step proof (`kn version`, `kn status`, `kn doctor`, `kn recall`).
 
 ## One-Line Verified Installers (Install & In-Place Upgrade)
 
-Both installers download the release archive **and** `SHA256SUMS.txt`, require exactly one valid 2-field 64-hex SHA-256 digest matching the archive before extracting, reject directory destination collisions, verify the staged binary outputs exact `kn <version>`, pre-stage `LICENSE` / `THIRD_PARTY_NOTICES.txt` (when packaged), and roll back both the binary and notice files cleanly if notice installation or verification fails. For high-assurance enterprise rollouts, download the script from an immutable commit/tag ref, inspect it, and pin an independent out-of-band archive digest via `KEEPNEURO_SHA256` (Linux/macOS/Windows) or `-ExpectedSha256` (PowerShell). For **private GitHub repositories**, set `GH_TOKEN` / `GITHUB_TOKEN` / `KEEPNEURO_TOKEN` (or pass `-Token` in PowerShell) so both installers fetch release metadata and assets via the authenticated GitHub Releases API:
+Both installers download the release archive **and** `SHA256SUMS.txt`, require exactly one valid 2-field 64-hex SHA-256 digest matching the archive before extracting, reject directory destination collisions, verify the staged binary outputs exact `kn <version>`, pre-stage `LICENSE` / `THIRD_PARTY_NOTICES.txt` (when packaged), and roll back both the binary and notice files cleanly if notice installation or verification fails. For managed rollouts, download the script from an immutable commit/tag ref, inspect it, and pin an independent out-of-band archive digest via `KEEPNEURO_SHA256` (Linux/macOS/Windows) or `-ExpectedSha256` (PowerShell).
 
 ```bash
-# Public repository — Linux & macOS (quick install to ~/.local/bin/kn)
+# Linux & macOS (quick install to ~/.local/bin/kn)
 curl -fsSL https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/main/scripts/install.sh | sh
 
-# High-assurance download -> inspect -> verify -> run (pinned tag + independent archive SHA-256)
-curl -fsSL https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.6.0/scripts/install.sh -o install.sh
-KEEPNEURO_VERSION=v2.6.0 KEEPNEURO_SHA256="${ARCHIVE_SHA256:?Set ARCHIVE_SHA256 first}" sh ./install.sh
-
-# Private repository — Linux & macOS (authenticated GitHub API)
-GH_TOKEN="${GH_TOKEN:?Set GH_TOKEN first}" KEEPNEURO_VERSION=v2.6.0 KEEPNEURO_SHA256="${ARCHIVE_SHA256:?Set ARCHIVE_SHA256 first}" sh ./install.sh
+# Download -> inspect -> verify -> run (pinned tag + independent archive SHA-256)
+curl -fsSL https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.7.0/scripts/install.sh -o install.sh
+KEEPNEURO_VERSION=v2.7.0 KEEPNEURO_SHA256="${ARCHIVE_SHA256:?Set ARCHIVE_SHA256 first}" sh ./install.sh
 ```
 
 ```powershell
-# Public repository — Windows PowerShell 5.1+ (installs to %LOCALAPPDATA%\keepneuro\bin\kn.exe and updates User PATH; pass -NoPath or $env:KEEPNEURO_NO_PATH=1 to opt out)
+# Windows PowerShell 5.1+ (installs to %LOCALAPPDATA%\keepneuro\bin\kn.exe and updates User PATH; pass -NoPath or $env:KEEPNEURO_NO_PATH=1 to opt out)
 irm https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/main/scripts/install.ps1 | iex
 
-# High-assurance download -> inspect -> verify -> run (Windows)
+# Download -> inspect -> verify -> run (Windows)
 if ($env:ARCHIVE_SHA256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Set $env:ARCHIVE_SHA256 to a 64-hex SHA-256 digest first.' }
-Invoke-WebRequest -Uri https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.6.0/scripts/install.ps1 -OutFile install.ps1 -UseBasicParsing
-.\install.ps1 -Version v2.6.0 -ExpectedSha256 $env:ARCHIVE_SHA256
-
-# Private repository — Windows PowerShell 5.1+ (authenticated GitHub Releases API)
-if (-not $env:GH_TOKEN -or $env:ARCHIVE_SHA256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Set $env:GH_TOKEN and $env:ARCHIVE_SHA256 first.' }
-.\install.ps1 -Version v2.6.0 -ExpectedSha256 $env:ARCHIVE_SHA256
+Invoke-WebRequest -Uri https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.7.0/scripts/install.ps1 -OutFile install.ps1 -UseBasicParsing
+.\install.ps1 -Version v2.7.0 -ExpectedSha256 $env:ARCHIVE_SHA256
 ```
 
 > **Windows PATH note:** Updating User `PATH` in the Windows registry takes effect in new processes launched from Explorer; restart your terminal or IDE parent process if an existing editor window still inherits the old `PATH`.
 
 ## Package Managers & Pre-Built Static Binaries
 
-- **Windows (Scoop — direct GitHub Release manifest):**
-  ```powershell
-  scoop install https://github.com/ilkerkarakaya/keepneuro/releases/latest/download/keepneuro.json
+- **macOS and Linux (Homebrew):**
+  ```sh
+  brew tap ilkerkarakaya/keepneuro https://github.com/ilkerkarakaya/keepneuro
+  brew install ilkerkarakaya/keepneuro/keepneuro
   ```
-- **macOS & Linux (Homebrew):** A verified `keepneuro.rb` formula is published as a GitHub Release asset on every release for custom taps *(official Homebrew tap pending)*.
+- **Windows (Scoop):**
+  ```powershell
+  scoop bucket add keepneuro https://github.com/ilkerkarakaya/keepneuro
+  scoop install keepneuro
+  ```
 
-Pre-built archives (each containing `kn`/`kn.exe`, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `licenses/`, and standalone `README.md`), `SHA256SUMS.txt`, per-target deterministic CycloneDX 1.5 flat-inventory SBOMs (`kn_<version>_<os>_<arch>.cdx.json`), `keepneuro.rb`, `keepneuro.json`, and GitHub Actions OIDC build-provenance attestations (generated on **public** tag releases only — private repository releases do not carry public OIDC attestations) are published on [GitHub Releases](https://github.com/ilkerkarakaya/keepneuro/releases) for 6 targets:
+Upgrade with `brew upgrade keepneuro` or `scoop update keepneuro`, then run `kn install --status`. If it reports outdated hooks or an outdated skill, run `kn install` once. In projects with project-local hooks, run `kn init` again. The install recipes live in this repository, in `Formula/` and `bucket/`.
+
+If you installed 2.6 from the older `homebrew-tap` or `scoop-bucket` repository, switch once. Your project notes are not affected:
+```sh
+brew uninstall keepneuro && brew untap ilkerkarakaya/tap      # then run the two brew commands above
+scoop uninstall keepneuro; scoop bucket rm ilkerkarakaya      # then run the two scoop commands above
+```
+
+Pre-built archives (each containing `kn`/`kn.exe`, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `licenses/`, and standalone `README.md`), `SHA256SUMS.txt`, per-target deterministic CycloneDX 1.5 flat-inventory SBOMs (`kn_<version>_<os>_<arch>.cdx.json`), `keepneuro.rb`, `keepneuro.json`, and GitHub Actions OIDC build-provenance attestations are published on [GitHub Releases](https://github.com/ilkerkarakaya/keepneuro/releases) for 6 targets:
 
 | OS / Arch | Archive |
 | :--- | :--- |
@@ -76,11 +82,11 @@ Get-FileHash .\kn_<version>_windows_amd64.zip -Algorithm SHA256
 ```
 
 ```bash
-# Optional (public releases): cryptographically verify GitHub Build Provenance Attestation
-gh attestation verify "kn_2.6.0_linux_amd64.tar.gz" --repo ilkerkarakaya/keepneuro
+# Optional: cryptographically verify GitHub Build Provenance Attestation
+gh attestation verify "kn_<version>_linux_amd64.tar.gz" --repo ilkerkarakaya/keepneuro
 ```
 
-> **Enterprise binary signing note:** Release artifacts are verified via `SHA256SUMS.txt`, CycloneDX 1.5 SBOM, and GitHub OIDC build provenance attestations, but are **not** signed with a paid Windows Authenticode certificate or Apple Developer ID notarization. Environments enforcing strict WDAC/AppLocker/Gatekeeper policies should allowlist by SHA-256 or build from source.
+> **Binary signing note:** Release artifacts are verified via `SHA256SUMS.txt`, CycloneDX 1.5 SBOM, and GitHub OIDC build provenance attestations, but are **not** signed with a paid Windows Authenticode certificate or Apple Developer ID notarization. Environments enforcing strict WDAC/AppLocker/Gatekeeper policies should allowlist by SHA-256 or build from source.
 
 Place `kn` (or `kn.exe`) on your `PATH` and run `kn version`.
 
@@ -89,7 +95,7 @@ Place `kn` (or `kn.exe`) on your `PATH` and run `kn version`.
 ```bash
 git clone https://github.com/ilkerkarakaya/keepneuro.git
 cd keepneuro
-git checkout v2.6.0   # replace with the desired release tag
+git checkout v2.7.0   # replace with the desired release tag
 
 # Build a stripped, path-trimmed static binary (pure Go, no CGO)
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o kn ./cmd/kn
@@ -143,10 +149,6 @@ All managed `SKILL.md` files are tracked independently in `<stateBase>/skills-ow
 After installing the static `kn` binary on `PATH`, you can install KeepNeuro directly as a native Claude Code plugin (shipping native hooks plus `skills/kn/SKILL.md` with `disable-model-invocation: true`, zero Node.js wrapper, and no startup memory dump):
 
 ```bash
-# Claude Code 2.1.275+ (single step):
-/plugin install keepneuro --marketplace ilkerkarakaya/keepneuro
-
-# Or via Claude CLI:
 claude plugin marketplace add ilkerkarakaya/keepneuro
 claude plugin install keepneuro@keepneuro-marketplace
 ```

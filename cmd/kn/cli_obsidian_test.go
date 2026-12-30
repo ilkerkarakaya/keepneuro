@@ -9,10 +9,11 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/consistency"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestCLIObsidianAndInitArchiveHint(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	repo := filepath.Join(base, "repo")
 	t.Setenv("KEEPNEURO_STATE_DIR", filepath.Join(base, "state"))
 	if err := os.MkdirAll(filepath.Join(repo, "99_Onceki_Surumler_Arsivi"), 0o755); err != nil {
@@ -103,7 +104,7 @@ func TestSummarizeAndOrderCheckFindingsHighlightsArchiveSkewAndRootDocs(t *testi
 }
 
 func TestCLIStatusVersionAndInstallStatus(t *testing.T) {
-	home := t.TempDir()
+	home := testutil.TempDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
@@ -111,7 +112,7 @@ func TestCLIStatusVersionAndInstallStatus(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "localdata"))
 	t.Setenv("KEEPNEURO_STATE_DIR", filepath.Join(home, "state"))
 
-	repo := t.TempDir()
+	repo := testutil.TempDir(t)
 	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("# Demo\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

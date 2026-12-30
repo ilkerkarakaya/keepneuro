@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestDefaultConfig(t *testing.T) {
@@ -46,7 +48,7 @@ func TestDefaultConfig(t *testing.T) {
 }
 
 func TestLoadConfig_MissingFileReturnsDefaults(t *testing.T) {
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 	cfg, err := LoadConfigWithLookup(dir, func(string) string { return "" })
 	if err != nil {
 		t.Fatalf("expected nil error for missing config.yaml, got %v", err)
@@ -186,7 +188,7 @@ recall_budget_open: 5000
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
+			root := testutil.TempDir(t)
 			brainDir := filepath.Join(root, "brain")
 			if err := os.MkdirAll(brainDir, 0o755); err != nil {
 				t.Fatal(err)
@@ -225,7 +227,7 @@ func (f fakeFileInfo) Sys() any           { return nil }
 
 func TestLoadConfig_SecurityHardening(t *testing.T) {
 	t.Run("rejects config.yaml exceeding 64 KiB", func(t *testing.T) {
-		root := t.TempDir()
+		root := testutil.TempDir(t)
 		brainDir := filepath.Join(root, "brain")
 		if err := os.MkdirAll(brainDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -240,7 +242,7 @@ func TestLoadConfig_SecurityHardening(t *testing.T) {
 	})
 
 	t.Run("rejects non-regular config.yaml (directory)", func(t *testing.T) {
-		root := t.TempDir()
+		root := testutil.TempDir(t)
 		if err := os.MkdirAll(filepath.Join(root, "brain", "config.yaml"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -250,7 +252,7 @@ func TestLoadConfig_SecurityHardening(t *testing.T) {
 	})
 
 	t.Run("rejects symlinked config.yaml", func(t *testing.T) {
-		root := t.TempDir()
+		root := testutil.TempDir(t)
 		brainDir := filepath.Join(root, "brain")
 		if err := os.MkdirAll(brainDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -396,7 +398,7 @@ func TestLoadConfig_EnvOverridesAndUnknownIgnored(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
+			root := testutil.TempDir(t)
 			lookup := func(k string) string { return tc.env[k] }
 			cfg, err := LoadConfigWithLookup(root, lookup)
 			if err != nil {
@@ -413,7 +415,7 @@ func TestLoadConfig_ProcessEnvIntegration(t *testing.T) {
 	t.Setenv("KEEPNEURO_TOKEN_BUDGET", "180")
 	t.Setenv("KEEPNEURO_UNKNOWN_OPTION", "should-be-ignored")
 
-	cfg, err := LoadConfig(t.TempDir())
+	cfg, err := LoadConfig(testutil.TempDir(t))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

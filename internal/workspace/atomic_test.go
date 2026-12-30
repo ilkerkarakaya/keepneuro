@@ -8,10 +8,12 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestWriteFileAtomic(t *testing.T) {
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 	target := filepath.Join(dir, "nested", "data.json")
 
 	// Create new file (with nested dir creation)
@@ -69,7 +71,7 @@ func TestWriteFileAtomic(t *testing.T) {
 }
 
 func TestAcquireLockMutualExclusion(t *testing.T) {
-	lockPath := filepath.Join(t.TempDir(), "state.lock")
+	lockPath := filepath.Join(testutil.TempDir(t), "state.lock")
 
 	const workers = 8
 	var (
@@ -115,7 +117,7 @@ func TestAcquireLockMutualExclusion(t *testing.T) {
 }
 
 func TestAcquireLockTimeout(t *testing.T) {
-	lockPath := filepath.Join(t.TempDir(), "busy.lock")
+	lockPath := filepath.Join(testutil.TempDir(t), "busy.lock")
 
 	release, err := AcquireLock(lockPath, time.Second)
 	if err != nil {
@@ -133,7 +135,7 @@ func TestAcquireLockTimeout(t *testing.T) {
 }
 
 func TestAcquireLockStaleReclaim(t *testing.T) {
-	lockPath := filepath.Join(t.TempDir(), "stale.lock")
+	lockPath := filepath.Join(testutil.TempDir(t), "stale.lock")
 
 	// Create a stale lock file backdated beyond StaleLockAge
 	if err := os.WriteFile(lockPath, []byte(`{"pid":99999,"token":"old","created_at":"2020-01-01T00:00:00Z"}`), 0o600); err != nil {
@@ -151,7 +153,7 @@ func TestAcquireLockStaleReclaim(t *testing.T) {
 	defer release()
 
 	// Also verify stale holder releasing AFTER reclaim cannot delete new holder's lock
-	lockPath2 := filepath.Join(t.TempDir(), "reclaimed.lock")
+	lockPath2 := filepath.Join(testutil.TempDir(t), "reclaimed.lock")
 	oldRelease, err := acquireLockWithAge(lockPath2, time.Second, 20*time.Millisecond)
 	if err != nil {
 		t.Fatalf("acquire 1: %v", err)
@@ -178,7 +180,7 @@ func TestAcquireLockStaleReclaim(t *testing.T) {
 }
 
 func TestAcquireLockConcurrentStaleReclaim(t *testing.T) {
-	lockPath := filepath.Join(t.TempDir(), "race-stale.lock")
+	lockPath := filepath.Join(testutil.TempDir(t), "race-stale.lock")
 	if err := os.WriteFile(lockPath, []byte(`{"pid":99999,"token":"abandoned","created_at":"2020-01-01T00:00:00Z"}`), 0o600); err != nil {
 		t.Fatalf("write stale lock: %v", err)
 	}
@@ -233,7 +235,7 @@ func TestAcquireLockConcurrentStaleReclaim(t *testing.T) {
 }
 
 func TestManagedLockStillOwnedDetectsReclaim(t *testing.T) {
-	lockPath := filepath.Join(t.TempDir(), "managed.lock")
+	lockPath := filepath.Join(testutil.TempDir(t), "managed.lock")
 	first, err := acquireManagedLockWithAge(lockPath, time.Second, 20*time.Millisecond)
 	if err != nil {
 		t.Fatalf("acquire first: %v", err)
@@ -263,7 +265,7 @@ func TestManagedLockStillOwnedDetectsReclaim(t *testing.T) {
 }
 
 func TestAcquireLockReclaimsDeadPIDLockBeforeStaleAge(t *testing.T) {
-	lockPath := filepath.Join(t.TempDir(), "dead-pid.lock")
+	lockPath := filepath.Join(testutil.TempDir(t), "dead-pid.lock")
 	// Non-existent PID with CreatedAt only 3s ago (far below 10m StaleLockAge).
 	created := time.Now().Add(-3 * time.Second).UTC().Format(time.RFC3339Nano)
 	payload := `{"pid":4194303,"token":"orphan","created_at":"` + created + `"}`

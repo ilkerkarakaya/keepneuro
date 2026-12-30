@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func buildTestDOCXBytes(t *testing.T, paragraphs ...string) []byte {
@@ -40,7 +41,7 @@ func buildTestDOCXBytes(t *testing.T, paragraphs ...string) []byte {
 }
 
 func TestPrepareIngestSourcesDirectoryIgnorePaginationAndBudget(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	docsDir := filepath.Join(root, "docs")
 	brainWiki := filepath.Join(root, ".brain", "wiki")
 	if err := os.MkdirAll(docsDir, 0o755); err != nil {
@@ -103,7 +104,7 @@ func TestPrepareIngestSourcesDirectoryIgnorePaginationAndBudget(t *testing.T) {
 }
 
 func TestApplyIngestBatchDOCXAndAllOrNothingRollback(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(root, ".brain", "wiki"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +171,7 @@ func TestApplyIngestBatchDOCXAndAllOrNothingRollback(t *testing.T) {
 }
 
 func TestPrepareIngestSourcesUsesCanonicalLFSHA(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	crlfText := "# Policy\r\nTimeout is 45s.\r\n"
 	lfText := "# Policy\nTimeout is 45s.\n"
 	if err := os.MkdirAll(filepath.Join(root, "docs"), 0o755); err != nil {

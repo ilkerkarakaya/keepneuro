@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestCollectNoticesFromCompiledKeepNeuroBinary(t *testing.T) {
@@ -18,7 +20,7 @@ func TestCollectNoticesFromCompiledKeepNeuroBinary(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		binName = "kn.exe"
 	}
-	binPath := filepath.Join(t.TempDir(), binName)
+	binPath := filepath.Join(testutil.TempDir(t), binName)
 	cmd := exec.Command("go", "build", "-trimpath", "-o", binPath, "./cmd/kn")
 	cmd.Dir = repoRoot
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
@@ -53,7 +55,7 @@ func TestCollectNoticesFromCompiledKeepNeuroBinary(t *testing.T) {
 		}
 	}
 
-	licDir := filepath.Join(t.TempDir(), "licenses")
+	licDir := filepath.Join(testutil.TempDir(t), "licenses")
 	if err := writeLicensesDir(licDir, b1); err != nil {
 		t.Fatalf("writeLicensesDir: %v", err)
 	}

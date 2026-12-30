@@ -9,10 +9,11 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestAutonomySolvedAndDecisionFilterIgnoredPaths(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	root := filepath.Join(base, "repo")
 	stateDir := filepath.Join(base, "state")
 	for _, d := range []string{filepath.Join(root, "secrets"), filepath.Join(root, "src"), stateDir} {
@@ -108,7 +109,7 @@ func TestAutonomyDeletedGitHeadFileExcludedFromFixRefAndStillRecallable(t *testi
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	root := filepath.Join(base, "repo")
 	stateDir := filepath.Join(base, "state")
 	for _, d := range []string{filepath.Join(root, "src"), stateDir} {

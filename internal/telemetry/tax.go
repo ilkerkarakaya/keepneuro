@@ -18,6 +18,8 @@ import (
 )
 
 const (
+	ruleMarkerPrefix    = "<!-- kn-rule:start "
+	ruleMarkerSuffix    = " -->"
 	maxTaxFileBytes     = 256 * 1024
 	taxOverlapThreshold = 0.45
 	taxContainThreshold = 0.65

@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestCheckBrainOwnership(t *testing.T) {
@@ -161,7 +163,7 @@ func TestCheckBrainOwnership(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
+			root := testutil.TempDir(t)
 			tc.setup(t, root)
 
 			got, err := CheckBrainOwnership(root)
@@ -176,8 +178,8 @@ func TestCheckBrainOwnership(t *testing.T) {
 }
 
 func TestCheckBrainOwnershipRejectsEscapingSymlink(t *testing.T) {
-	root := t.TempDir()
-	outside := t.TempDir()
+	root := testutil.TempDir(t)
+	outside := testutil.TempDir(t)
 	mustWrite(t, filepath.Join(outside, "config.yaml"), "schema_version: 2\n")
 
 	link := filepath.Join(root, "brain")
@@ -196,7 +198,7 @@ func TestCheckBrainOwnershipRejectsEscapingSymlink(t *testing.T) {
 }
 
 func TestCheckBrainOwnershipRejectsDualManagedDirs(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	mustMkdir(t, filepath.Join(root, ".brain"))
 	mustWrite(t, filepath.Join(root, ".brain", "config.yaml"), "schema_version: 2\nautonomy: auto\n")
 	mustMkdir(t, filepath.Join(root, "brain"))
@@ -211,7 +213,7 @@ func TestCheckBrainOwnershipRejectsDualManagedDirs(t *testing.T) {
 }
 
 func TestOwnershipLedgerRoundtrip(t *testing.T) {
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 
 	// Fresh stateDir returns empty ledger
 	ledger, err := LoadOwnership(stateDir)
@@ -270,7 +272,7 @@ func TestOwnershipLedgerRoundtrip(t *testing.T) {
 }
 
 func TestRecordOwnershipConcurrentNoLostUpdates(t *testing.T) {
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	const workers = 12
 	var wg sync.WaitGroup
 	errCh := make(chan error, workers)

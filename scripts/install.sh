@@ -5,7 +5,7 @@
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/main/scripts/install.sh | sh
-#   KEEPNEURO_VERSION=v2.6.0 INSTALL_DIR=/usr/local/bin sh install.sh
+#   KEEPNEURO_VERSION=v2.7.0 INSTALL_DIR=/usr/local/bin sh install.sh
 
 set -eu
 

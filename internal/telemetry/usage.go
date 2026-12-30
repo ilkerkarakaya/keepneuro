@@ -51,13 +51,14 @@ type DeliveryRecord struct {
 
 // UsageSummary aggregates metadata-only counters across all sessions.
 type UsageSummary struct {
-	Sessions        int            `json:"sessions"`
-	TotalTokens     int            `json:"total_tokens"`
-	TurnsInjected   int            `json:"turns_injected"`
-	TurnsAbstained  int            `json:"turns_abstained"`
-	UniqueDelivered int            `json:"unique_delivered"`
-	AppliedCount    int            `json:"applied_count"`
-	AbstainReasons  map[string]int `json:"abstain_reasons,omitempty"`
+	Sessions         int            `json:"sessions"`
+	TotalTokens      int            `json:"total_tokens"`
+	TurnsInjected    int            `json:"turns_injected"`
+	TurnsAbstained   int            `json:"turns_abstained"`
+	UniqueDelivered  int            `json:"unique_delivered"`
+	AppliedCount     int            `json:"applied_count"`
+	AbstainReasons   map[string]int `json:"abstain_reasons,omitempty"`
+	QueueUnconfirmed int            `json:"queue_unconfirmed,omitempty"`
 }
 
 // UsageStore manages <stateDir>/usage.sqlite3 with atomic session quotas and zero prompt storage.
@@ -1124,12 +1125,24 @@ func (s *UsageStore) RecordAbstain(ctx context.Context, sessionID, turnKey strin
 	return err
 }
 
+// Reserve one key in the existing zero-content counter table. Migration and
+// fencing already cover this table. Never charge these to recall abstentions.
+const queueUnconfirmed = "queue_unconfirmed"
+
+func (s *UsageStore) RecordQueueUnconfirmed(ctx context.Context) error {
+	return s.incrementCounter(ctx, queueUnconfirmed)
+}
+
 // RecordAbstainReason increments a zero-content abstention reason counter (strictly validated enum token).
 func (s *UsageStore) RecordAbstainReason(ctx context.Context, reason string) error {
 	r := sanitizeReasonToken(reason)
-	if r == "" {
+	if r == "" || r == queueUnconfirmed {
 		return nil
 	}
+	return s.incrementCounter(ctx, r)
+}
+
+func (s *UsageStore) incrementCounter(ctx context.Context, r string) error {
 	err := withImmediateTx(ctx, s.db, func(conn *sql.Conn) error {
 		if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS abstain_reasons (reason TEXT PRIMARY KEY, count INTEGER NOT NULL DEFAULT 0)`); err != nil {
 			return err
@@ -1194,6 +1207,10 @@ func (s *UsageStore) Summary(ctx context.Context) (UsageSummary, error) {
 			var k string
 			var c int
 			if rows.Scan(&k, &c) == nil && sanitizeReasonToken(k) != "" && c > 0 {
+				if k == queueUnconfirmed {
+					sum.QueueUnconfirmed = c
+					continue
+				}
 				reasons[k] = c
 			}
 		}

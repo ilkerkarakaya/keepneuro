@@ -107,6 +107,26 @@ func TestMCPSingleToolAndTotalSerializedTokenCap(t *testing.T) {
 	}
 }
 
+func TestMCPMinimumBudgetIncludesServerMetadata(t *testing.T) {
+	out := enforceMCPResponseCap(RecallToolOutput{BudgetTokens: mcpAnnotatedMinBudget, Abstained: true}, mcpAnnotatedMinBudget, true)
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := &mcp.CallToolResult{
+		Meta:    mcp.Meta{mcp.MetaKeyServerInfo: &mcp.Implementation{Name: "keepneuro", Version: schema.AppVersion}},
+		Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}},
+	}
+	wire, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := retrieval.EstimateTokens(string(wire) + `,"resultType":"complete"`)
+	if n > out.BudgetTokens || n != out.UsedTokens {
+		t.Fatalf("minimum response uses %d tokens, reported %d, budget %d", n, out.UsedTokens, out.BudgetTokens)
+	}
+}
+
 func TestMCPUntrustedProjectFailsClosed(t *testing.T) {
 	root, _, _ := setupTestProject(t, false)
 
@@ -239,7 +259,7 @@ func TestMCPTinyBudgetAndHugeQueryTerminateFast(t *testing.T) {
 		Reason:       "some verbose abstention reason",
 		BudgetTokens: 1,
 		Hits:         []schema.RecallHitV2{{RecordID: "dec-1", Snippet: strings.Repeat("x", 200)}},
-	}, 1)
+	}, 1, false)
 	if len(out.Hits) != 0 || !out.Abstained || len([]rune(out.Query)) > 32 {
 		t.Fatalf("expected minimal empty-hits response for capTokens=1, got %+v", out)
 	}

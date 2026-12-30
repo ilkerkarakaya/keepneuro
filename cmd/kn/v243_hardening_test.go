@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
@@ -17,7 +18,7 @@ func TestCheckStagedFallbackReaderRejectsTrackedSymlinkMode(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	repo := filepath.Join(base, "repo")
 	stateBase := filepath.Join(base, "state")
 	if err := os.MkdirAll(filepath.Join(repo, "docs"), 0o755); err != nil {
@@ -103,7 +104,7 @@ func TestCheckStagedReconcilesUnstagedWorkingTreeClaims(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	repo := filepath.Join(base, "repo")
 	stateBase := filepath.Join(base, "state")
 	if err := os.MkdirAll(filepath.Join(repo, "docs"), 0o755); err != nil {
@@ -197,7 +198,7 @@ func TestCheckStagedHydratesUnsyncedCleanTrackedFileAndAssumeUnchanged(t *testin
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	repo := filepath.Join(base, "repo")
 	stateBase := filepath.Join(base, "state")
 	if err := os.MkdirAll(filepath.Join(repo, "docs"), 0o755); err != nil {
@@ -290,7 +291,7 @@ func TestCheckStagedRejectsAnchorToUntrackedDraftFile(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	repo := filepath.Join(base, "repo")
 	stateBase := filepath.Join(base, "state")
 	if err := os.MkdirAll(filepath.Join(repo, "docs"), 0o755); err != nil {
@@ -351,7 +352,7 @@ func TestCheckStagedUnstagedGitignoreCannotSuppressStagedError(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	repo := filepath.Join(base, "repo")
 	stateBase := filepath.Join(base, "state")
 	if err := os.MkdirAll(repo, 0o755); err != nil {
@@ -407,7 +408,7 @@ func TestCheckStagedRejectsIntentToAddUntrackedBrainAndMalformedNestedIgnore(t *
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	repo := filepath.Join(base, "repo")
 	stateBase := filepath.Join(base, "state")
 	if err := os.MkdirAll(filepath.Join(repo, "docs"), 0o755); err != nil {
@@ -771,7 +772,7 @@ func TestOfflineGitCommandBlocksProtocolAllowOverrides(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
-	src := t.TempDir()
+	src := testutil.TempDir(t)
 	runGit := func(dir string, args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
@@ -826,7 +827,7 @@ func TestLoadGitHeadTreeSnapshotUnbornVsCorruptObjectDir(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
-	repo := t.TempDir()
+	repo := testutil.TempDir(t)
 	runGit := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)

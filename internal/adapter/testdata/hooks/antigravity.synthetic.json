@@ -1,0 +1,26 @@
+{
+  "shell": {
+    "hookEventName": "PostToolUse",
+    "conversationId": "synthetic-agy",
+    "toolCall": {"id": "tool-1", "name": "run_command", "args": {"CommandLine": "go test ./...", "WaitMsBeforeAsync": 5000}},
+    "stepIdx": 1,
+    "result": "Command exited with code 0.\n\nCommand output:\nok",
+    "error": ""
+  },
+  "failure": {
+    "hookEventName": "PostToolUse",
+    "conversationId": "synthetic-agy",
+    "toolCall": {"id": "tool-2", "name": "run_command", "args": {"CommandLine": "go test ./..."}},
+    "stepIdx": 2,
+    "result": "",
+    "error": "exit status 1"
+  },
+  "edit": {
+    "hookEventName": "PostToolUse",
+    "conversationId": "synthetic-agy",
+    "toolCall": {"id": "tool-3", "name": "write_to_file", "args": {"TargetFile": "internal/auth/token.go"}},
+    "stepIdx": 3,
+    "result": "",
+    "error": ""
+  }
+}

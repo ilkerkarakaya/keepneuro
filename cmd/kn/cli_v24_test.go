@@ -8,11 +8,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestCLIV24StatusTaxReceiptsAndFreshCheck(t *testing.T) {
-	root := t.TempDir()
-	stateBase := t.TempDir()
+	root := testutil.TempDir(t)
+	stateBase := testutil.TempDir(t)
 	t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
 
 	if err := os.MkdirAll(filepath.Join(root, "config"), 0o755); err != nil {
@@ -92,8 +94,8 @@ func TestCLIV24CheckStagedDetectsFreshStagedConflict(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
-	root := t.TempDir()
-	stateBase := t.TempDir()
+	root := testutil.TempDir(t)
+	stateBase := testutil.TempDir(t)
 	t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
 
 	runGit := func(args ...string) {

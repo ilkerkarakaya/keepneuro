@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestResolveRootExpandsWindowsShortPath(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	longDir := filepath.Join(base, "KeepNeuro Very Long Directory Name 12345")
 	if err := os.MkdirAll(longDir, 0o755); err != nil {
 		t.Fatalf("mkdir longDir: %v", err)

@@ -13,11 +13,12 @@ import (
 	"time"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestUsageStoreConcurrentSessionCapAndDedup(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(t.TempDir())
+	store, err := Open(testutil.TempDir(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -107,7 +108,7 @@ func TestUsageStoreConcurrentSessionCapAndDedup(t *testing.T) {
 
 func TestUsageStoreTurnKeyIdempotency(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(t.TempDir())
+	store, err := Open(testutil.TempDir(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -167,7 +168,7 @@ func TestUsageStoreTurnKeyIdempotency(t *testing.T) {
 
 func TestUsageStoreUpdatedSHAAdmitted(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(t.TempDir())
+	store, err := Open(testutil.TempDir(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -202,7 +203,7 @@ func TestUsageStoreUpdatedSHAAdmitted(t *testing.T) {
 
 func TestUsageStoreZeroPromptOrContentPrivacy(t *testing.T) {
 	ctx := context.Background()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	store, err := Open(stateDir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -308,7 +309,7 @@ func TestUsageStoreZeroPromptOrContentPrivacy(t *testing.T) {
 
 func TestUsageStoreMarkAppliedAndSummary(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(t.TempDir())
+	store, err := Open(testutil.TempDir(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -368,7 +369,7 @@ func TestUsageStoreMarkAppliedAndSummary(t *testing.T) {
 
 func TestUsageStoreFailOpenOnSQLiteBusy(t *testing.T) {
 	ctx := context.Background()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	store, err := Open(stateDir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -414,7 +415,7 @@ func TestUsageStoreFailOpenOnSQLiteBusy(t *testing.T) {
 
 func TestUsageStoreCrossConnectionCapAndDedup(t *testing.T) {
 	ctx := context.Background()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	s1, err := Open(stateDir)
 	if err != nil {
 		t.Fatalf("Open s1: %v", err)
@@ -471,7 +472,7 @@ func TestUsageStoreCrossConnectionCapAndDedup(t *testing.T) {
 
 func TestUsageStoreDeliveredMapOrderByRowIDAndFixedNanoTimestamp(t *testing.T) {
 	ctx := context.Background()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	store, err := Open(stateDir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -511,7 +512,7 @@ func TestUsageStoreDeliveredMapOrderByRowIDAndFixedNanoTimestamp(t *testing.T) {
 
 func TestUsageStoreOversizedSkipAndAllOversizedAbstain(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(t.TempDir())
+	store, err := Open(testutil.TempDir(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -556,7 +557,7 @@ func TestUsageStoreOversizedSkipAndAllOversizedAbstain(t *testing.T) {
 
 func TestUsageStoreOpenFastReadCheckUnderWriteLock(t *testing.T) {
 	ctx := context.Background()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	initStore, err := Open(stateDir)
 	if err != nil {
 		t.Fatalf("initial Open: %v", err)
@@ -588,7 +589,7 @@ func TestUsageStoreOpenFastReadCheckUnderWriteLock(t *testing.T) {
 
 func TestUsageStoreSessionSnapshot(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(t.TempDir())
+	store, err := Open(testutil.TempDir(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -640,7 +641,7 @@ func TestUsageStoreSessionSnapshot(t *testing.T) {
 
 func TestUsageStorePersistsWALAcrossClose(t *testing.T) {
 	ctx := context.Background()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	store, err := Open(stateDir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -674,7 +675,7 @@ func TestUsageStorePersistsWALAcrossClose(t *testing.T) {
 
 func TestUsageStoreRecentDeliveriesSanitizationAndLegacyMigration(t *testing.T) {
 	ctx := context.Background()
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 	// Simulate a legacy v2.0 usage.sqlite3 lacking path/line_start/line_end columns.
 	store, err := Open(stateDir)
 	if err != nil {
@@ -714,7 +715,7 @@ func TestUsageStoreRecentDeliveriesSanitizationAndLegacyMigration(t *testing.T) 
 
 func TestUsageStoreReserveWithOverheadAtomicCapAndRecordIDSanitization(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(t.TempDir())
+	store, err := Open(testutil.TempDir(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -773,7 +774,7 @@ func TestUsageStoreReserveWithOverheadAtomicCapAndRecordIDSanitization(t *testin
 
 func TestUsageOpenRecoversCorruptAndPartialInitDB(t *testing.T) {
 	t.Run("corrupt_garbage_file", func(t *testing.T) {
-		stateDir := t.TempDir()
+		stateDir := testutil.TempDir(t)
 		dbPath := filepath.Join(stateDir, "usage.sqlite3")
 		if err := os.WriteFile(dbPath, []byte("corrupt sqlite header garbage bytes"), 0o600); err != nil {
 			t.Fatal(err)
@@ -799,7 +800,7 @@ func TestUsageOpenRecoversCorruptAndPartialInitDB(t *testing.T) {
 	})
 
 	t.Run("partial_init_missing_tables", func(t *testing.T) {
-		stateDir := t.TempDir()
+		stateDir := testutil.TempDir(t)
 		dbPath := filepath.Join(stateDir, "usage.sqlite3")
 		raw, err := index.OpenSQLite(dbPath)
 		if err != nil {
@@ -823,7 +824,7 @@ func TestUsageOpenRecoversCorruptAndPartialInitDB(t *testing.T) {
 
 func TestUsageStorePrunesOldSessions(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(t.TempDir())
+	st, err := Open(testutil.TempDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}

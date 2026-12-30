@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/telemetry"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestHandleHookRecoversPanicWithoutCrashingOrBlocking(t *testing.T) {
@@ -18,7 +19,7 @@ func TestHandleHookRecoversPanicWithoutCrashingOrBlocking(t *testing.T) {
 	defer func() { hookExecuteTestHook = prev }()
 
 	var out bytes.Buffer
-	err := HandleHook(context.Background(), "claude", "UserPromptSubmit", t.TempDir(), strings.NewReader(`{"session_id":"s1","prompt":"hello"}`), &out)
+	err := HandleHook(context.Background(), "claude", "UserPromptSubmit", testutil.TempDir(t), strings.NewReader(`{"session_id":"s1","prompt":"hello"}`), &out)
 	if err != nil {
 		t.Fatalf("HandleHook must fail open (nil error) on panic, got: %v", err)
 	}
@@ -65,8 +66,8 @@ func TestHandleHookWatchdogTimeoutNeverRecordsPhantomDelivery(t *testing.T) {
 }
 
 func TestHandleHookUntrustedRepoCreatesZeroStateDirectories(t *testing.T) {
-	untrustedRoot := t.TempDir()
-	stateBase := t.TempDir()
+	untrustedRoot := testutil.TempDir(t)
+	stateBase := testutil.TempDir(t)
 	t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
 
 	var out bytes.Buffer

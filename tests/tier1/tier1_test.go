@@ -21,6 +21,7 @@ import (
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/retrieval"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	_ "modernc.org/sqlite"
@@ -64,8 +65,8 @@ type fixtureEnv struct {
 
 func setupFixture(t *testing.T, withInit bool) fixtureEnv {
 	t.Helper()
-	root := t.TempDir()
-	stateBase := t.TempDir()
+	root := testutil.TempDir(t)
+	stateBase := testutil.TempDir(t)
 	writeProjectSources(t, root)
 
 	env := fixtureEnv{root: root, stateBaseDir: stateBase}
@@ -371,8 +372,8 @@ func TestTier1_InitAndPositiveRecall(t *testing.T) {
 		}
 	})
 
-	t.Run("24_antigravity_preinvocation_inv1_initialNumSteps", func(t *testing.T) {
-		p := `{"conversationId":"tier1-agy-1","invocationNum":1,"initialNumSteps":2,"lastUserInput":"Why does ledger-svc require WAL synchronous NORMAL?"}`
+	t.Run("24_antigravity_preinvocation_inv0_initialNumSteps", func(t *testing.T) {
+		p := `{"conversationId":"tier1-agy-1","invocationNum":0,"initialNumSteps":2,"lastUserInput":"Why does ledger-svc require WAL synchronous NORMAL?"}`
 		stdout, _, code := env.runKN([]byte(p), nil, "hook", "antigravity", "PreInvocation", "--root", env.root)
 		if code != 0 || strings.TrimSpace(stdout) == "" {
 			t.Fatalf("expected Antigravity PreInvocation injectSteps, code=%d stdout=%q", code, stdout)
@@ -383,8 +384,8 @@ func TestTier1_InitAndPositiveRecall(t *testing.T) {
 		}
 	})
 
-	t.Run("25_antigravity_preinvocation_inv1_userTurnSeq", func(t *testing.T) {
-		p := `{"conversationId":"tier1-agy-2","invocationNum":1,"userTurnSeq":1,"lastUserInput":"What is the ThermalRegulator 85C emergency cutoff policy?"}`
+	t.Run("25_antigravity_preinvocation_inv0_userTurnSeq", func(t *testing.T) {
+		p := `{"conversationId":"tier1-agy-2","invocationNum":0,"userTurnSeq":1,"lastUserInput":"What is the ThermalRegulator 85C emergency cutoff policy?"}`
 		stdout, _, code := env.runKN([]byte(p), nil, "hook", "antigravity", "PreInvocation", "--root", env.root)
 		if code != 0 || strings.TrimSpace(stdout) == "" {
 			t.Fatalf("expected Antigravity PreInvocation injectSteps with userTurnSeq, code=%d stdout=%q", code, stdout)
@@ -395,14 +396,14 @@ func TestTier1_InitAndPositiveRecall(t *testing.T) {
 		}
 	})
 
-	t.Run("26_antigravity_preinvocation_fail_closed_inv2_inv3_and_missing_seq", func(t *testing.T) {
+	t.Run("26_antigravity_preinvocation_fail_closed_inv1_inv2_and_missing_seq", func(t *testing.T) {
 		cases := []struct {
 			name    string
 			payload string
 		}{
+			{"inv1", `{"conversationId":"tier1-agy-3","invocationNum":1,"initialNumSteps":2,"userTurnSeq":1,"lastUserInput":"Why does ledger-svc require WAL synchronous NORMAL?"}`},
 			{"inv2", `{"conversationId":"tier1-agy-3","invocationNum":2,"initialNumSteps":2,"userTurnSeq":1,"lastUserInput":"Why does ledger-svc require WAL synchronous NORMAL?"}`},
-			{"inv3", `{"conversationId":"tier1-agy-3","invocationNum":3,"initialNumSteps":2,"userTurnSeq":1,"lastUserInput":"Why does ledger-svc require WAL synchronous NORMAL?"}`},
-			{"missing_seq_and_steps", `{"conversationId":"tier1-agy-4","invocationNum":1,"lastUserInput":"Why does ledger-svc require WAL synchronous NORMAL?"}`},
+			{"missing_seq_and_steps", `{"conversationId":"tier1-agy-4","invocationNum":0,"lastUserInput":"Why does ledger-svc require WAL synchronous NORMAL?"}`},
 		}
 		for _, tc := range cases {
 			stdout, _, code := env.runKN([]byte(tc.payload), nil, "hook", "antigravity", "PreInvocation", "--root", env.root)
@@ -975,8 +976,8 @@ ZephyrQuartz coordinator enforces a 900ms CobaltHeartbeat pulse cadence (unsynce
 func TestTier1_CheckPrecisionAndRules(t *testing.T) {
 	runMiniCheck := func(t *testing.T, files map[string]string, strict bool) (consistency.CheckReport, int) {
 		t.Helper()
-		root := t.TempDir()
-		stateBase := t.TempDir()
+		root := testutil.TempDir(t)
+		stateBase := testutil.TempDir(t)
 		writeOne := func(rel, body string) {
 			abs := filepath.Join(root, filepath.FromSlash(rel))
 			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
@@ -1092,7 +1093,7 @@ func TestTier1_CheckPrecisionAndRules(t *testing.T) {
 			name: "06_numeric_unit_neg_superseded_ignored",
 			rule: "numeric_unit",
 			files: map[string]string{
-				"config/prod.yaml":    "ledger:\n  timeout: 30 s\n",
+				"config/prod.yaml":     "ledger:\n  timeout: 30 s\n",
 				".brain/memory/old.md": "---\nid: dec-old\nstatus: superseded\nsuperseded_by: dec-new\nscope: prod\n---\n| Service | Timeout | Scope |\n| --- | --- | --- |\n| ledger | 1 s | prod |\n",
 				".brain/memory/new.md": "---\nid: dec-new\nstatus: active\nscope: prod\n---\nUpdated timeout to 30 s.\n",
 			},
@@ -1105,7 +1106,7 @@ func TestTier1_CheckPrecisionAndRules(t *testing.T) {
 			rule: "symbol_ref",
 			files: map[string]string{
 				"internal/ledger/engine.go": "package ledger\n\nfunc CommitLedgerBatch() {}\n",
-				".brain/memory/m1.md":        "---\nid: mem-sym\nstatus: active\n---\nRemoved `ledger.OldCommit` in `internal/ledger/gone.go`.\n",
+				".brain/memory/m1.md":       "---\nid: mem-sym\nstatus: active\n---\nRemoved `ledger.OldCommit` in `internal/ledger/gone.go`.\n",
 			},
 			wantCount: 2,
 		},
@@ -1147,7 +1148,7 @@ func TestTier1_CheckPrecisionAndRules(t *testing.T) {
 			name: "11_anchor_drift_pos_past_eof",
 			rule: "anchor_drift",
 			files: map[string]string{
-				"src/app.go":         "package app\n\nconst Timeout = 30\n",
+				"src/app.go":          "package app\n\nconst Timeout = 30\n",
 				".brain/wiki/note.md": "Timeout is configured here ^[verified:src/app.go:L50-L60].\n",
 			},
 			wantCount: 1,
@@ -1156,7 +1157,7 @@ func TestTier1_CheckPrecisionAndRules(t *testing.T) {
 			name: "12_anchor_drift_pos_token_drift",
 			rule: "anchor_drift",
 			files: map[string]string{
-				"src/app.go":         "package app\n\nconst MaxRetries = 10\n",
+				"src/app.go":          "package app\n\nconst MaxRetries = 10\n",
 				".brain/wiki/note.md": "Retries use `MaxRetries = 5` ^[verified:src/app.go:L1-L3].\n",
 			},
 			wantCount: 1,
@@ -1165,7 +1166,7 @@ func TestTier1_CheckPrecisionAndRules(t *testing.T) {
 			name: "13_anchor_drift_neg_valid_and_inline_doc_example",
 			rule: "anchor_drift",
 			files: map[string]string{
-				"src/app.go":         "package app\n\nconst MaxRetries = 5\n",
+				"src/app.go":          "package app\n\nconst MaxRetries = 5\n",
 				".brain/wiki/note.md": "Doc example: `^[verified:src/missing.go:L99-L100]`.\nReal anchor: `MaxRetries` ^[verified:src/app.go:L1-L3].\n",
 			},
 			wantCount: 0,
@@ -1382,7 +1383,7 @@ func TestTier1_PrivacySecretAndSymlinkLeaks(t *testing.T) {
 	})
 
 	t.Run("04_symlink_outside_root_rejected", func(t *testing.T) {
-		outsideDir := t.TempDir()
+		outsideDir := testutil.TempDir(t)
 		outsideFile := filepath.Join(outsideDir, "outside-secret.md")
 		outsideMarker := "OUTSIDE_SYMLINK_ESCAPE_MARKER_88421"
 		if err := os.WriteFile(outsideFile, []byte("# Outside\n\n"+outsideMarker+"\n"), 0o644); err != nil {
@@ -1430,7 +1431,7 @@ func TestTier1_PrivacySecretAndSymlinkLeaks(t *testing.T) {
 		}{
 			{"claude", "UserPromptSubmit", `{"session_id":"u1","turn_id":"t1","prompt":"Why does ledger-svc require WAL synchronous NORMAL?"}`},
 			{"codex", "UserPromptSubmit", `{"session_id":"u2","turn_id":"t1","prompt":"Why does ledger-svc require WAL synchronous NORMAL?"}`},
-			{"antigravity", "PreInvocation", `{"conversationId":"u3","invocationNum":1,"userTurnSeq":1,"lastUserInput":"Why does ledger-svc require WAL synchronous NORMAL?"}`},
+			{"antigravity", "PreInvocation", `{"conversationId":"u3","invocationNum":0,"userTurnSeq":1,"lastUserInput":"Why does ledger-svc require WAL synchronous NORMAL?"}`},
 		}
 		for _, hc := range harnessCases {
 			out, _, code := untrusted.runKN([]byte(hc.payload), nil, "hook", hc.harness, hc.event, "--root", untrusted.root)
@@ -1495,8 +1496,8 @@ func TestTier1_PrivacySecretAndSymlinkLeaks(t *testing.T) {
 	})
 
 	t.Run("08_foreign_brain_dir_refused_by_init", func(t *testing.T) {
-		foreignRoot := t.TempDir()
-		foreignState := t.TempDir()
+		foreignRoot := testutil.TempDir(t)
+		foreignState := testutil.TempDir(t)
 		if err := os.MkdirAll(filepath.Join(foreignRoot, ".brain"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -1538,10 +1539,15 @@ func TestTier1_ColdHookLatencyGate(t *testing.T) {
 	env := setupFixture(t, true)
 
 	const runs = 25
+	control := newProcessControl(t, func(p []byte) (string, string, int) {
+		return env.runKN(p, nil, "hook", "claude", "UserPromptSubmit", "--root", env.root)
+	})
 	missPayload := []byte(`{"session_id":"lat-miss","turn_id":"t1","prompt":"hello thanks, let us continue"}`)
 
 	// Warm filesystem page cache once before cold timing series (does not keep any daemon alive; every run spawns a fresh process).
-	_, _, _ = env.runKN(missPayload, nil, "hook", "claude", "UserPromptSubmit", "--root", env.root)
+	warmUp(t, "chat", func() {
+		_, _, _ = env.runKN(missPayload, nil, "hook", "claude", "UserPromptSubmit", "--root", env.root)
+	})
 
 	missDurs := make([]time.Duration, 0, runs)
 	for i := 0; i < runs; i++ {
@@ -1555,11 +1561,14 @@ func TestTier1_ColdHookLatencyGate(t *testing.T) {
 	}
 
 	// Warm index.sqlite3 / usage.sqlite3 OS page cache once (every timed run still spawns a brand-new process).
-	_, _, _ = env.runKN([]byte(`{"session_id":"lat-hit-warm","turn_id":"t1","prompt":"Why does ledger-svc require WAL synchronous NORMAL and busy_timeout?"}`), nil, "hook", "claude", "UserPromptSubmit", "--root", env.root)
+	warmUp(t, "hit", func() {
+		_, _, _ = env.runKN([]byte(`{"session_id":"lat-hit-warm","turn_id":"t1","prompt":"Why does ledger-svc require WAL synchronous NORMAL and busy_timeout?"}`), nil, "hook", "claude", "UserPromptSubmit", "--root", env.root)
+	})
 
 	hitDurs := make([]time.Duration, 0, runs)
 	hitCIWatchdogRetries := 0
 	for i := 0; i < runs; i++ {
+		control(i)
 		hitPayload := []byte(fmt.Sprintf(`{"session_id":"lat-hit-%d","turn_id":"t1","prompt":"Why does ledger-svc require WAL synchronous NORMAL and busy_timeout?"}`, i))
 		start := time.Now()
 		out, errOut, code := env.runKN(hitPayload, nil, "hook", "claude", "UserPromptSubmit", "--root", env.root)
@@ -1580,7 +1589,7 @@ func TestTier1_ColdHookLatencyGate(t *testing.T) {
 
 	// Measure 25x fresh-process PostToolUse unrelated-edit fast path (write queue + anchor-indexed guard skip).
 	postPayload := []byte(`{"session_id":"lat-post","turn_id":"t1","tool_name":"Edit","tool_input":{"file_path":"README.md"}}`)
-	_, _, _ = env.runKN(postPayload, nil, "hook", "claude", "PostToolUse", "--root", env.root)
+	warmUp(t, "PostToolUse", func() { _, _, _ = env.runKN(postPayload, nil, "hook", "claude", "PostToolUse", "--root", env.root) })
 	postDurs := make([]time.Duration, 0, runs)
 	for i := 0; i < runs; i++ {
 		start := time.Now()
@@ -1603,7 +1612,7 @@ func TestTier1_ColdHookLatencyGate(t *testing.T) {
 		})
 		return b
 	}
-	_, _, _ = env.runKN(pwPayBase(999), nil, "hook", "claude", "UserPromptSubmit")
+	warmUp(t, "parent walk", func() { _, _, _ = env.runKN(pwPayBase(999), nil, "hook", "claude", "UserPromptSubmit") })
 	pwDurs := make([]time.Duration, 0, runs)
 	pwCIWatchdogRetries := 0
 	for i := 0; i < runs; i++ {

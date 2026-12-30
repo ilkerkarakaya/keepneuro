@@ -13,10 +13,10 @@ import (
 )
 
 const (
-	winFileIdInfoClass             = 18 // FileIdInfo in FILE_INFO_BY_HANDLE_CLASS
-	winFileAttrReparsePoint        = 0x0400
-	winFileFlagOpenReparsePoint    = 0x00200000
-	winFileFlagBackupSemantics     = 0x02000000
+	winFileIdInfoClass          = 18 // FileIdInfo in FILE_INFO_BY_HANDLE_CLASS
+	winFileAttrReparsePoint     = 0x0400
+	winFileFlagOpenReparsePoint = 0x00200000
+	winFileFlagBackupSemantics  = 0x02000000
 )
 
 type winFileIDInfo struct {

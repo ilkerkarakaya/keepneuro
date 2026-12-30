@@ -10,6 +10,11 @@ import (
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 )
 
+const (
+	claudeShellMatcher    = "Bash|PowerShell"
+	claudePostToolMatcher = "Edit|Write|MultiEdit|NotebookEdit|" + claudeShellMatcher
+)
+
 type claudePayload struct {
 	SessionID    string          `json:"session_id"`
 	TurnID       string          `json:"turn_id"`
@@ -21,6 +26,11 @@ type claudePayload struct {
 	Error        string          `json:"error"`
 	ExitCode     *int            `json:"exit_code"`
 	IsInterrupt  bool            `json:"is_interrupt"`
+}
+
+func isClaudeShell(tool string) bool {
+	tool = strings.TrimSpace(tool)
+	return strings.EqualFold(tool, "Bash") || strings.EqualFold(tool, "PowerShell")
 }
 
 func handleClaudeHook(ctx context.Context, h hookCtx, event string, raw []byte, stdout io.Writer) error {
@@ -40,8 +50,16 @@ func handleClaudeHook(ctx context.Context, h hookCtx, event string, raw []byte, 
 		turnKey := firstNonEmpty(p.TurnID, "claude-"+promptHash(p.Prompt)[:16])
 		return writeHookAdditionalContext(stdout, "UserPromptSubmit", deliverRecall(ctx, h, sess, turnKey, p.Prompt, false))
 	case "posttooluse":
+		var status toolStatus
+		if !status.read(toolObject(raw)) || !status.clean() {
+			return nil
+		}
 		ev := schema.EventV2{EventType: "post_tool_use", Harness: "claude", SessionID: sess, TurnID: strings.TrimSpace(p.TurnID), ToolName: p.ToolName, Cwd: cwd}
 		if isWriteTool(p.ToolName) {
+			// Managed hooks can receive a plain error string for failed tools.
+			if len(p.ToolResponse) != 0 && (!status.read(toolObject(p.ToolResponse)) || !status.clean()) {
+				return nil
+			}
 			var changed []string
 			seen := map[string]bool{}
 			addRel := func(rawPath string) {
@@ -56,119 +74,60 @@ func handleClaudeHook(ctx context.Context, h hookCtx, event string, raw []byte, 
 			}
 			if len(changed) > 0 {
 				ev.ChangedPaths = changed
-				_ = QueueEventContext(ctx, h.stateDir, ev)
+				queueHookEvent(ctx, h.stateDir, ev)
 				return writeHookAdditionalContext(stdout, "PostToolUse", checkEditedEvidenceGuard(ctx, h, sess, ev.ChangedPaths))
 			}
-		} else if strings.EqualFold(strings.TrimSpace(p.ToolName), "bash") {
-			if cmd := extractToolInputField(p.ToolInput, "command"); cmd != "" && isTestCommand(cmd) {
-				// Only record an automatic test pass when there is no error/interrupt signal and
-				// neither exit_code nor tool_response reports a failure or ambiguous/unparseable status.
-				hasExplicitTopZero := p.ExitCode != nil && *p.ExitCode == 0
-				if !p.IsInterrupt && strings.TrimSpace(p.Error) == "" && (p.ExitCode == nil || *p.ExitCode == 0) && isClaudeBashResponseCleanPass(p.ToolResponse, hasExplicitTopZero) {
-					ev.Command, ev.TestID, ev.TestStatus = cmd, deriveTestID(cmd, ""), "pass"
-					_ = QueueEventContext(ctx, h.stateDir, ev)
-				}
+		} else if isClaudeShell(p.ToolName) {
+			cmd := foregroundTestCommand(p.ToolInput, "", "command")
+			if cmd != "" && isClaudeBashResponseCleanPass(p.ToolResponse, status.code != nil) {
+				ev.Command, ev.TestID, ev.TestStatus = cmd, deriveTestID(cmd, ""), "pass"
+				queueHookEvent(ctx, h.stateDir, ev)
 			}
 		}
 	case "posttoolusefailure":
-		if p.IsInterrupt {
+		errText := strings.TrimSpace(p.Error)
+		if !isClaudeShell(p.ToolName) || p.IsInterrupt || errText == "" {
 			return nil
 		}
-		cmd, code := extractToolInputField(p.ToolInput, "command"), 1
-		if p.ExitCode != nil && *p.ExitCode != 0 {
-			code = *p.ExitCode
-		} else if parsed, ok := parseExitCodeFromText(p.Error); ok && parsed != 0 {
-			code = parsed
+		// Only a direct test run can open a failure -> edit -> pass chain.
+		var status toolStatus
+		if cmd := foregroundTestCommand(p.ToolInput, "", "command"); cmd != "" && status.read(toolObject(raw)) &&
+			(len(p.ToolResponse) == 0 || status.read(toolObject(p.ToolResponse))) {
+			if code, ok := status.failureCode(); ok {
+				queueHookEvent(ctx, h.stateDir, schema.EventV2{
+					EventType: "post_tool_use_failure", Harness: "claude", SessionID: sess, TurnID: strings.TrimSpace(p.TurnID),
+					ToolName: p.ToolName, Command: cmd, Cwd: cwd, ExitCode: code,
+					TestID: deriveTestID(cmd, errText), TestStatus: "fail", ErrorSummary: extractErrorSummary(errText),
+				})
+			}
 		}
-		_ = QueueEventContext(ctx, h.stateDir, schema.EventV2{
-			EventType: "post_tool_use_failure", Harness: "claude", SessionID: sess, TurnID: strings.TrimSpace(p.TurnID),
-			ToolName: p.ToolName, Command: cmd, Cwd: cwd, ExitCode: code,
-			TestID: deriveTestID(cmd, p.Error), TestStatus: "fail", ErrorSummary: extractErrorSummary(p.Error),
-		})
-		errQuery := strings.TrimSpace(p.Error + "\n" + cmd)
+		// Known fixes help with any failing command, including builds and scripts.
+		errQuery := strings.TrimSpace(errText + "\n" + extractToolInputField(p.ToolInput, "command"))
 		return writeHookAdditionalContext(stdout, "PostToolUseFailure", deliverRecall(ctx, h, sess, "claude-err-"+promptHash(errQuery)[:16], errQuery, true))
 	case "stop", "sessionend":
 		if !h.worktreeBootstrapped {
-			triggerBgSync(h.canonRoot)
+			h.gate.startBgSync(h.canonRoot)
 		}
 	}
 	return nil
 }
 
-// isClaudeBashResponseCleanPass returns true ONLY when tool_response is omitted (PostToolUse
-// success event without response body) OR tool_response is explicit null WITH verified top-level
-// exit_code==0 OR parses as a clean JSON object carrying an explicit valid zero exit code /
-// success status with no error/interrupted/failure indicators.
+// PostToolUse is a completion signal only with the full foreground shell
+// response. Older integrations can also provide an explicit numeric exit code.
 func isClaudeBashResponseCleanPass(raw json.RawMessage, hasExplicitTopZero bool) bool {
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return true
-	}
-	if bytes.Equal(trimmed, []byte("null")) {
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return hasExplicitTopZero
 	}
-	var obj map[string]any
-	if err := json.Unmarshal(trimmed, &obj); err != nil || obj == nil {
+	fields := toolObject(trimmed)
+	var status toolStatus
+	if !status.read(fields) || !status.clean() || !cleanTestOutput(fields) {
 		return false
 	}
-	for _, bKey := range []string{"interrupted", "is_error", "isError"} {
-		if v, ok := obj[bKey]; ok {
-			b, isBool := v.(bool)
-			if !isBool || b {
-				return false
-			}
-		}
+	if hasExplicitTopZero || status.code != nil {
+		return true
 	}
-	if errVal, ok := obj["error"]; ok && errVal != nil {
-		if s, isStr := errVal.(string); !isStr || strings.TrimSpace(s) != "" {
-			return false
-		}
-	}
-	sawExplicitZero := hasExplicitTopZero
-	for _, k := range []string{"exit_code", "exitCode", "code"} {
-		if v, ok := obj[k]; ok {
-			if v == nil {
-				// Explicit null exit code is ambiguous/incomplete -> fail closed.
-				return false
-			}
-			switch n := v.(type) {
-			case float64:
-				if n != 0 {
-					return false
-				}
-				sawExplicitZero = true
-			case string:
-				if strings.TrimSpace(n) != "0" {
-					return false
-				}
-				sawExplicitZero = true
-			default:
-				return false
-			}
-		}
-	}
-	if st, ok := obj["status"]; ok {
-		s, isStr := st.(string)
-		if !isStr {
-			return false
-		}
-		low := strings.ToLower(strings.TrimSpace(s))
-		switch low {
-		case "ok", "pass", "passed", "success", "succeeded", "0":
-			sawExplicitZero = true
-		default:
-			return false
-		}
-	}
-	if stderr, ok := obj["stderr"].(string); ok {
-		if code, found := parseExitCodeFromText(stderr); found && code != 0 {
-			return false
-		}
-	}
-	if stdout, ok := obj["stdout"].(string); ok {
-		if code, found := parseExitCodeFromText(stdout); found && code != 0 {
-			return false
-		}
-	}
-	return sawExplicitZero
+	stdout, _ := fields["stdout"].(string)
+	return strings.TrimSpace(stdout) != "" && fields["stderr"] == "" &&
+		fields["interrupted"] == false && fields["isImage"] == false
 }

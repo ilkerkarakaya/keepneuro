@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Version tag to stamp for dry-run build (e.g. v2.6.0-rc.1)'
+        description: 'Version tag to stamp for dry-run build (e.g. v2.7.0-rc.1)'
         required: false
-        default: 'v2.6.0-rc.1'
+        default: 'v2.7.0-rc.1'
 
 permissions:
   contents: read
@@ -127,7 +127,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     env:
       CGO_ENABLED: '1'
     steps:

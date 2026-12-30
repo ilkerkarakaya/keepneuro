@@ -6,10 +6,11 @@ import (
 	"time"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestSQLiteWALAndFTS5Spike(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "spike.db")
+	dbPath := filepath.Join(testutil.TempDir(t), "spike.db")
 
 	db, err := index.OpenSQLite(dbPath)
 	if err != nil {

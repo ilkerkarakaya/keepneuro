@@ -42,10 +42,11 @@ func IsInactiveStatus(raw string) bool {
 
 // StatusConflictSeverity ranks statuses on a monotonic fail-closed lattice for resolving
 // duplicate or conflicting YAML/body status declarations:
-//   3 = retired ("superseded", "deprecated")
-//   2 = non-active ("rejected", "draft", "proposed")
-//   1 = active ("accepted", "active")
-//   0 = empty / unknown
+//
+//	3 = retired ("superseded", "deprecated")
+//	2 = non-active ("rejected", "draft", "proposed")
+//	1 = active ("accepted", "active")
+//	0 = empty / unknown
 func StatusConflictSeverity(raw string) int {
 	switch CanonicalStatus(raw) {
 	case "superseded", "deprecated":

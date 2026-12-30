@@ -283,5 +283,12 @@ var (
 			"writer reader buffer buffered exact length assert callback trailing space spaces whitespace duration " +
 			"go internal fail failure want got command cli flag flags utf ascii hex base sync mutex defer panic recover " +
 			"channel goroutine pointer true false const type interface package func break continue switch case default range select " +
-			"biçimlendir düzenle ekle sil değiştir satır dosya değişken fonksiyon döngü sırala yorum")
+			"biçimlendir düzenle ekle sil değiştir satır dosya değişken fonksiyon döngü sırala yorum " +
+			// Words that ask for information without naming the subject.
+			"described describe documented defined located mentioned mention covered cover covers discussed discuss decided decide " +
+			"know tell give find information info details detail section part explained summarize summary overview question answer project " +
+			"hakkında hakkındaki ilgili konu konusu konusunu yazıyor yazılı yazmış anlat anlatır anlatılıyor anlatılmış açıklar açıklama " +
+			"bahset bahseder bahsediyor geçiyor bulur bulabilir bulunuyor göster gösterir söyle söyler ver verir verdik verildi alınmış ele " +
+			"mısın misin musun müsün mıyız miyiz kısım kısmı kısmını kısmında bölüm bölümü bölümünü bölümünde bilgi bilgisi detay detayı detayları " +
+			"özet özetle özetler proje projede projemizde belge belgede soru cevap")
 )

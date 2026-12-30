@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func buildMinimalPDF(pages []string) []byte {
@@ -82,7 +83,7 @@ func TestPrepareDeepPackageCaps(t *testing.T) {
 	}
 
 	_, supStore := setupIndexedProject(t, map[string]string{
-		"config/prod.yaml":    "worker:\n  timeout: 30 s\n",
+		"config/prod.yaml":     "worker:\n  timeout: 30 s\n",
 		".brain/memory/old.md": "---\nid: m-old\nstatus: superseded\nsuperseded_by: m-new\nscope: prod\n---\n| Service | Timeout | Scope |\n| --- | --- | --- |\n| worker | 10 s | prod |\n",
 		".brain/memory/new.md": "---\nid: m-new\nstatus: active\nscope: prod\n---\nUpdated.\n",
 	})
@@ -127,7 +128,7 @@ func TestPrepareDeepPackageDropsQuotedJSONAndLongLineSecrets(t *testing.T) {
 func TestApplyDeepResultValidation(t *testing.T) {
 	t.Parallel()
 
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	mustWrite := func(rel, body string) {
 		p := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -262,7 +263,7 @@ func TestApplyDeepResultValidation(t *testing.T) {
 }
 
 func TestIngestPackageAndApply(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	mdBody := "# Architecture Guide\n\n" + strings.Repeat("Paragraph describing subsystem reliability and bounded latency.\n\n", 80)
 	mdPath := filepath.Join(root, "docs", "guide.md")
 	if err := os.MkdirAll(filepath.Dir(mdPath), 0o755); err != nil {
@@ -463,8 +464,8 @@ func TestIngestPackageAndApply(t *testing.T) {
 	})
 
 	t.Run("apply_ingest_rejects_brain_wiki_symlink_redirect", func(t *testing.T) {
-		symRoot := t.TempDir()
-		outside := t.TempDir()
+		symRoot := testutil.TempDir(t)
+		outside := testutil.TempDir(t)
 		if err := os.MkdirAll(filepath.Join(symRoot, ".brain"), 0o755); err != nil {
 			t.Fatal(err)
 		}

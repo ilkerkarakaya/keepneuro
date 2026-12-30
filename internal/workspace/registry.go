@@ -167,12 +167,12 @@ func IsProjectLocalStateDir(stateDir, canonicalRoot string) bool {
 // and trusted.json disk reads while STILL verifying live SQLite/WAL/SHM FileIdentity before sql.Open.
 // NEVER stored globally or reused across MCP calls.
 type HookTrustContext struct {
-	ProjectRoot   string
-	ProjectID     string
-	BrainDir      string
-	StateBase     string
-	StateDir      string
-	Mode          StateMode
+	ProjectRoot            string
+	ProjectID              string
+	BrainDir               string
+	StateBase              string
+	StateDir               string
+	Mode                   StateMode
 	Entry                  TrustedProject
 	HasEntry               bool
 	ChainVerified          bool
@@ -517,12 +517,34 @@ func EnsureProjectLocalDir(canonRoot, brainDir string) (string, error) {
 		return "", fmt.Errorf("stat %s/%s/.gitignore: %w", bd, schema.BrainLocalDir, giErr)
 	} else if giLFI.Mode()&os.ModeSymlink != 0 || !giLFI.Mode().IsRegular() {
 		return "", fmt.Errorf("%w: %s/%s/.gitignore must be a regular non-symlink file", ErrSymlinkPath, bd, schema.BrainLocalDir)
+	} else {
+		// An emptied or edited file would expose the index to Git. Add the rule
+		// back at the end and keep the user's own lines.
+		cur, rerr := localRoot.ReadFile(".gitignore")
+		if rerr != nil {
+			return "", fmt.Errorf("read %s/%s/.gitignore: %w", bd, schema.BrainLocalDir, rerr)
+		}
+		ignoresAll := false
+		for line := range strings.Lines(string(cur)) {
+			line = strings.TrimRight(line, " \t\r\n")
+			ignoresAll = line == "*" || (ignoresAll && (!strings.HasPrefix(line, "!") || line == "!.gitignore"))
+		}
+		if !ignoresAll {
+			next := string(cur)
+			if next != "" && !strings.HasSuffix(next, "\n") {
+				next += "\n"
+			}
+			sum := sha256.Sum256(cur)
+			if werr := WriteFileAtomicInRoot(rh, canonRoot, bd+"/"+schema.BrainLocalDir+"/.gitignore", []byte(next+localGitIgnoreBody), 0o644, false, hex.EncodeToString(sum[:])); werr != nil {
+				return "", fmt.Errorf("repair %s/%s/.gitignore: %w", bd, schema.BrainLocalDir, werr)
+			}
+		}
 	}
 	return filepath.Join(canonRoot, bd, schema.BrainLocalDir), nil
 }
 
 // ResolveProjectState resolves the authoritative StateMode, StateDir, MetaDir, and StateBase
-// for canonicalRoot according to v2.6.0 Hardened Hybrid A (A+) precedence rules.
+// for canonicalRoot by the documented precedence rules.
 func ResolveProjectState(canonicalRoot, envStateDir, cfgStateMode string, opts ResolveStateOpts) (ProjectState, error) {
 	if strings.TrimSpace(canonicalRoot) == "" {
 		return ProjectState{}, errors.New("canonical root must not be empty")
@@ -580,6 +602,11 @@ func ResolveProjectState(canonicalRoot, envStateDir, cfgStateMode string, opts R
 	}
 
 	makeProject := func() (ProjectState, error) {
+		// The trust registry holds machine-local keys and must not end up in the
+		// repository, for example when the project root is the home directory.
+		if opts.PreferProject && isWithinPath(canonRoot, stateBase) {
+			return ProjectState{}, fmt.Errorf("KeepNeuro's machine-local data folder %q is inside the project root %q; choose a project folder that does not contain it, or set KEEPNEURO_STATE_DIR to a folder outside the project", stateBase, canonRoot)
+		}
 		ps.Mode = StateModeProject
 		ps.StateDir = projLocalDir
 		ps.MetaDir = metaDir
@@ -816,6 +843,9 @@ func ResolveHookProject(canonRoot, envStateDir, cfgStateMode string) (ProjectSta
 						bd = schema.DefaultBrainDir
 					}
 					localDir := filepath.Join(canonRoot, bd, schema.BrainLocalDir)
+					if IsWorktreeRevoked(localDir, canonRoot) {
+						return ProjectState{}, nil, false
+					}
 					ps := ProjectState{
 						ProjectRoot: canonRoot,
 						ProjectID:   pid,

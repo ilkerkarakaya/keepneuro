@@ -216,13 +216,14 @@ func TestPackHitsDynamicRollingFairShareTurkishAndIdempotentNumbering(t *testing
 		RecordID: "med-2", RecordSHA: "s2", Path: "docs/timeout.md", LineStart: 10, LineEnd: 12,
 		Snippet: "Line ten context about request timeout policy.\nLine eleven explains timeout: 45s for gateway.\nLine twelve closes the note.", Score: 0.85,
 	}
-	packed, used := PackHitsWithQuery([]schema.RecallHitV2{smallHit, medHit}, []string{"timeout"}, 120, 2, nil, true, true)
+	budget := EstimateTokens(StrictEnvelopeHeader) + 95
+	packed, used := PackHitsWithQuery([]schema.RecallHitV2{smallHit, medHit}, []string{"timeout"}, budget, 2, nil, true, true)
 	if len(packed) != 2 {
-		t.Fatalf("expected dynamic fair-share to retain both hits under 120 tokens, got %d hits: %+v", len(packed), packed)
+		t.Fatalf("expected dynamic fair-share to retain both hits under %d tokens, got %d hits: %+v", budget, len(packed), packed)
 	}
-	env := FormatStrictEnvelope(schema.RecallResultV2{Hits: packed, BudgetTokens: 120, UsedTokens: used})
-	if got := EstimateTokens(env); got > 120 {
-		t.Fatalf("rendered envelope %d > 120:\n%s", got, env)
+	env := FormatStrictEnvelope(schema.RecallResultV2{Hits: packed, BudgetTokens: budget, UsedTokens: used})
+	if got := EstimateTokens(env); got > budget {
+		t.Fatalf("rendered envelope %d > %d:\n%s", got, budget, env)
 	}
 
 	// 2. Turkish diacritic folding: ASCII query "olcum" must prioritize line containing "ölçüm".

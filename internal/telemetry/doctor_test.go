@@ -10,13 +10,14 @@ import (
 	"testing"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 func TestRunDoctorUntrustedAndNoIndex(t *testing.T) {
 	ctx := context.Background()
-	root := t.TempDir()
-	stateDir := t.TempDir()
+	root := testutil.TempDir(t)
+	stateDir := testutil.TempDir(t)
 
 	rep, err := RunDoctor(ctx, root, stateDir)
 	if err != nil {
@@ -49,12 +50,12 @@ func TestRunDoctorUntrustedAndNoIndex(t *testing.T) {
 
 func TestRunDoctorTrustedWithIndexUsageAndAutoMemories(t *testing.T) {
 	ctx := context.Background()
-	rawRoot := t.TempDir()
+	rawRoot := testutil.TempDir(t)
 	root, err := workspace.ResolveRoot(rawRoot)
 	if err != nil {
 		t.Fatalf("ResolveRoot: %v", err)
 	}
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 
 	mustWriteFile(t, filepath.Join(root, "brain", "config.yaml"), "schema_version: 2\n")
 	mustWriteFile(t, filepath.Join(root, "brain", "memory", "episodes", "auto-old.md"), `---
@@ -153,12 +154,12 @@ Body three.
 
 func TestRunDoctorSimilarityWarningsReadOnly(t *testing.T) {
 	ctx := context.Background()
-	rawRoot := t.TempDir()
+	rawRoot := testutil.TempDir(t)
 	root, err := workspace.ResolveRoot(rawRoot)
 	if err != nil {
 		t.Fatalf("ResolveRoot: %v", err)
 	}
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 
 	mustWriteFile(t, filepath.Join(root, "brain", "config.yaml"), "schema_version: 2\n")
 	f1 := filepath.Join(root, "brain", "memory", "episodes", "a.md")
@@ -239,12 +240,12 @@ Old superseded.
 
 func TestRunDoctorForeignBrain(t *testing.T) {
 	ctx := context.Background()
-	rawRoot := t.TempDir()
+	rawRoot := testutil.TempDir(t)
 	root, err := workspace.ResolveRoot(rawRoot)
 	if err != nil {
 		t.Fatalf("ResolveRoot: %v", err)
 	}
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 
 	mustWriteFile(t, filepath.Join(root, ".brain", "notes.txt"), "not keepneuro\n")
 	if err := workspace.WriteTrust(stateDir, root); err != nil {
@@ -270,12 +271,12 @@ func TestRunDoctorForeignBrain(t *testing.T) {
 
 func TestRunDoctorCountsAutoRulesInRulesMD(t *testing.T) {
 	ctx := context.Background()
-	rawRoot := t.TempDir()
+	rawRoot := testutil.TempDir(t)
 	root, err := workspace.ResolveRoot(rawRoot)
 	if err != nil {
 		t.Fatalf("ResolveRoot: %v", err)
 	}
-	stateDir := t.TempDir()
+	stateDir := testutil.TempDir(t)
 
 	mustWriteFile(t, filepath.Join(root, "brain", "config.yaml"), "schema_version: 2\n")
 	mustWriteFile(t, filepath.Join(root, "brain", "memory", "episodes", "old.md"), `---
@@ -332,8 +333,8 @@ Body.
 
 func TestRunDoctorFiltersNewlyIgnoredRecentDeliveries(t *testing.T) {
 	ctx := context.Background()
-	root := t.TempDir()
-	stateDir := t.TempDir()
+	root := testutil.TempDir(t)
+	stateDir := testutil.TempDir(t)
 	if err := workspace.WriteTrust(stateDir, root); err != nil {
 		t.Fatal(err)
 	}

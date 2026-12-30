@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -214,7 +216,7 @@ func monorepoServiceRoot(relPath string) string {
 		return ""
 	}
 	switch strings.ToLower(parts[0]) {
-	case "services", "apps", "packages", "cmd", "modules", "crates", "libs":
+	case "services", "apps", "packages", "cmd", "modules", "crates", "libs", "charts":
 		return strings.ToLower(parts[0] + "/" + parts[1])
 	}
 	return ""
@@ -382,14 +384,80 @@ func isIgnorableUnitlessClaim(ent, rawAttr, na, srcKind string) bool {
 	return false
 }
 
-func checkNumericUnit(ctx context.Context, db *sql.DB, pol *checkPolicy) ([]Finding, error) {
-	type rec struct {
-		path, svc, ent, attr, scope, raw, srcKind string
-		ls, le                                    int
-		nv                                        float64
+type productID struct{ product, model string }
+
+type numericTableRow struct {
+	path  string
+	line  int
+	id    productID
+	cells []string
+}
+
+type numericClaim struct {
+	path, svc, ent, attr, scope, raw, srcKind string
+	ls, le                                    int
+	nv                                        float64
+	row                                       *numericTableRow
+	cell                                      int
+}
+
+func (c *numericClaim) product() productID {
+	if c.row == nil {
+		return productID{}
 	}
+	return c.row.id
+}
+
+// A known scope or product can identify a repeated specification. Other
+// cells distinguish scenarios for that product, but cannot identify it.
+type tableScenario struct {
+	path  string
+	id    productID
+	cells string
+}
+
+func (c *numericClaim) scenario() (tableScenario, bool) {
+	if c.row == nil || (c.scope == "" && c.row.id == (productID{})) {
+		return tableScenario{}, false
+	}
+	// Exclude the quantity being compared. Column order carries no meaning.
+	others := slices.Clone(c.row.cells)
+	if c.cell < len(others) {
+		others = slices.Delete(others, c.cell, c.cell+1)
+	}
+	slices.Sort(others)
+	return tableScenario{c.path, c.row.id, strings.Join(others, "\x00")}, true
+}
+
+// unscoped reports whether the document itself names no environment. A folder
+// such as parts_production is about manufacturing, not a production environment.
+func (c *numericClaim) unscoped() bool {
+	return c.scope == "" || c.scope == normScope(extract.PathScope(c.path))
+}
+
+// siblingFolders reports whether two files live in folders where neither contains the other.
+func siblingFolders(a, b string) bool {
+	da, db := path.Dir(a)+"/", path.Dir(b)+"/"
+	return da != "./" && db != "./" && !strings.HasPrefix(da, db) && !strings.HasPrefix(db, da)
+}
+
+// Keep a second distinct value from the first table. Another file can agree
+// with the first row and still contradict a later one.
+type numericBaseline struct {
+	first, alternate *numericClaim
+}
+
+func (b numericBaseline) against(cur *numericClaim) *numericClaim {
+	if b.alternate != nil && cur.path != b.first.path && ValuesEqual(b.first.nv, cur.nv) {
+		return b.alternate
+	}
+	return b.first
+}
+
+func checkNumericUnit(ctx context.Context, db *sql.DB, pol *checkPolicy) ([]Finding, error) {
 	type gKey struct{ key, scope, unit string }
-	groups, order := map[gKey][]rec{}, []gKey{}
+	var lastRow *numericTableRow
+	groups, order := map[gKey][]numericClaim{}, []gKey{}
 	err := queryEach(ctx, db, `SELECT c.file_path, c.entity, c.attribute, c.scope, c.value_raw, c.unit_raw, c.line_start, c.line_end, c.source_kind, f.scope, f.sha256
 		FROM claims c JOIN files f ON f.path = c.file_path WHERE c.source_kind IN ('structured','table','code') AND LOWER(f.record_status) NOT IN ('superseded','deprecated') ORDER BY c.file_path, c.line_start, c.id`, func(r *sql.Rows) error {
 		var p, ent, attr, cSc, vRaw, uRaw, srcKind, fSc, fSHA string
@@ -404,7 +472,31 @@ func checkNumericUnit(ctx context.Context, db *sql.DB, pol *checkPolicy) ([]Find
 		if ne == "" || na == "" {
 			return nil
 		}
-		if nv, bu, ok := NormalizeValue(vRaw, uRaw); ok {
+		nv, bu, numeric := NormalizeValue(vRaw, uRaw)
+		var row *numericTableRow
+		cell := math.MaxInt // A numeric model identifies the row and has no cell.
+		if srcKind == "table" && ls == le && ls > 0 {
+			// Claims arrive in file and line order. Share the completed row
+			// even when the product column follows the quantity.
+			if lastRow == nil || lastRow.path != p || lastRow.line != ls {
+				lastRow = &numericTableRow{path: p, line: ls}
+			}
+			row = lastRow
+			switch na {
+			case "model":
+				row.id.model = normIdent(vRaw + uRaw)
+			case "product", "urun":
+				row.id.product = normIdent(vRaw + uRaw)
+			default:
+				cell = len(row.cells)
+				if numeric {
+					row.cells = append(row.cells, fmt.Sprintf("%q%g%q", na, nv, bu))
+				} else {
+					row.cells = append(row.cells, fmt.Sprintf("%q%q%q", na, vRaw, uRaw))
+				}
+			}
+		}
+		if numeric {
 			if bu == "" && isIgnorableUnitlessClaim(ent, attr, na, srcKind) {
 				return nil
 			}
@@ -418,38 +510,122 @@ func checkNumericUnit(ctx context.Context, db *sql.DB, pol *checkPolicy) ([]Find
 			if _, ex := groups[gk]; !ex {
 				order = append(order, gk)
 			}
-			groups[gk] = append(groups[gk], rec{p, monorepoServiceRoot(p), ent, attr, sc, strings.TrimSpace(vRaw + " " + uRaw), srcKind, ls, le, nv})
+			groups[gk] = append(groups[gk], numericClaim{
+				path: p, svc: monorepoServiceRoot(p), ent: ent, attr: attr, scope: sc,
+				raw: strings.TrimSpace(vRaw + " " + uRaw), srcKind: srcKind, ls: ls, le: le, nv: nv,
+				row: row, cell: cell,
+			})
 		}
 		return nil
 	})
 	var out []Finding
+	compare := func(base, cur *numericClaim, severity string) {
+		if base == nil || ValuesEqual(base.nv, cur.nv) || (base.path == cur.path && base.ls == cur.ls) {
+			return
+		}
+		// Sibling folders often describe different variants that reuse part names.
+		if base.unscoped() && cur.unscoped() && base.srcKind == "table" && cur.srcKind == "table" && siblingFolders(base.path, cur.path) {
+			severity = "warning"
+		}
+		out = append(out, Finding{"numeric_unit", severity, base.ent + "." + base.attr, base.scope,
+			fmt.Sprintf("conflicting %s.%s (%s vs %s)", base.ent, base.attr, base.raw, cur.raw),
+			EvidenceRef{base.path, base.ls, base.le, base.raw}, EvidenceRef{cur.path, cur.ls, cur.le, cur.raw}})
+	}
 	for _, gk := range order {
 		items := groups[gk]
-		// Compare every claim within its monorepo service root AND against any root/shared ("") claim
-		// so --changed on any conflicting service file always surfaces the shared contradiction.
-		baseBySvc := map[string]rec{}
-		var sharedBase *rec
+		if len(items) < 2 {
+			continue
+		}
+		// Split only fully qualified groups. If another source lacks the model
+		// column, preserve cross-document checks against that unqualified value.
+		qualified := true
+		firstID := items[0].product()
 		for i := range items {
-			if items[i].svc == "" {
-				sharedBase = &items[i]
+			id := items[i].product()
+			if id == (productID{}) ||
+				(id.product == "") != (firstID.product == "") || (id.model == "") != (firstID.model == "") {
+				qualified = false
 				break
 			}
 		}
-		for _, cur := range items {
-			if base, ok := baseBySvc[cur.svc]; ok {
-				// Distinct functions inside the same code file often reuse local numeric variable
-				// names (e.g. texture sizes or offsets); only flag code contradictions across files.
-				if base.path == cur.path && base.srcKind == "code" && cur.srcKind == "code" {
-					continue
-				}
-				if !ValuesEqual(base.nv, cur.nv) && (base.path != cur.path || base.ls != cur.ls) {
-					out = append(out, Finding{"numeric_unit", "error", base.ent + "." + base.attr, base.scope, fmt.Sprintf("conflicting %s.%s (%s vs %s)", base.ent, base.attr, base.raw, cur.raw), EvidenceRef{base.path, base.ls, base.le, base.raw}, EvidenceRef{cur.path, cur.ls, cur.le, cur.raw}})
-				}
-			} else {
-				baseBySvc[cur.svc] = cur
+		// Compare every claim within its monorepo service root AND against any root/shared ("") claim
+		// so --changed on any conflicting service file always surfaces the shared contradiction.
+		type serviceProduct struct {
+			service string
+			product productID
+		}
+		baseBySvc := map[serviceProduct]numericBaseline{}
+		type folderKey struct {
+			serviceProduct
+			dir string
+		}
+		byFolder := map[folderKey]numericBaseline{}
+		addTo := func(b numericBaseline, cur *numericClaim) numericBaseline {
+			if b.first == nil {
+				b.first = cur
+			} else if b.alternate == nil && b.first.path == cur.path && b.first.srcKind == "table" &&
+				cur.srcKind == "table" && !ValuesEqual(b.first.nv, cur.nv) {
+				b.alternate = cur
 			}
-			if cur.svc != "" && sharedBase != nil && !ValuesEqual(sharedBase.nv, cur.nv) {
-				out = append(out, Finding{"numeric_unit", "error", sharedBase.ent + "." + sharedBase.attr, sharedBase.scope, fmt.Sprintf("conflicting %s.%s (%s vs %s)", sharedBase.ent, sharedBase.attr, sharedBase.raw, cur.raw), EvidenceRef{sharedBase.path, sharedBase.ls, sharedBase.le, sharedBase.raw}, EvidenceRef{cur.path, cur.ls, cur.le, cur.raw}})
+			return b
+		}
+		// The first table can come from an unrelated folder. Then look for a
+		// conflict in the folder of this table and in its parent folders.
+		related := func(key serviceProduct, base, cur *numericClaim) *numericClaim {
+			if !cur.unscoped() || base == nil || base.srcKind != "table" || cur.srcKind != "table" || !siblingFolders(base.path, cur.path) {
+				return base
+			}
+			for dir := path.Dir(cur.path); ; dir = path.Dir(dir) {
+				if b := byFolder[folderKey{key, dir}]; b.first != nil {
+					if near := b.against(cur); near.path != cur.path && !ValuesEqual(near.nv, cur.nv) {
+						return near
+					}
+				}
+				if dir == "." || dir == "/" {
+					return base
+				}
+			}
+		}
+		group := func(item *numericClaim) serviceProduct {
+			key := serviceProduct{service: item.svc}
+			if qualified {
+				key.product = item.product()
+			}
+			return key
+		}
+		for i := range items {
+			cur := &items[i]
+			key := group(cur)
+			baseBySvc[key] = addTo(baseBySvc[key], cur)
+			if cur.srcKind == "table" {
+				fk := folderKey{key, path.Dir(cur.path)}
+				byFolder[fk] = addTo(byFolder[fk], cur)
+			}
+		}
+
+		scenarios := map[tableScenario]*numericClaim{}
+		for i := range items {
+			cur := &items[i]
+			key := group(cur)
+			base := related(key, baseBySvc[key].against(cur), cur)
+			switch {
+			case base.path == cur.path && base.srcKind == "table" && cur.srcKind == "table":
+				if s, ok := cur.scenario(); ok {
+					if prev := scenarios[s]; prev != nil {
+						compare(prev, cur, "error")
+						break
+					}
+					scenarios[s] = cur
+				}
+				compare(base, cur, "warning")
+			case base.path == cur.path && base.srcKind == "code" && cur.srcKind == "code":
+				// Different functions can reuse local variable names.
+			default:
+				compare(base, cur, "error")
+			}
+			if cur.svc != "" {
+				sharedKey := serviceProduct{product: key.product}
+				compare(related(sharedKey, baseBySvc[sharedKey].against(cur), cur), cur, "error")
 			}
 		}
 	}

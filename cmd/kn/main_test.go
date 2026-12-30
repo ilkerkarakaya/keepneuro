@@ -10,6 +10,7 @@ import (
 
 	"github.com/ilkerkarakaya/keepneuro/internal/adapter"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestRunVersionAndHelp(t *testing.T) {
@@ -33,8 +34,8 @@ func TestRunVersionAndHelp(t *testing.T) {
 }
 
 func TestRunHookAlwaysExitsZero(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("KEEPNEURO_STATE_DIR", t.TempDir())
+	root := testutil.TempDir(t)
+	t.Setenv("KEEPNEURO_STATE_DIR", testutil.TempDir(t))
 	for _, args := range [][]string{
 		{"hook"},
 		{"hook", "claude"},
@@ -51,9 +52,9 @@ func TestRunHookAlwaysExitsZero(t *testing.T) {
 }
 
 func TestCLIEndToEndSmoke(t *testing.T) {
-	root := t.TempDir()
-	stateBase := t.TempDir()
-	fakeHome := t.TempDir()
+	root := testutil.TempDir(t)
+	stateBase := testutil.TempDir(t)
+	fakeHome := testutil.TempDir(t)
 	t.Setenv("KEEPNEURO_STATE_DIR", stateBase)
 	t.Setenv("HOME", fakeHome)
 	t.Setenv("USERPROFILE", fakeHome)
@@ -165,8 +166,8 @@ func TestCLIEndToEndSmoke(t *testing.T) {
 }
 
 func TestCLIStatusAndRememberErgonomics(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("KEEPNEURO_STATE_DIR", t.TempDir())
+	root := testutil.TempDir(t)
+	t.Setenv("KEEPNEURO_STATE_DIR", testutil.TempDir(t))
 	if err := os.MkdirAll(filepath.Join(root, ".git", "info"), 0o755); err != nil {
 		t.Fatal(err)
 	}

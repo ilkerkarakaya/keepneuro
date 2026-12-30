@@ -347,7 +347,9 @@ func initCodeRegexes() {
 			commentMode: "c",
 			rules: []symRule{
 				{regexp.MustCompile(`^\s*import\s+(?:.*?\s+from\s+)?['"]([^'"]+)['"]`), "import"},
-				{regexp.MustCompile(`^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*(\([^)]*\)(?:\s*:\s*[^{]+)?)`), "func"},
+				// A named function declaration is unambiguous at the opening
+				// parenthesis, even when the parameters span several lines.
+				{regexp.MustCompile(`^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(`), "func"},
 				{regexp.MustCompile(`^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)`), "class"},
 				{regexp.MustCompile(`^\s*(?:export\s+)?(?:interface|type)\s+([A-Za-z_$][\w$]*)`), "type"},
 				{regexp.MustCompile(`^\s*(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)(?:\s*:\s*[^=]+)?\s*=\s*(?:async\s+)?\([^)]*\)(?:\s*:\s*[^=]+)?\s*=>`), "func"},

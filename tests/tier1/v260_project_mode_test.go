@@ -14,6 +14,7 @@ import (
 
 	"github.com/ilkerkarakaya/keepneuro/internal/adapter"
 	"github.com/ilkerkarakaya/keepneuro/internal/telemetry"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 // TestTier1_V260_ProjectModeColdHookLatencyGate verifies the compiled `kn` binary running in
@@ -21,7 +22,7 @@ import (
 // the exact <=75ms cold-process hook p95 gate, single-.brain/ footprint, zero false injections,
 // and clean fail-closed portability across real OS + AV scanning.
 func TestTier1_V260_ProjectModeColdHookLatencyGate(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 	homeDir := filepath.Join(base, "home")
 	localData := filepath.Join(base, "localdata")
 	repo := filepath.Join(base, "repo")
@@ -111,13 +112,16 @@ func TestTier1_V260_ProjectModeColdHookLatencyGate(t *testing.T) {
 	if err := os.MkdirAll(subDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	control := newProcessControl(t, func(p []byte) (string, string, int) {
+		return runProjectKN(p, "", "hook", "claude", "UserPromptSubmit", "--root", repo)
+	})
 	missPayload := []byte(`{"session_id":"pm-miss","turn_id":"t1","prompt":"hello thanks, let us continue"}`)
 	hitWarm := []byte(`{"session_id":"pm-warm","turn_id":"t1","prompt":"Why does ledger-svc require WAL synchronous NORMAL and busy_timeout?"}`)
 	postPayload := []byte(`{"session_id":"pm-post","turn_id":"t1","tool_name":"Edit","tool_input":{"file_path":"README.md"}}`)
 
 	var hitDurs, missDurs, postDurs, walkDurs, allDurs []time.Duration
 
-	_, _, _ = runProjectKN(missPayload, "", "hook", "claude", "UserPromptSubmit", "--root", repo)
+	warmUp(t, "chat", func() { _, _, _ = runProjectKN(missPayload, "", "hook", "claude", "UserPromptSubmit", "--root", repo) })
 	for i := 0; i < 25; i++ {
 		st := time.Now()
 		mOut, _, mCode := runProjectKN(missPayload, "", "hook", "claude", "UserPromptSubmit", "--root", repo)
@@ -129,9 +133,10 @@ func TestTier1_V260_ProjectModeColdHookLatencyGate(t *testing.T) {
 		allDurs = append(allDurs, dMiss)
 	}
 
-	_, _, _ = runProjectKN(hitWarm, "", "hook", "claude", "UserPromptSubmit", "--root", repo)
+	warmUp(t, "hit", func() { _, _, _ = runProjectKN(hitWarm, "", "hook", "claude", "UserPromptSubmit", "--root", repo) })
 	pmHitCIRetries := 0
 	for i := 0; i < 25; i++ {
+		control(i)
 		q := fmt.Sprintf(`{"session_id":"pm-hit-%d","turn_id":"t1","prompt":"Why does ledger-svc require WAL synchronous NORMAL and busy_timeout?"}`, i)
 		st := time.Now()
 		hOut, hErr, hCode := runProjectKN([]byte(q), "", "hook", "claude", "UserPromptSubmit", "--root", repo)
@@ -152,7 +157,7 @@ func TestTier1_V260_ProjectModeColdHookLatencyGate(t *testing.T) {
 		allDurs = append(allDurs, dHit)
 	}
 
-	_, _, _ = runProjectKN(postPayload, "", "hook", "claude", "PostToolUse", "--root", repo)
+	warmUp(t, "PostToolUse", func() { _, _, _ = runProjectKN(postPayload, "", "hook", "claude", "PostToolUse", "--root", repo) })
 	for i := 0; i < 25; i++ {
 		st := time.Now()
 		pOut, _, pCode := runProjectKN(postPayload, "", "hook", "claude", "PostToolUse", "--root", repo)
@@ -164,7 +169,7 @@ func TestTier1_V260_ProjectModeColdHookLatencyGate(t *testing.T) {
 	}
 
 	pwWarm := fmt.Sprintf(`{"session_id":"pm-walk-warm","turn_id":"t1","cwd":%q,"prompt":"Why does ledger-svc require WAL synchronous NORMAL and busy_timeout?"}`, subDir)
-	_, _, _ = runProjectKN([]byte(pwWarm), subDir, "hook", "claude", "UserPromptSubmit")
+	warmUp(t, "parent walk", func() { _, _, _ = runProjectKN([]byte(pwWarm), subDir, "hook", "claude", "UserPromptSubmit") })
 	pmWalkCIRetries := 0
 	for i := 0; i < 25; i++ {
 		q := fmt.Sprintf(`{"session_id":"pm-walk-%d","turn_id":"t1","cwd":%q,"prompt":"Why does ledger-svc require WAL synchronous NORMAL and busy_timeout?"}`, i, subDir)
