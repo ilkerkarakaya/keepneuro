@@ -87,7 +87,7 @@ L1: # Payments
 L3: Refunds above 500 EUR need a second approval.
 ```
 
-Change 500 to 200 in the file and ask again. The answer follows the file.
+A line above the result tells the assistant how to use it. Change 500 to 200 in the file and ask again. The answer follows the file.
 
 ---
 
