@@ -281,7 +281,7 @@ func TestOpenCodeJSONCLosslessCommentPreservationInitAndDeinit(t *testing.T) {
 				t.Fatalf("after Init, expected opencode.jsonc to contain %q, got:\n%s", want, string(afterInit))
 			}
 		}
-		if _, err := Init(context.Background(), repo, InitOpts{Harnesses: []string{"none"}, IDEs: []string{"opencode"}, BinaryPath: "/custom/kn"}); err != nil {
+		if _, err := Init(context.Background(), repo, InitOpts{Harnesses: []string{"none"}, IDEs: []string{"opencode"}, BinaryPath: fakeProgram(t, filepath.Join(base, "custom", "kn"))}); err != nil {
 			t.Fatalf("re-Init opencode.jsonc: %v", err)
 		}
 		afterReinit, _ := os.ReadFile(ocPath)
