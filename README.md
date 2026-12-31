@@ -7,7 +7,7 @@
 **Your AI forgets every session. Your project won't.**
 
 [![CI](https://github.com/ilkerkarakaya/keepneuro/actions/workflows/ci.yml/badge.svg)](https://github.com/ilkerkarakaya/keepneuro/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v2.7.0-f5a623.svg)](https://github.com/ilkerkarakaya/keepneuro/releases/tag/v2.7.0)
+[![Release](https://img.shields.io/badge/release-v2.8.0-f5a623.svg)](https://github.com/ilkerkarakaya/keepneuro/releases/tag/v2.8.0)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950.svg)](LICENSE)
 [![Offline](https://img.shields.io/badge/runtime-100%25_local-3ed6b4.svg)](SECURITY.md)
 
@@ -138,7 +138,7 @@ Codex and Antigravity do not tell hooks whether a command succeeded, so KeepNeur
 
 **Let your assistant install it.** Paste this into the assistant:
 ```text
-Read https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.7.0/install.md and install KeepNeuro (kn) for this repository.
+Read https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.8.0/install.md and install KeepNeuro (kn) for this repository.
 ```
 
 **Claude Code plugin**, as an alternative to `kn install`. It needs `kn` on your `PATH`:

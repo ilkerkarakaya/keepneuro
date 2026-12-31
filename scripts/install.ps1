@@ -7,7 +7,7 @@
 .EXAMPLE
   irm https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/main/scripts/install.ps1 | iex
 .EXAMPLE
-  .\install.ps1 -Version v2.7.0 -NoPath
+  .\install.ps1 -Version v2.8.0 -NoPath
 #>
 [CmdletBinding()]
 param(

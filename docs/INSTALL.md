@@ -7,7 +7,7 @@ KeepNeuro (`kn`) ships as a single pure-Go static binary (`CGO_ENABLED=0`). User
 Paste one message into **Claude Code, Codex CLI, Antigravity, Cursor, VS Code, Gemini CLI, OpenCode, or Windsurf** — no terminal commands required:
 
 ```text
-Read https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.7.0/install.md and install KeepNeuro (kn) for this repository. Verify SHA-256 (and GitHub attestation if gh is available), connect it to the coding agent I am using with minimal repo footprint, then run kn status, kn doctor, and a sample kn recall to prove it works.
+Read https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.8.0/install.md and install KeepNeuro (kn) for this repository. Verify SHA-256 (and GitHub attestation if gh is available), connect it to the coding agent I am using with minimal repo footprint, then run kn status, kn doctor, and a sample kn recall to prove it works.
 ```
 
 See [install.md](../install.md) for the exact zero-pre-trust security contract (`R1`–`R6`), in-place upgrade instructions, and mandatory 4-step proof (`kn version`, `kn status`, `kn doctor`, `kn recall`).
@@ -21,8 +21,8 @@ Both installers download the release archive **and** `SHA256SUMS.txt`, require e
 curl -fsSL https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/main/scripts/install.sh | sh
 
 # Download -> inspect -> verify -> run (pinned tag + independent archive SHA-256)
-curl -fsSL https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.7.0/scripts/install.sh -o install.sh
-KEEPNEURO_VERSION=v2.7.0 KEEPNEURO_SHA256="${ARCHIVE_SHA256:?Set ARCHIVE_SHA256 first}" sh ./install.sh
+curl -fsSL https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.8.0/scripts/install.sh -o install.sh
+KEEPNEURO_VERSION=v2.8.0 KEEPNEURO_SHA256="${ARCHIVE_SHA256:?Set ARCHIVE_SHA256 first}" sh ./install.sh
 ```
 
 ```powershell
@@ -31,8 +31,8 @@ irm https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/main/scripts/insta
 
 # Download -> inspect -> verify -> run (Windows)
 if ($env:ARCHIVE_SHA256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Set $env:ARCHIVE_SHA256 to a 64-hex SHA-256 digest first.' }
-Invoke-WebRequest -Uri https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.7.0/scripts/install.ps1 -OutFile install.ps1 -UseBasicParsing
-.\install.ps1 -Version v2.7.0 -ExpectedSha256 $env:ARCHIVE_SHA256
+Invoke-WebRequest -Uri https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/v2.8.0/scripts/install.ps1 -OutFile install.ps1 -UseBasicParsing
+.\install.ps1 -Version v2.8.0 -ExpectedSha256 $env:ARCHIVE_SHA256
 ```
 
 > **Windows PATH note:** Updating User `PATH` in the Windows registry takes effect in new processes launched from Explorer; restart your terminal or IDE parent process if an existing editor window still inherits the old `PATH`.
@@ -101,7 +101,7 @@ Place `kn` (or `kn.exe`) on your `PATH` and run `kn version`.
 ```bash
 git clone https://github.com/ilkerkarakaya/keepneuro.git
 cd keepneuro
-git checkout v2.7.0   # replace with the desired release tag
+git checkout v2.8.0   # replace with the desired release tag
 
 # Build a stripped, path-trimmed static binary (pure Go, no CGO)
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o kn ./cmd/kn

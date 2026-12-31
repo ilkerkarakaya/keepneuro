@@ -23,7 +23,7 @@ Saved, renamed and deleted files are picked up after about a second.
 
 ## Limits
 
-- The two "What Refers to This" commands need a `kn` that is newer than 2.7.0.
+- The two "What Refers to This" commands need `kn` 2.8.0 or newer.
 - The extension does not work in Restricted Mode or in folders that are not on a disk, because it runs a program on the project's files.
 - A project that you cloned with a `.brain` folder is used only after you set it up on your computer.
 - Changes made outside VS Code are picked up when the window opens again, or with `kn sync` in a terminal.

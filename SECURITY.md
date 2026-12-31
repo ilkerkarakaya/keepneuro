@@ -6,9 +6,9 @@ Only the latest minor release line receives full maintenance; the immediately pr
 
 | Version | Supported |
 | :--- | :---: |
-| `2.7.x` | Yes |
-| `2.6.x` | Security fixes only |
-| `< 2.6` | No — upgrade to latest release |
+| `2.8.x` | Yes |
+| `2.7.x` | Security fixes only |
+| `< 2.7` | No — upgrade to latest release |
 
 ## Reporting a Vulnerability
 

@@ -12,7 +12,7 @@ import (
 // can read it from the program file without running it. Release builds set
 // -ldflags "-X github.com/ilkerkarakaya/keepneuro/internal/schema.versionStamp=keepneuro-release=X.Y.Z;".
 // The linker keeps this default next to that value, hence the second prefix.
-var versionStamp = "keepneuro-source=2.7.0;"
+var versionStamp = "keepneuro-source=2.8.0;"
 
 // AppVersion is the CLI and MCP release version.
 var AppVersion = func() string {
