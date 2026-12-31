@@ -89,6 +89,8 @@ func (l streamLine) follows(p streamLine) bool { return l.page == p.page && l.no
 func place(lines []streamLine, from, to int) string {
 	a, b := lines[from], lines[to-1]
 	switch {
+	case a.page == "" && a.no == b.no:
+		return fmt.Sprintf("L%d", a.no)
 	case a.page == "":
 		return fmt.Sprintf("L%d-L%d", a.no, b.no)
 	case from == 0 || lines[from-1].page != a.page:

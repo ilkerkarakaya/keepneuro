@@ -69,7 +69,7 @@ func readAll(t *testing.T, root, meta string, size int) (texts []string, spent i
 }
 
 var (
-	unitHeadRe = regexp.MustCompile(`^\[L(\d+)-L(\d+)( .*)?\]$`)
+	unitHeadRe = regexp.MustCompile(`^\[L(\d+)(?:-L\d+)?( .*)?\]$`)
 	sharedRe   = regexp.MustCompile(`^\[L(\d+)-L(\d+) same text as (\S+) L(\d+)-L(\d+)\]$`)
 	markDefRe  = regexp.MustCompile(`^(~\d+)= (.*)$`)
 )

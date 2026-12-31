@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -46,6 +47,9 @@ type IngestPlanOpts struct {
 	Assistant string
 	Code      bool // also read source code and configuration files
 	Restart   bool // ignore the progress of earlier runs
+	// Subjects selects a focused run about these subjects, most important
+	// first. Without subjects a run reads the documents completely.
+	Subjects []Subject
 }
 
 // IngestPlan is the preview of a run. It holds no source text.
@@ -64,7 +68,15 @@ type IngestPlan struct {
 	CodeFiles       int            `json:"code_and_config_files_not_included,omitempty"`
 	Skipped         map[string]int `json:"skipped,omitempty"`
 	Folders         map[string]int `json:"tokens_by_folder,omitempty"`
-	Files           []PlannedFile  `json:"-"` // for the local screen only
+	// CompleteTokens is what reading everything would need, in a focused run.
+	CompleteTokens int      `json:"tokens_to_read_everything,omitempty"`
+	Subjects       []string `json:"subjects,omitempty"`
+	UpToDate       []string `json:"subjects_without_changes,omitempty"`
+	NotCovered     []string `json:"subjects_left_out,omitempty"`
+	// Review names subjects that were read before and have new or changed
+	// sources now, with the wiki pages that speak about them.
+	Review []string      `json:"subjects_to_review,omitempty"`
+	Files  []PlannedFile `json:"-"` // for the local screen only
 }
 
 // PlannedFile is one line of the local preview.
@@ -102,24 +114,28 @@ type readProgress struct {
 }
 
 type ingestRun struct {
-	SchemaVersion int                     `json:"schema_version"`
-	ProjectRoot   string                  `json:"project_root"`
-	PlanID        string                  `json:"plan_id"`
-	Assistant     string                  `json:"assistant,omitempty"`
-	Extractor     string                  `json:"extractor"`
-	Approved      string                  `json:"approved_at"`
-	Budget        int                     `json:"budget_tokens"`
-	Spent         int                     `json:"spent_tokens"`
-	Sources       []runSource             `json:"sources"`
-	At            ingestPosition          `json:"at"`
-	Received      int                     `json:"received_packages"`
-	Pending       *pendingPackage         `json:"pending,omitempty"`
-	Blocks        map[string]string       `json:"blocks,omitempty"`   // shared text, see sharedText
-	Progress      map[string]readProgress `json:"progress,omitempty"` // kept across runs
+	SchemaVersion int             `json:"schema_version"`
+	ProjectRoot   string          `json:"project_root"`
+	PlanID        string          `json:"plan_id"`
+	Assistant     string          `json:"assistant,omitempty"`
+	Extractor     string          `json:"extractor"`
+	Approved      string          `json:"approved_at"`
+	Budget        int             `json:"budget_tokens"`
+	Spent         int             `json:"spent_tokens"`
+	Sources       []runSource     `json:"sources"`
+	At            ingestPosition  `json:"at"`
+	Received      int             `json:"received_packages"`
+	Pending       *pendingPackage `json:"pending,omitempty"`
+	Subjects      []runSubject    `json:"subjects,omitempty"` // focused run, At.Source counts them
+	// Known holds what each document said about a subject when an assistant
+	// last received it. A new document with the subject changes it too.
+	Known    map[string]map[string]string `json:"known_subjects,omitempty"`
+	Blocks   map[string]string            `json:"blocks,omitempty"`   // shared text, see sharedText
+	Progress map[string]readProgress      `json:"progress,omitempty"` // kept across runs
 }
 
 func emptyIngestRun(root string) *ingestRun {
-	return &ingestRun{SchemaVersion: schema.SchemaVersion, ProjectRoot: root, Progress: map[string]readProgress{}}
+	return &ingestRun{SchemaVersion: schema.SchemaVersion, ProjectRoot: root, Progress: map[string]readProgress{}, Known: map[string]map[string]string{}}
 }
 
 func loadIngestRun(root, metaDir string) (*ingestRun, error) {
@@ -144,6 +160,9 @@ func loadIngestRun(root, metaDir string) (*ingestRun, error) {
 	}
 	if run.Progress == nil {
 		run.Progress = map[string]readProgress{}
+	}
+	if run.Known == nil {
+		run.Known = map[string]map[string]string{}
 	}
 	if run.Blocks == nil {
 		run.Blocks = map[string]string{}
@@ -235,9 +254,94 @@ func (s IngestSource) readablePages() (all, partial, unreadable int) {
 }
 
 type plannedRun struct {
-	plan    IngestPlan
-	sources []runSource
-	size    int
+	plan     IngestPlan
+	sources  []runSource
+	subjects []runSubject
+	size     int
+}
+
+// focus replaces the plan of a complete reading by packages about subjects.
+func (p *plannedRun) focus(root string, opts IngestPlanOpts, known map[string]map[string]string, bySource map[string][]streamLine) error {
+	p.plan.CompleteTokens = p.plan.EstimatedTokens
+	p.plan.EstimatedTokens, p.plan.Packages, p.plan.Completed, p.plan.Folders = 0, 0, 0, nil
+	for i := range p.plan.Files {
+		p.plan.Files[i].Tokens = 0
+		if strings.HasPrefix(p.plan.Files[i].Note, "continues") || strings.HasPrefix(p.plan.Files[i].Note, "already") {
+			p.plan.Files[i].Note = ""
+		}
+	}
+	lines := make([][]streamLine, len(p.sources))
+	for i := range p.sources {
+		p.sources[i].Start = 0
+		lines[i] = bySource[p.sources[i].Path]
+	}
+	load := func(rs runSource) ([]streamLine, error) { return bySource[rs.Path], nil }
+	total := min(opts.Budget, max(p.plan.CompleteTokens/focusShare, subjectTokens))
+	type due struct {
+		sub    Subject
+		rs     runSubject
+		text   string
+		tokens int
+	}
+	build := func(sub Subject, limit int) (due, error) {
+		rs := focusSubject(sub, p.sources, lines, limit-packageOverhead)
+		text, err := focusText(rs, p.sources, load)
+		return due{sub, rs, text, textTokens(len(text)) + packageOverhead}, err
+	}
+	var all []due
+	for _, sub := range opts.Subjects {
+		d, err := build(sub, subjectTokens)
+		if err != nil {
+			return err
+		}
+		switch {
+		case len(d.rs.Spans) == 0:
+		case !opts.Restart && maps.Equal(known[sub.Name], d.rs.Docs):
+			p.plan.UpToDate = append(p.plan.UpToDate, sub.Name)
+		default:
+			all = append(all, d)
+		}
+	}
+	// All packages shrink together. The least connected subjects are left out
+	// only when the others would become too small to be useful.
+	needs := func(limit int) (sum int) {
+		for _, d := range all {
+			sum += min(d.tokens, limit)
+		}
+		return sum
+	}
+	for len(all) > 1 && needs(minSubjectTokens) > total {
+		last := all[len(all)-1]
+		p.plan.NotCovered = append([]string{last.sub.Name}, p.plan.NotCovered...)
+		all = all[:len(all)-1]
+	}
+	limit := subjectTokens
+	for limit > minPackageSize && needs(limit) > total {
+		limit -= 50
+	}
+	var notes []Note
+	for _, d := range all {
+		if d.tokens > limit {
+			var err error
+			if d, err = build(d.sub, limit); err != nil {
+				return err
+			}
+		}
+		if before := known[d.sub.Name]; before != nil {
+			if notes == nil {
+				var err error
+				if notes, err = ReadNotes(root); err != nil {
+					return err
+				}
+			}
+			p.plan.Review = append(p.plan.Review, reviewLine(d.sub, before, d.rs.Docs, notes))
+		}
+		p.subjects = append(p.subjects, d.rs)
+		p.plan.Subjects = append(p.plan.Subjects, d.sub.Name)
+		p.plan.EstimatedTokens += d.tokens
+		p.plan.Packages++
+	}
+	return nil
 }
 
 // planIngest reads the sources locally and works out what a run would hand out.
@@ -361,8 +465,13 @@ func planIngest(projectRoot, metaDir string, opts IngestPlanOpts) (*plannedRun, 
 			p.plan.Folders[dir] += f.Tokens
 		}
 	}
+	if len(opts.Subjects) > 0 {
+		if err := p.focus(srcs.canonRoot, opts, old.Known, bySource); err != nil {
+			return fail(err)
+		}
+	}
 	p.plan.Budget, p.plan.Assistant = opts.Budget, opts.Assistant
-	id, err := json.Marshal([]any{srcs.canonRoot, schema.AppVersion, opts.Budget, opts.Assistant, opts.Code, opts.Restart, p.sources})
+	id, err := json.Marshal([]any{srcs.canonRoot, schema.AppVersion, opts.Budget, opts.Assistant, opts.Code, opts.Restart, p.sources, p.subjects})
 	if err != nil {
 		return fail(err)
 	}
@@ -407,7 +516,8 @@ func StartIngest(projectRoot, metaDir, planID string, opts IngestPlanOpts) (Inge
 	run := emptyIngestRun(srcs.canonRoot)
 	run.PlanID, run.Assistant, run.Extractor, run.Budget = p.plan.ID, opts.Assistant, schema.AppVersion, p.plan.Budget
 	run.Approved, run.Sources, run.Blocks, run.Progress = time.Now().UTC().Format(time.RFC3339), p.sources, map[string]string{}, old.Progress
-	if opts.Restart {
+	run.Subjects, run.Known = p.subjects, old.Known
+	if opts.Restart && p.subjects == nil {
 		for _, s := range p.sources {
 			delete(run.Progress, s.Path)
 		}
@@ -456,6 +566,13 @@ func NextIngestPackage(projectRoot, metaDir string, received, size int, assistan
 			if received != run.Received {
 				return out, fmt.Errorf("package %d was not handed out", received)
 			}
+		} else if run.Subjects != nil {
+			s := run.Subjects[run.At.Source]
+			run.Known[s.Name] = s.Docs
+			run.At, run.Received, run.Pending = run.Pending.End, received, nil
+			if err := run.save(metaDir); err != nil {
+				return out, err
+			}
 		} else {
 			_, end, added, err := buildPackage(run.Sources, run.Blocks, run.At, run.Pending.Size, load)
 			if err != nil {
@@ -475,6 +592,24 @@ func NextIngestPackage(projectRoot, metaDir string, received, size int, assistan
 		}
 	}
 	out.Budget, out.Spent, out.Number = run.Budget, run.Spent, run.Received+1
+	if run.Subjects != nil {
+		if run.At.Source >= len(run.Subjects) {
+			out.Done = true
+			return out, nil
+		}
+		text, err := focusText(run.Subjects[run.At.Source], run.Sources, load)
+		if err != nil {
+			return out, err
+		}
+		tokens := textTokens(len(text)) + packageOverhead
+		if run.Spent+tokens > run.Budget {
+			return out, ErrIngestBudget
+		}
+		run.Spent += tokens
+		run.Pending = &pendingPackage{Number: out.Number, End: ingestPosition{Source: run.At.Source + 1}, Tokens: tokens}
+		out.Text, out.Tokens, out.Spent = text, tokens, run.Spent
+		return out, run.save(metaDir)
+	}
 	want := size
 	if want <= 0 {
 		want = defaultPackageSize

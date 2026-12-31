@@ -10,6 +10,13 @@ KeepNeuro never calls a model on its own. `kn ingest` hands documents to the ass
 /kn ingest docs/
 ```
 
+In a small folder the assistant reads the documents completely. In a larger project KeepNeuro first selects the lines that matter for each subject from all documents, so the assistant compares sources without reading everything. Subjects are names that several documents share, such as part numbers, and folders. You can also choose them:
+
+```text
+/kn ingest docs/ --topic "thermal, heat sink"     your own subject, with other words for it
+/kn ingest docs/ --deep                           read every document completely
+```
+
 1. You see how many documents there are, how many tokens they need and how many PDF pages cannot be read. No text has been sent at this point.
 2. You agree, choose a smaller folder, or stop.
 3. The assistant reads the documents in packages and writes pages. Finished pages are saved on the way.
@@ -23,10 +30,20 @@ Packages are plain text. Text that was already handed out is replaced by a refer
 
 The limit is 100,000 tokens. Change it with `--budget`.
 
+### Selected lines or everything
+
+A package about a subject takes up to 4,000 tokens, and all packages together at most a fifth of what a complete reading would need. `kn` prefers lines with values, limits and conditions that are not in the package yet, keeps the header row of tables, and lists places where documents give different values for the same label. This is done by rules, without a model, so it can miss things. The assistant can ask `kn recall` for more.
+
+We compared the selection with 16 summary pages that a model had written earlier after reading the same 70 documents. Of the measurements in those pages that occur in the documents, the packages contained 57%. The same number of random lines about the subject contained 27%. Subjects whose name is in another language than the documents did worst, so give `--topic` the words that your documents use. The selection was tuned on this project, and other projects can differ.
+
+After a subject was read, it is offered again only when a document about it is new, changed or removed, also when all older documents stayed the same. The preview then names the wiki pages to review.
+
 ## Commands
 
 ```sh
 kn ingest docs/                      # preview, changes nothing
+kn ingest docs/ --topic "noise"      # preview for your own subject
+kn ingest docs/ --deep               # preview for reading everything
 kn ingest docs/ --start PLAN_ID      # approve exactly this plan
 kn ingest --next                     # first package
 kn ingest --next --received 1        # package 1 arrived, send the next one
@@ -41,7 +58,7 @@ kn ingest --schema                   # format of notes.json
 - **File names.** The list of files is printed only when you run the preview yourself. When an assistant runs it, it gets totals per folder.
 - **Exit code 3** means that a person has to decide: no approved plan, a changed source, or the limit.
 
-`--coverage` keeps four things apart: whether a document can be read, how many of its lines were handed out, how many notes cite it, and whether it is a copy of another file. Handed out does not mean understood.
+`--coverage` keeps these apart: whether a document can be read, for how many subjects lines were selected from it, how much of it was handed out completely, how many notes cite it, and whether it is a copy of another file. Handed out does not mean understood.
 
 `--prepare` is the older way to get one JSON package without a run. It does not continue inside a document. Check `truncated` in its output.
 

@@ -13,10 +13,13 @@ import (
 
 	"github.com/ilkerkarakaya/keepneuro/internal/adapter"
 	"github.com/ilkerkarakaya/keepneuro/internal/consistency"
+	"github.com/ilkerkarakaya/keepneuro/internal/index"
+	"github.com/ilkerkarakaya/keepneuro/internal/projectmap"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
-const ingestUsage = `usage: kn ingest [path...] [--budget N] [--code] [--restart] [--json]   preview, reads no text out
+const ingestUsage = `usage: kn ingest [path...] [--topic WORDS] [--budget N] [--json]          preview of reading by subject
+       kn ingest [path...] --deep [--code] [--restart] [--budget N]     preview of reading everything
        kn ingest [path...] --start PLAN_ID [same options]               approve the previewed plan
        kn ingest --next [--received N] [--max-tokens N]                 hand out the next package
        kn ingest [path...] --coverage [--json]                          show what was read and cited
@@ -32,6 +35,12 @@ func runIngest(ctx context.Context, rest []string, stdout, stderr io.Writer) int
 	next := fs.Bool("next", false, "print the next package of the approved run")
 	received := fs.Int("received", 0, "number of the package that arrived completely, with --next")
 	coverage := fs.Bool("coverage", false, "show what was read, cited or unreadable")
+	deep := fs.Bool("deep", false, "read every document completely instead of selected lines by subject")
+	var topics []string
+	fs.Func("topic", "add a subject. Separate other words for it with commas. Can be repeated", func(v string) error {
+		topics = append(topics, v)
+		return nil
+	})
 	code := fs.Bool("code", false, "also read source code and configuration files")
 	restart := fs.Bool("restart", false, "read everything again instead of continuing")
 	assistant := fs.String("assistant", adapter.ActiveAssistant(), "assistant that receives the text")
@@ -50,7 +59,7 @@ func runIngest(ctx context.Context, rest []string, stdout, stderr io.Writer) int
 		replace = value
 		return nil
 	})
-	if !parseArgs(fs, rest, "prepare", "schema", "next", "coverage", "code", "restart", "json") {
+	if !parseArgs(fs, rest, "prepare", "schema", "next", "coverage", "code", "deep", "restart", "json") {
 		return 2
 	}
 	set := map[string]bool{}
@@ -89,7 +98,7 @@ func runIngest(ctx context.Context, rest []string, stdout, stderr io.Writer) int
 	}
 	targets := fs.Args()
 	if *next {
-		if len(targets) > 0 || set["budget"] || set["code"] || set["restart"] {
+		if len(targets) > 0 || set["budget"] || set["code"] || set["deep"] || set["topic"] || set["restart"] {
 			return usageError("--next continues the approved plan. Preview again to change its paths or limit")
 		}
 	} else if len(targets) == 0 {
@@ -120,6 +129,14 @@ func runIngest(ctx context.Context, rest []string, stdout, stderr io.Writer) int
 		return 0
 	}
 	opts := consistency.IngestPlanOpts{Targets: targets, Budget: *budget, Assistant: *assistant, Code: *code, Restart: *restart}
+	if *deep && len(topics) > 0 {
+		return usageError("--topic selects lines and --deep reads everything. Use one of them")
+	}
+	if !*deep && !*code {
+		if opts.Subjects, err = ingestSubjects(ctx, ps, opts, topics); err != nil {
+			return fail(stderr, sub, err)
+		}
+	}
 	if set["start"] {
 		plan, err := consistency.StartIngest(ps.ProjectRoot, ps.MetaDir, *start, opts)
 		if errors.Is(err, consistency.ErrIngestPlanChanged) {
@@ -142,17 +159,67 @@ func runIngest(ctx context.Context, rest []string, stdout, stderr io.Writer) int
 	if *asJSON {
 		return emitJSON(stdout, stderr, plan)
 	}
-	printIngestPlan(stdout, plan, startCommand(targets, set, opts, plan.ID), adapter.ActiveAssistant() == "")
+	printIngestPlan(stdout, plan, startCommand(targets, set, opts, topics, plan.ID), adapter.ActiveAssistant() == "")
 	return 0
 }
 
-func startCommand(targets []string, set map[string]bool, o consistency.IngestPlanOpts, id string) string {
+// completeBelow is the size up to which selecting lines saves nothing.
+const completeBelow = 20_000
+
+// ingestSubjects chooses the subjects of a focused run. It returns none when
+// the documents are few enough to be read completely.
+func ingestSubjects(ctx context.Context, ps workspace.ProjectState, opts consistency.IngestPlanOpts, topics []string) ([]consistency.Subject, error) {
+	var out []consistency.Subject
+	for _, t := range topics {
+		s := consistency.Subject{}
+		for _, w := range strings.Split(t, ",") {
+			if w = strings.TrimSpace(w); w != "" {
+				s.Terms = append(s.Terms, w)
+			}
+		}
+		if len(s.Terms) > 0 {
+			s.Name = s.Terms[0]
+			out = append(out, s)
+		}
+	}
+	if len(out) > 0 {
+		return out, nil
+	}
+	opts.Restart = true // the size of all documents, whatever was read before
+	if whole, err := consistency.PreviewIngest(ps.ProjectRoot, ps.MetaDir, opts); err != nil || whole.EstimatedTokens < completeBelow {
+		return nil, err
+	}
+	st, err := index.Open(ps.StateDir, ps.ProjectRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+	if _, err := st.Sync(ctx, ps.ProjectRoot, false); err != nil {
+		return nil, err
+	}
+	g, err := projectmap.Build(ctx, st)
+	if err != nil {
+		return nil, err
+	}
+	return g.Subjects(), nil
+}
+
+func startCommand(targets []string, set map[string]bool, o consistency.IngestPlanOpts, topics []string, id string) string {
+	quote := func(s string) string {
+		if strings.ContainsAny(s, " \t'\"&;()$`,") {
+			return `"` + s + `"`
+		}
+		return s
+	}
 	cmd := "kn ingest"
 	for _, t := range targets {
-		if strings.ContainsAny(t, " \t'\"&;()$`") {
-			t = `"` + t + `"`
-		}
-		cmd += " " + t
+		cmd += " " + quote(t)
+	}
+	for _, t := range topics {
+		cmd += " --topic " + quote(t)
+	}
+	if set["deep"] {
+		cmd += " --deep"
 	}
 	if set["budget"] {
 		cmd += fmt.Sprintf(" --budget %d", o.Budget)
@@ -209,10 +276,27 @@ func printIngestPlan(w io.Writer, p consistency.IngestPlan, approve string, show
 		fmt.Fprintf(w, "Skipped: %s\n", strings.Join(keys, ", "))
 	}
 	if p.Packages == 0 {
+		if p.CompleteTokens > 0 {
+			fmt.Fprintf(w, "Nothing new for %d subjects. --restart hands them out again, and --deep reads everything: about %d tokens\n", len(p.UpToDate), p.CompleteTokens)
+			return
+		}
 		fmt.Fprintln(w, "Nothing to read. --restart reads everything again.")
 		return
 	}
 	fmt.Fprintf(w, "Goes to %s: about %d tokens in %d packages\n", who, p.EstimatedTokens, p.Packages)
+	if p.CompleteTokens > 0 {
+		fmt.Fprintf(w, "One package holds selected lines about one subject: %s\n", strings.Join(p.Subjects, ", "))
+		for _, r := range p.Review {
+			fmt.Fprintf(w, "Due again: %s\n", r)
+		}
+		if len(p.UpToDate) > 0 {
+			fmt.Fprintf(w, "No new or changed sources: %s\n", strings.Join(p.UpToDate, ", "))
+		}
+		if len(p.NotCovered) > 0 {
+			fmt.Fprintf(w, "Left out by the limit: %s\n", strings.Join(p.NotCovered, ", "))
+		}
+		fmt.Fprintf(w, "Reading everything instead (--deep): about %d tokens\n", p.CompleteTokens)
+	}
 	if len(p.Folders) > 1 {
 		dirs := slices.Collect(maps.Keys(p.Folders))
 		slices.SortFunc(dirs, func(a, b string) int {
@@ -263,6 +347,9 @@ func nextIngest(ps workspace.ProjectState, received, size int, assistant string,
 func printCoverage(w io.Writer, r consistency.CoverageReport) {
 	for _, s := range r.Sources {
 		state := fmt.Sprintf("%d of %d lines handed out, cited by %d note(s)", s.ReceivedLines, s.Lines, s.CitingNotes)
+		if s.Subjects > 0 {
+			state = fmt.Sprintf("selected lines for %d subject(s), ", s.Subjects) + state
+		}
 		if s.Problem != "" {
 			state = s.Problem
 		}

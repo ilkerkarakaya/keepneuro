@@ -77,6 +77,7 @@ type SourceCoverage struct {
 	UnreadablePages int    `json:"pages_without_readable_text,omitempty"`
 	Lines           int    `json:"lines"`
 	ReceivedLines   int    `json:"lines_received_by_assistant"`
+	Subjects        int    `json:"subjects_with_selected_lines"`
 	CitingNotes     int    `json:"citing_notes"`
 	CitedPlaces     int    `json:"cited_places"`
 	SameAs          string `json:"identical_copy_of,omitempty"`
@@ -127,9 +128,15 @@ func IngestCoverage(projectRoot, metaDir string, targets []string) (CoverageRepo
 			files = append(files, c)
 		}
 	}
+	selected := map[string]int{}
+	for _, docs := range run.Known {
+		for d := range docs {
+			selected[d]++
+		}
+	}
 	first := map[string]string{}
 	for i, l := range srcs.loadAll(files) {
-		c := SourceCoverage{Path: files[i], Kind: l.src.Kind, Lines: len(l.src.stream()), CitingNotes: len(citing[files[i]]), CitedPlaces: len(places[files[i]])}
+		c := SourceCoverage{Path: files[i], Kind: l.src.Kind, Lines: len(l.src.stream()), Subjects: selected[files[i]], CitingNotes: len(citing[files[i]]), CitedPlaces: len(places[files[i]])}
 		c.Pages, c.PartialPages, c.UnreadablePages = l.src.readablePages()
 		if l.reason != "" {
 			c.Problem = map[string]string{"empty": "no readable text", "unreadable": "cannot be read", "oversized": "too large"}[l.reason]
@@ -151,7 +158,7 @@ func IngestCoverage(projectRoot, metaDir string, targets []string) (CoverageRepo
 				c.Next = "covered by its copy"
 			case c.ReceivedLines > 0 && c.ReceivedLines < c.Lines:
 				c.Next = "kn ingest continues it"
-			case c.ReceivedLines == 0 && c.CitingNotes == 0:
+			case c.ReceivedLines == 0 && c.Subjects == 0 && c.CitingNotes == 0:
 				c.Next = "not read yet"
 			}
 			if c.ReceivedLines == c.Lines {
