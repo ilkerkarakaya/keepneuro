@@ -153,6 +153,8 @@ kn init --harness none --ide vscode     # also: cursor, gemini, opencode, windsu
 ```
 For Windsurf, copy the printed entry into its user settings.
 
+**VS Code extension.** It adds search and "What Refers to This" to the editor and offers the search tool to Copilot. It is not in the Marketplace yet. See [how to build and install it](docs/ADAPTERS.md#vs-code-extension).
+
 **Keep KeepNeuro out of `git status`:**
 ```sh
 kn init --local

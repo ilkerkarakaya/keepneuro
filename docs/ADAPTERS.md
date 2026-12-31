@@ -174,6 +174,16 @@ Run `kn init --ide cursor,vscode,gemini,opencode,windsurf` (or `--ide all` for p
 }
 ```
 
+### VS Code Extension
+
+`editors/vscode` holds an extension that offers the same `kn mcp` server to Copilot without a `.vscode/mcp.json`, and adds search and "What Refers to This" to the editor. A project that already names KeepNeuro in `.vscode/mcp.json` keeps that entry and gets no second one. The extension is not in the Marketplace yet. To build and install it from the source:
+
+```bash
+cd editors/vscode
+npx @vscode/vsce package
+code --install-extension keepneuro-0.1.0.vsix
+```
+
 ### Optional `AGENTS.md` Bridge (`<= 40` Tokens)
 
 For harnesses without native hooks, pass `--agents-bridge` to `kn init` to append a fenced pointer block to `AGENTS.md`:

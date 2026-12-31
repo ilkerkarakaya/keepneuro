@@ -24,6 +24,7 @@ KeepNeuro (`kn`) is a single static Go binary (`CGO_ENABLED=0`) providing verifi
 - `internal/security/` — path traversal / symlink guards (`SafeJoin`), secret & prompt-injection sanitizer
 - `internal/telemetry/` — zero-content `usage.sqlite3`, abstention reason counters, `kn doctor`
 - `internal/workspace/` — canonical root resolution, trust & ownership ledgers, nested `.gitignore` matcher
+- `editors/vscode/` — VS Code extension in plain JavaScript without dependencies; it runs the installed `kn`
 - `tests/tier1/` — 9 deterministic compiled-binary release-gate tests (27 init/retrieval checks including 19 direct positive recall cases, 300 negative prompts + 15 compiled-hook checks, token budget/dedup, staleness/ignore, `kn check` precision, privacy/security, fresh-process hook latency in both `external` and real `project` `.brain/.local/` modes, and 2,000-file scale)
 - `tests/upgrade/` — release gate that builds every release tag, sets up projects with it and upgrades them to the current source
 - `tests/canary/` — opt-in live harness visibility tests (`KEEPNEURO_RUN_CANARY=1`)

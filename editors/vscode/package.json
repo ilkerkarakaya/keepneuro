@@ -1,0 +1,67 @@
+{
+  "name": "keepneuro",
+  "displayName": "KeepNeuro",
+  "description": "Search your project's documents, notes and code from VS Code, and let Copilot look things up with file and line.",
+  "version": "0.1.0",
+  "publisher": "ilkerkarakaya",
+  "license": "MIT",
+  "icon": "icon.png",
+  "homepage": "https://github.com/ilkerkarakaya/keepneuro",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ilkerkarakaya/keepneuro.git",
+    "directory": "editors/vscode"
+  },
+  "bugs": { "url": "https://github.com/ilkerkarakaya/keepneuro/issues" },
+  "engines": { "vscode": "^1.101.0" },
+  "categories": ["AI", "Other"],
+  "keywords": ["memory", "mcp", "copilot", "search", "documentation"],
+  "main": "./extension.js",
+  "extensionKind": ["workspace"],
+  "activationEvents": ["workspaceContains:.brain"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "KeepNeuro runs the kn program on the files of the project."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "KeepNeuro reads the project from disk."
+    }
+  },
+  "contributes": {
+    "commands": [
+      { "command": "keepneuro.setUp", "category": "KeepNeuro", "title": "Set Up This Project" },
+      { "command": "keepneuro.search", "category": "KeepNeuro", "title": "Search Project", "icon": "$(search)" },
+      { "command": "keepneuro.explain", "category": "KeepNeuro", "title": "What Refers to This" },
+      { "command": "keepneuro.explainFile", "category": "KeepNeuro", "title": "What Refers to This File" }
+    ],
+    "menus": {
+      "editor/context": [
+        { "command": "keepneuro.explain", "when": "keepneuro.ready && resourceScheme == file", "group": "navigation@100" }
+      ],
+      "explorer/context": [
+        { "command": "keepneuro.explainFile", "when": "keepneuro.ready && resourceScheme == file && !explorerResourceIsFolder", "group": "navigation@100" }
+      ]
+    },
+    "configuration": {
+      "title": "KeepNeuro",
+      "properties": {
+        "keepneuro.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Full path of the `kn` program. Leave empty to look on `PATH` and in the usual install folder."
+        }
+      }
+    },
+    "mcpServerDefinitionProviders": [
+      { "id": "keepneuro", "label": "KeepNeuro" }
+    ]
+  },
+  "scripts": {
+    "test": "node --test test/lib.test.js",
+    "test:vscode": "node test/run.js",
+    "package": "npx --yes @vscode/vsce package"
+  }
+}

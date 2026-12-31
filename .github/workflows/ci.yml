@@ -42,6 +42,9 @@ jobs:
       - name: Unit, Integration, Notices, SBOM & Installer Tests
         run: go test -count=1 ./cmd/... ./internal/... ./scripts/...
 
+      - name: VS Code Extension Tests (Without VS Code)
+        run: node --test editors/vscode/test/lib.test.js
+
       - name: Tier 1 Acceptance Tests (Serial)
         run: go test -count=1 -p 1 ./tests/tier1/... -v
 

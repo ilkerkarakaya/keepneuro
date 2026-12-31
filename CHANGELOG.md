@@ -13,6 +13,7 @@ All notable changes to KeepNeuro are documented in this file.
 - `kn map explain NAME` shows what refers to a document, note, part name, code file or function. `kn map path A B` shows how two of them connect. Connections that files state themselves are kept apart from names that only occur in both texts.
 - `kn obsidian` writes a card for each connected document, shared name and code folder to `.brain/_kn_map/`. It uses no model. The cards are not searched, are not sent to an assistant on their own and stay out of Git.
 - `kn check` compares the excerpts of wiki pages with their sources again. It also reports measurements that no cited excerpt states, and damage limits that a page presents without saying so.
+- A VS Code extension in `editors/vscode`: set up a project, search it and open the answer at its line, see what refers to a word or file, and offer the search to Copilot. It keeps the index up to date when files are saved. It is not in the Marketplace yet.
 - A release gate builds every released version, sets up projects with it and upgrades them to the current source.
 
 ### Fixed

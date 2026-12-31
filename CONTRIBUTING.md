@@ -23,6 +23,8 @@ go test -race -count=1 ./cmd/... ./internal/... ./scripts/...
 go test -race -count=1 -p 1 -v ./tests/tier1/...
 ```
 
+For the VS Code extension, run `npm test` in `editors/vscode`. `npm run test:vscode` runs it inside an installed VS Code with its own profile. Set `VSCODE_BIN` and `KN_BIN` to the full paths of the two programs first.
+
 ## Pull Request Checklist
 
 - Keep changes minimal and scoped; remove dead code rather than layering flags.
