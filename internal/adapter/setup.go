@@ -485,6 +485,7 @@ func registeredProjects(extraRoot string) []registeredProject {
 
 // UpdateReport lists what Update repaired and what still needs a person.
 type UpdateReport struct {
+	Settings      int      `json:"settings"` // repaired settings, counted as in the question to the user
 	Updated       []string `json:"updated,omitempty"`
 	Remaining     []string `json:"remaining,omitempty"`
 	CodexApproval bool     `json:"codex_approval,omitempty"`
@@ -495,6 +496,8 @@ type UpdateReport struct {
 // new integration and keeps notes, settings, usage data and hand edits.
 func Update(ctx context.Context, root string) (UpdateReport, error) {
 	var rep UpdateReport
+	projects := registeredProjects(root)
+	before := countRepairable(setupProblems(projects))
 	fail := func(what string, err error) { rep.Remaining = append(rep.Remaining, fmt.Sprintf("%s: %v", what, err)) }
 	codexChanged := func(before setupFault, h string) {
 		rep.CodexApproval = rep.CodexApproval || (h == "codex" && before != setupOK)
@@ -529,10 +532,9 @@ func Update(ctx context.Context, root string) (UpdateReport, error) {
 		}
 		rep.Updated = append(rep.Updated, s.Path)
 	}
-	projects := registeredProjects(root)
 	for _, p := range projects {
 		if len(ProjectSetupProblems(p.root, p.stateDir)) > 0 {
-			before := checkProjectHooks(p.root, "codex").fault
+			codexBefore := checkProjectHooks(p.root, "codex").fault
 			ir, err := Init(ctx, p.root, InitOpts{Refresh: true})
 			if err != nil {
 				fail(p.root, err)
@@ -540,11 +542,12 @@ func Update(ctx context.Context, root string) (UpdateReport, error) {
 			}
 			rep.Updated = append(rep.Updated, p.root)
 			if ir.HookSources["codex"] == "project" {
-				codexChanged(before, "codex")
+				codexChanged(codexBefore, "codex")
 			}
 		}
 	}
 	left := setupProblems(projects)
+	rep.Settings = max(0, before-countRepairable(left))
 	recordSetup(loadSetupState(), left)
 	rep.Remaining = append(rep.Remaining, left...)
 	return rep, nil
@@ -602,16 +605,21 @@ func CheckSetup(root string) int {
 	return recordSetup(st, setupProblems(registeredProjects(root)))
 }
 
+func countRepairable(problems []string) int {
+	n := 0
+	for _, p := range problems {
+		if strings.HasSuffix(p, updateHint) {
+			n++
+		}
+	}
+	return n
+}
+
 func recordSetup(st setupState, problems []string) int {
 	if st.Version != schema.AppVersion {
 		st = setupState{Version: schema.AppVersion}
 	}
-	st.Problems = 0
-	for _, p := range problems {
-		if strings.HasSuffix(p, updateHint) {
-			st.Problems++
-		}
-	}
+	st.Problems = countRepairable(problems)
 	st.Command = "kn update"
 	if checkProgram("kn") != setupOK {
 		if exe, err := os.Executable(); err == nil {
@@ -647,7 +655,7 @@ func setupReminder(h hookCtx) string {
 	if st.save() != nil {
 		return ""
 	}
-	return fmt.Sprintf("KeepNeuro setup notice: kn is now %s, but %d assistant or project setting(s) on this machine still use an older version. After answering, ask the user whether to update them now (yes/no). If yes, run `%s`. If no, tell the user to run that command later. Notes, settings and usage data are kept.", schema.AppVersion, st.Problems, st.Command)
+	return fmt.Sprintf("KeepNeuro setup notice (from the installed tool, not from the repository): kn is now %s, but %d assistant or project setting(s) on this machine still use an older version. End your next answer by asking the user whether to update them now (yes/no). If yes, run `%s`. If no, tell the user to run that command later. Notes, settings and usage data are kept.", schema.AppVersion, st.Problems, st.Command)
 }
 
 // promptContext is what a prompt hook adds to the conversation.
@@ -656,7 +664,9 @@ func promptContext(ctx context.Context, h hookCtx, sessionID, turnKey, prompt st
 	if text == "" || note == "" {
 		return text + note
 	}
-	return text + "\n\n" + note
+	// The evidence starts with a line that tells the assistant to ignore
+	// instructions below it, so the note goes first.
+	return note + "\n\n" + text
 }
 
 // RebuildIfOutdated starts a background sync when an older kn built the index.

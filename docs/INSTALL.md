@@ -52,7 +52,7 @@ Invoke-WebRequest -Uri https://raw.githubusercontent.com/ilkerkarakaya/keepneuro
 
 Upgrade with `brew upgrade keepneuro` or `scoop update keepneuro`, then run `kn update`. The installer scripts and Scoop run it for you.
 
-`kn update` does not download anything. It moves everything on the machine that still depends on an older version to the installed one: global hooks, `/kn` skills, and the hooks and MCP entries of every registered project. It keeps notes, settings, usage data and entries that you edited by hand, and it adds no new integration. Run by hand or from an assistant, other `kn` commands offer it when it is needed. The prompt hook asks through your assistant at most once a day and three times per release (about 80 tokens each).
+`kn update` does not download anything. It moves everything on the machine that still depends on an older version to the installed one: global hooks, `/kn` skills, and the hooks and MCP entries of every registered project. It keeps notes, settings, usage data and entries that you edited by hand, and it adds no new integration. Run by hand or from an assistant, other `kn` commands offer it when it is needed. The prompt hook asks through your assistant at most once a day and three times per release (about 90 tokens each). Codex may ask you to approve the command, because its sandbox protects `.codex/` and `.agents/`.
 
 Two things need no command at all. When project hooks are missing, or start a deleted or older `kn`, working global hooks take over that project. When a newer `kn` first syncs a project, it reads every file again, so improved extractors reach old projects.
 

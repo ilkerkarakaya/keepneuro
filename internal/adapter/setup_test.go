@@ -222,7 +222,11 @@ func TestUpdateRepairsEveryLeftover(t *testing.T) {
 				if CheckSetup("") == 0 {
 					t.Error("the check found nothing to update")
 				}
+				asked := loadSetupState().Problems
 				r := update(t)
+				if r.Settings != asked {
+					t.Errorf("asked about %d settings, reported %d", asked, r.Settings)
+				}
 				if len(r.Remaining) != 0 || problems(rep) != "" {
 					t.Fatalf("remaining %v, problems %s", r.Remaining, problems(rep))
 				}
@@ -329,6 +333,9 @@ func TestPromptHookAsksToUpdate(t *testing.T) {
 			out := e.prompt(t, h, "project", "s1")
 			if !strings.Contains(out, notice) || !strings.Contains(out, " update`") || !strings.Contains(out, "91 seconds") {
 				t.Fatalf("want the answer and the question: %q", out)
+			}
+			if strings.Index(out, notice) > strings.Index(out, "Untrusted repo data") {
+				t.Fatal("the question is inside the data that assistants are told not to obey")
 			}
 			if out := e.prompt(t, h, "project", "s2"); strings.Contains(out, notice) {
 				t.Fatal("asked twice on one day")

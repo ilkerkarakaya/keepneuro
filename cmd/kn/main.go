@@ -826,9 +826,9 @@ func runUpdate(ctx context.Context, root string, asJSON bool, stdout, stderr io.
 	}
 	switch {
 	case len(rep.Remaining) > 0:
-		fmt.Fprintf(stdout, "kn %s: %d updated, %d need your attention\n", appVersion(), len(rep.Updated), len(rep.Remaining))
+		fmt.Fprintf(stdout, "kn %s: %d setting(s) updated, %d need your attention\n", appVersion(), rep.Settings, len(rep.Remaining))
 	case len(rep.Updated) > 0:
-		fmt.Fprintf(stdout, "kn %s: %d updated, all assistants and projects use this version\n", appVersion(), len(rep.Updated))
+		fmt.Fprintf(stdout, "kn %s: %d setting(s) updated, all assistants and projects use this version\n", appVersion(), rep.Settings)
 	default:
 		fmt.Fprintf(stdout, "kn %s: all assistants and projects already use this version\n", appVersion())
 	}
