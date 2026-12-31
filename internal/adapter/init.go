@@ -49,7 +49,7 @@ var (
 		"index.sqlite3", "index.sqlite3-wal", "index.sqlite3-shm",
 		"usage.sqlite3", "usage.sqlite3-wal", "usage.sqlite3-shm",
 		"trust.json", "ownership.json", hookSourcesFile, PendingEventsFile, "auto-journal.json",
-		"ingest-tx.json", "ingest-backups",
+		"ingest-tx.json", "ingest-backups", consistency.IngestRunFile,
 	}
 )
 
@@ -2246,6 +2246,11 @@ func cleanOwnedJSONCFile(stateDir, abs string, entry workspace.OwnershipEntry, a
 	}
 	return "restore", nil
 }
+
+// ActiveAssistant names the assistant that runs this command, or "" when a
+// person seems to run it. Editor variables do not count, because the editor's
+// own terminal has them too.
+func ActiveAssistant() string { return detectActiveSessionHarness() }
 
 // detectActiveSessionHarness inspects standard runtime environment variables to identify
 // the active hook-capable coding agent invoking `kn init`. Checks inner CLIs first so

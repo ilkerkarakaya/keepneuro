@@ -1,0 +1,291 @@
+package consistency
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
+)
+
+func ingestFixture(t *testing.T, files map[string]string) (root, meta string) {
+	t.Helper()
+	root, meta = testutil.TempDir(t), testutil.TempDir(t)
+	for rel, text := range files {
+		writeSource(t, root, rel, text)
+	}
+	return root, meta
+}
+
+func writeSource(t *testing.T, root, rel, text string) {
+	t.Helper()
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func approve(t *testing.T, root, meta string, o IngestPlanOpts) IngestPlan {
+	t.Helper()
+	if o.Targets == nil {
+		o.Targets = []string{"."}
+	}
+	p, err := PreviewIngest(root, meta, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err = StartIngest(root, meta, p.ID, o); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// readAll takes every package of a run and returns their texts.
+func readAll(t *testing.T, root, meta string, size int) (texts []string, spent int) {
+	t.Helper()
+	for received := 0; received < 500; received++ {
+		p, err := NextIngestPackage(root, meta, received, size, "")
+		if err != nil {
+			t.Fatalf("package %d: %v", received+1, err)
+		}
+		if p.Done {
+			return texts, p.Spent
+		}
+		if p.Tokens > size+packageOverhead || p.Number != received+1 {
+			t.Fatalf("package %d has %d tokens, limit %d", p.Number, p.Tokens, size)
+		}
+		texts = append(texts, p.Text)
+	}
+	t.Fatal("the run never ends")
+	return nil, 0
+}
+
+var (
+	unitHeadRe = regexp.MustCompile(`^\[L(\d+)-L(\d+)( .*)?\]$`)
+	sharedRe   = regexp.MustCompile(`^\[L(\d+)-L(\d+) same text as (\S+) L(\d+)-L(\d+)\]$`)
+	markDefRe  = regexp.MustCompile(`^(~\d+)= (.*)$`)
+)
+
+// restore rebuilds "path|line" to text from packages, the way a reader would.
+func restore(t *testing.T, texts []string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, text := range texts {
+		var file string
+		line, marks := 0, map[string]string{}
+		for _, l := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+			if rest, ok := strings.CutPrefix(l, "== "); ok {
+				file, _, _ = strings.Cut(rest, " sha256:")
+				line, marks = 0, map[string]string{}
+				continue
+			}
+			if from, ok := strings.CutPrefix(l, "[identical copy of "); ok {
+				for k, v := range out {
+					if p, n, _ := strings.Cut(k, "|"); p == strings.TrimSuffix(from, "]") {
+						out[file+"|"+n] = v
+					}
+				}
+				continue
+			}
+			if m := sharedRe.FindStringSubmatch(l); m != nil {
+				a, _ := strconv.Atoi(m[1])
+				b, _ := strconv.Atoi(m[2])
+				first, _ := strconv.Atoi(m[4])
+				for i := a; i <= b; i++ {
+					out[fmt.Sprintf("%s|%d", file, i)] = out[fmt.Sprintf("%s|%d", m[3], first+i-a)]
+				}
+				continue
+			}
+			if m := unitHeadRe.FindStringSubmatch(l); m != nil {
+				line, _ = strconv.Atoi(m[1])
+				continue
+			}
+			if m := markDefRe.FindStringSubmatch(l); m != nil {
+				marks[m[1]], l = m[2], m[2]
+			} else if v, ok := marks[l]; ok {
+				l = v
+			} else if strings.HasPrefix(l, "~~") || strings.HasPrefix(l, "~[") {
+				l = l[1:]
+			}
+			out[fmt.Sprintf("%s|%d", file, line)] = l
+			line++
+		}
+	}
+	return out
+}
+
+func longManual(rows int) string {
+	var b strings.Builder
+	b.WriteString("# Long manual\n")
+	for i := range rows {
+		if i%25 == 0 {
+			b.WriteString("ACME confidential page header\n")
+		}
+		fmt.Fprintf(&b, "Row %d: clean the enclosure before use, limit %d.%d V\n", i, i%60, i%10)
+	}
+	return b.String() + "ZirconLastParMarker\n"
+}
+
+func TestIngestRunHandsOutEveryLine(t *testing.T) {
+	shared := "# Shared\n" + strings.Repeat("The same supply note appears in two manuals and is long.\n", 1) + strings.Join([]string{"Input 5 to 60 V", "Output 3.3 V", "Load 500 mA", "Ripple 20 mV", "Frequency 400 kHz", "Temperature -40 to 125 °C"}, "\n") + "\n"
+	files := map[string]string{
+		"docs/a-long.md": longManual(1300), "docs/b.md": shared, "docs/c.md": "# Intro\nOther words first.\n\n" + shared,
+		"docs/copy.md": longManual(1300), "docs/tilde.md": "# T\n~1\n~approx 5 V\n[L1-L2]\nx ─────────\n", "main.go": "package main\n",
+	}
+	root, meta := ingestFixture(t, files)
+	plan := approve(t, root, meta, IngestPlanOpts{})
+	if plan.Documents != 5 || plan.Duplicates != 1 || plan.CodeFiles != 1 {
+		t.Fatalf("plan: %+v", plan)
+	}
+	texts, spent := readAll(t, root, meta, 3000)
+	joined := strings.Join(texts, "")
+	if !strings.Contains(joined, "ZirconLastParMarker") || strings.Contains(joined, "package main") {
+		t.Fatal("the end of the long document is missing, or code was included")
+	}
+	if n := strings.Count(joined, "ACME confidential page header"); n > len(texts) {
+		t.Errorf("the repeated header was printed %d times in %d packages", n, len(texts))
+	}
+	got := restore(t, texts)
+	for rel, text := range files {
+		if rel == "main.go" {
+			continue
+		}
+		for i, want := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+			if v := got[fmt.Sprintf("%s|%d", rel, i+1)]; v != squeeze(want) {
+				t.Fatalf("%s line %d: %q, want %q", rel, i+1, v, want)
+			}
+		}
+	}
+	// The preview used larger packages, so it can only be a little lower.
+	if spent < plan.EstimatedTokens || float64(spent) > float64(plan.EstimatedTokens)*1.15 {
+		t.Errorf("estimated %d, handed out %d", plan.EstimatedTokens, spent)
+	}
+	cov, err := IngestCoverage(root, meta, []string{"."})
+	if err != nil || cov.Documents != 5 || cov.FullyReceived != 4 {
+		t.Errorf("coverage: %+v %v", cov, err)
+	}
+	// A second preview has nothing left, until one file changes.
+	if p, _ := PreviewIngest(root, meta, IngestPlanOpts{Targets: []string{"."}}); p.Packages != 0 {
+		t.Errorf("second preview: %+v", p)
+	}
+	writeSource(t, root, "docs/b.md", shared+"New line 7 V\n")
+	if p, _ := PreviewIngest(root, meta, IngestPlanOpts{Targets: []string{"."}}); p.EstimatedTokens == 0 || p.EstimatedTokens > 500 || p.Completed != 4 {
+		t.Errorf("preview after one change: %+v", p)
+	}
+	if p, _ := PreviewIngest(root, meta, IngestPlanOpts{Targets: []string{"."}, Restart: true}); p.EstimatedTokens < plan.EstimatedTokens {
+		t.Errorf("restart: %+v", p)
+	}
+}
+
+func TestIngestRunNeedsApprovalAndStopsAtLimit(t *testing.T) {
+	root, meta := ingestFixture(t, map[string]string{"a.md": longManual(1300)})
+	if _, err := NextIngestPackage(root, meta, 0, 0, ""); !errors.Is(err, ErrNoIngestRun) {
+		t.Fatalf("a package without approval: %v", err)
+	}
+	o := IngestPlanOpts{Targets: []string{"."}, Budget: 9000, Assistant: "claude"}
+	p, err := PreviewIngest(root, meta, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wider := o
+	wider.Budget = 90000
+	if _, err := StartIngest(root, meta, p.ID, wider); !errors.Is(err, ErrIngestPlanChanged) {
+		t.Fatalf("the id also approved a larger limit: %v", err)
+	}
+	if _, err := StartIngest(root, meta, p.ID, o); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NextIngestPackage(root, meta, 0, 0, "codex"); !errors.Is(err, ErrIngestAssistant) {
+		t.Fatalf("another assistant: %v", err)
+	}
+	total, received := 0, 0
+	for ; ; received++ {
+		pkg, err := NextIngestPackage(root, meta, received, 2500, "claude")
+		if errors.Is(err, ErrIngestBudget) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if total += pkg.Tokens; total > 9000 || pkg.Spent != total {
+			t.Fatalf("spent %d of 9000, reported %d", total, pkg.Spent)
+		}
+	}
+	if received < 3 {
+		t.Fatalf("stopped after %d packages", received)
+	}
+	// A new approval continues after the parts that arrived.
+	p2, err := PreviewIngest(root, meta, IngestPlanOpts{Targets: []string{"."}})
+	if err != nil || p2.EstimatedTokens >= p.EstimatedTokens-total/2 {
+		t.Errorf("no progress was kept: before %d, now %d, %v", p.EstimatedTokens, p2.EstimatedTokens, err)
+	}
+}
+
+func TestIngestRunRepeatsUnconfirmedPackage(t *testing.T) {
+	root, meta := ingestFixture(t, map[string]string{"a.md": longManual(900)})
+	approve(t, root, meta, IngestPlanOpts{})
+	first, err := NextIngestPackage(root, meta, 0, 2000, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := NextIngestPackage(root, meta, 0, 2000, "")
+	if err != nil || again.Text != first.Text || again.Number != 1 || again.Spent != 2*first.Tokens {
+		t.Fatalf("repeat: number=%d spent=%d err=%v", again.Number, again.Spent, err)
+	}
+	if _, err := NextIngestPackage(root, meta, 7, 2000, ""); err == nil {
+		t.Fatal("a package that was never handed out was confirmed")
+	}
+	if cov, _ := IngestCoverage(root, meta, []string{"."}); cov.Sources[0].ReceivedLines != 0 {
+		t.Errorf("an unconfirmed package counts as received: %+v", cov.Sources[0])
+	}
+	writeSource(t, root, "a.md", longManual(901))
+	if _, err := NextIngestPackage(root, meta, 1, 2000, ""); !errors.Is(err, ErrIngestPlanChanged) {
+		t.Fatalf("a changed source was read on: %v", err)
+	}
+}
+
+func TestIngestRunCutsOneHugeLine(t *testing.T) {
+	root, meta := ingestFixture(t, map[string]string{"a.txt": strings.Repeat("abc def ", 20000) + "\nlast line\n"})
+	approve(t, root, meta, IngestPlanOpts{})
+	texts, _ := readAll(t, root, meta, 2000)
+	if all := strings.Join(texts, ""); !strings.Contains(all, "is not shown") || !strings.Contains(all, "last line") {
+		t.Fatalf("huge line: %d packages", len(texts))
+	}
+}
+
+func TestApplyCompletesShortHash(t *testing.T) {
+	root, meta := ingestFixture(t, map[string]string{"a.md": "Supply is 3.3 V.\n"})
+	approve(t, root, meta, IngestPlanOpts{})
+	p, err := NextIngestPackage(root, meta, 0, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(p.Text, "sha256:")
+	sha, _, _ := strings.Cut(rest, "\n")
+	apply := func(sha string) error {
+		body := fmt.Sprintf(`{"schema_version":3,"target_rel_path":".brain/wiki/a.md","title":"A","kind":"topic","body":"Supply is 3.3 V.","evidence":[{"path":"a.md","line_start":1,"line_end":1,"sha256":%q,"excerpt":"Supply is 3.3 V"}]}`, sha)
+		_, err := ApplyIngestBatch(root, []byte(body))
+		return err
+	}
+	if err := apply("0123456789abcdef"); err == nil {
+		t.Fatal("a wrong short hash was accepted")
+	}
+	if err := apply(sha[:8]); err == nil {
+		t.Fatal("a very short hash was accepted")
+	}
+	if err := apply(sha); err != nil || len(sha) != shortSHA {
+		t.Fatalf("short hash %q: %v", sha, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(root, ".brain", "wiki", "a.md"))
+	if m := regexp.MustCompile(`sha256: ([0-9a-f]+)\n +excerpt`).FindSubmatch(raw); m == nil || len(m[1]) != 64 {
+		t.Fatalf("the page must store the full hash:\n%s", raw)
+	}
+}

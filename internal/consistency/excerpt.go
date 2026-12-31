@@ -28,7 +28,7 @@ var (
 func matchExcerpt(source, excerpt string) error {
 	fold := func(s string) string {
 		s = strings.NewReplacer("\u00b5", "\u03bc", "\u2212", "-").Replace(strings.ToLower(s))
-		return strings.Join(strings.Fields(s), " ")
+		return strings.Join(strings.Fields(squeeze(s)), " ") // packages squeeze drawn lines
 	}
 	src, want := fold(source), fold(excerpt)
 	if want == "" {
@@ -126,22 +126,43 @@ func absoluteMaximumOnly(source, excerpt string) bool {
 	return last(absoluteMaxRe) > last(operatingRe)
 }
 
+// citedEvidence accepts the full form and the short form, which is only a path.
+type citedEvidence schema.EvidenceV2
+
+func (e *citedEvidence) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		e.Path = n.Value
+		return nil
+	}
+	return n.Decode((*schema.EvidenceV2)(e))
+}
+
 type citedNote struct {
-	Evidence []schema.EvidenceV2 `yaml:"evidence"`
+	Title    string          `yaml:"title"`
+	Kind     string          `yaml:"kind"`
+	Status   string          `yaml:"status"`
+	Evidence []citedEvidence `yaml:"evidence"`
 }
 
 // readCitedNote splits a note into its evidence and its body.
 func readCitedNote(raw []byte) (ev []schema.EvidenceV2, body string, bodyLine int) {
+	n, body, bodyLine := splitNote(raw)
+	for _, e := range n.Evidence {
+		ev = append(ev, schema.EvidenceV2(e))
+	}
+	return ev, body, bodyLine
+}
+
+func splitNote(raw []byte) (n citedNote, body string, bodyLine int) {
 	text := strings.ReplaceAll(strings.TrimPrefix(string(raw), "\uFEFF"), "\r\n", "\n")
 	if !strings.HasPrefix(text, "---\n") {
-		return nil, text, 1
+		return n, text, 1
 	}
 	head, body, ok := strings.Cut(text[4:], "\n---\n")
-	var n citedNote
 	if !ok || yaml.Unmarshal([]byte(head), &n) != nil {
-		return nil, text, 1
+		return citedNote{}, text, 1
 	}
-	return n.Evidence, body, strings.Count(head, "\n") + 4
+	return n, body, strings.Count(head, "\n") + 4
 }
 
 // UnsupportedNoteValues returns the quantities in part of a wiki note that its

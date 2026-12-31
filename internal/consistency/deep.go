@@ -498,6 +498,19 @@ func (s *evidenceSource) context(e schema.EvidenceV2) string {
 	return text
 }
 
+// fullSHA completes a shortened source hash from an ingest package. A prefix
+// that does not match is returned unchanged and fails the normal check.
+func (r *evidenceReader) fullSHA(rel, sha string) string {
+	sha = strings.ToLower(strings.TrimSpace(sha))
+	if len(sha) < shortSHA || len(sha) >= 64 {
+		return sha
+	}
+	if s, err := r.open(rel); err == nil && strings.HasPrefix(s.canonSHA, sha) {
+		return s.canonSHA
+	}
+	return sha
+}
+
 func (r *evidenceReader) check(rel string, ls, le, page int, expectedSHA, expectedText string) error {
 	if strings.TrimSpace(rel) == "" {
 		return errors.New("path is required")

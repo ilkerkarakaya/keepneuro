@@ -106,7 +106,7 @@ Maintenance & advanced:
   sync        Incrementally or fully sync the project index and queued events
   ignore      Exclude folders/patterns (or --archives) in .brain/.brain-ignore and re-sync
   supersede   Mark an older memory record as superseded by a newer record ID
-  ingest      Prepare sources, emit --schema, or --apply FILE [--replace REVIEWED_WIKI_PATH]
+  ingest      Preview and read documents for wiki pages, --coverage, --apply FILE, --schema
   obsidian    Configure or refresh .brain/.obsidian/ graph colors & .brain/_kn_map.md vault hub
   doctor      Alias for 'status' health diagnostics
   deinit      Preview or cleanly remove KeepNeuro-owned configs and local state
@@ -624,116 +624,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "doctor":
 		return runStatus(ctx, rest, stdout, stderr, false)
 	case "ingest":
-		fs := newFS(sub, stderr)
-		root := fs.String("root", ".", "project root directory")
-		prepare := fs.Bool("prepare", false, "extract bounded JSON package for external review (defaults to '.' when no path is given)")
-		showSchema := fs.Bool("schema", false, "print the --apply JSON payload contract, limits, and examples")
-		maxTokens := fs.Int("max-tokens", 4000, "token cap for prepared ingest package (up to 16000)")
-		maxFiles := fs.Int("max-files", 0, "maximum candidate files per prepared batch page (default 32, max 128)")
-		offset := fs.Int("offset", 0, "candidate offset for paginated directory/multi-file prepare")
-		applyFile := fs.String("apply", "", "apply a verified single or batch ingest JSON output file")
-		var replace string
-		fs.Func("replace", "replace one reviewed existing wiki target with --apply", func(value string) error {
-			if replace != "" || strings.TrimSpace(value) == "" {
-				return errors.New("specify exactly one wiki target")
-			}
-			replace = value
-			return nil
-		})
-		if !parseArgs(fs, rest, "prepare", "schema") {
-			return 2
-		}
-		if replace != "" && *applyFile == "" {
-			fmt.Fprintln(stderr, "ingest: --replace requires --apply")
-			return 2
-		}
-		modeCount := 0
-		if *prepare {
-			modeCount++
-		}
-		if *applyFile != "" {
-			modeCount++
-		}
-		if *showSchema {
-			modeCount++
-		}
-		if modeCount > 1 {
-			fmt.Fprintln(stderr, "ingest: --prepare, --apply, and --schema are mutually exclusive")
-			return 2
-		}
-		if *showSchema {
-			return emitIngestSchema(stdout, stderr)
-		}
-		if *applyFile != "" {
-			if len(fs.Args()) > 0 || *offset != 0 || *maxFiles != 0 {
-				fmt.Fprintln(stderr, "ingest: --apply does not accept positional paths or paging flags")
-				return 2
-			}
-			ps, _, err := resolveProjectEnv(*root, false)
-			if err != nil {
-				return fail(stderr, sub, err)
-			}
-			canonRoot, stateDir, metaDir := ps.ProjectRoot, ps.StateDir, ps.MetaDir
-			raw, err := readBoundedRegularFile(*applyFile, 8*1024*1024)
-			if err != nil {
-				return fail(stderr, sub, err)
-			}
-			// Hold project lifecycle.lock across BOTH ingest file publication AND strict index
-			// verification so a concurrent `kn deinit --apply` cannot remove stateDir mid-flight.
-			// Store ingest-tx.json & ingest-backups/ strictly in machine-local metaDir (NEVER in-repo).
-			unlockLife, lerr := workspace.AcquireProjectLifecycleLock(stateDir, canonRoot)
-			if lerr != nil {
-				return fail(stderr, sub, fmt.Errorf("acquire project lifecycle lock: %w", lerr))
-			}
-			defer unlockLife()
-			applied, err := consistency.ApplyIngestWithReplacement(canonRoot, metaDir, raw, replace)
-			if err != nil {
-				return fail(stderr, sub, err)
-			}
-			syncRels := make([]string, 0, len(applied))
-			expectedSHA := make(map[string]string, len(applied))
-			for _, target := range applied {
-				syncRels = append(syncRels, target.RelPath)
-				expectedSHA[target.RelPath] = target.SHA256
-			}
-			if serr := syncPathsStrict(ctx, canonRoot, stateDir, syncRels, expectedSHA); serr != nil {
-				return fail(stderr, sub, fmt.Errorf("applied %d file(s) but incremental index sync failed (run 'kn sync'): %w", len(applied), serr))
-			}
-			adapter.RefreshObsidianQuiet(canonRoot)
-			for _, target := range applied {
-				fmt.Fprintln(stdout, target.AbsPath)
-			}
-			return 0
-		}
-		if *prepare {
-			targets := fs.Args()
-			if len(targets) == 0 {
-				targets = []string{"."}
-			}
-			canonRoot, _, _, err := resolveEnvRO(*root)
-			if err != nil {
-				return fail(stderr, sub, err)
-			}
-			if len(targets) == 1 && *offset == 0 && *maxFiles == 0 && consistency.IsRegularTargetFile(canonRoot, targets[0]) {
-				pkg, err := consistency.PrepareIngestPackage(canonRoot, targets[0], *maxTokens)
-				if err != nil {
-					return fail(stderr, sub, err)
-				}
-				return emitJSON(stdout, stderr, pkg)
-			}
-			pkg, err := consistency.PrepareIngestSources(canonRoot, targets, consistency.IngestPrepareOpts{
-				MaxTokens: *maxTokens,
-				MaxFiles:  *maxFiles,
-				Offset:    *offset,
-			})
-			if err != nil {
-				return fail(stderr, sub, err)
-			}
-			return emitJSON(stdout, stderr, pkg)
-		}
-		fmt.Fprintln(stderr, "usage: kn ingest [path...] --prepare [--max-tokens N] [--offset N] [--max-files N] | --apply <file> | --schema [--root DIR]")
-		fmt.Fprintln(stderr, "hint: KeepNeuro makes zero LLM calls. Use '/kn ingest' inside your AI coding assistant for 1-command distillation, or run 'kn ingest --schema' to inspect the --apply JSON format.")
-		return 2
+		return runIngest(ctx, rest, stdout, stderr)
 	case "hook":
 		return runHookSafely(ctx, rest, stdin, stdout)
 	case "mcp":

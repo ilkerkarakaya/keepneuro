@@ -178,13 +178,8 @@ func (s *ingestSources) load(rel string) (src IngestSource, size int64, reason s
 	return src, size, ""
 }
 
-func openIngestSources(projectRoot string, targets []string) (_ *ingestSources, err error) {
-	if len(targets) == 0 {
-		return nil, errors.New("at least one target path is required")
-	}
-	if len(targets) > maxIngestInputPaths {
-		return nil, fmt.Errorf("too many input paths (%d > %d)", len(targets), maxIngestInputPaths)
-	}
+// openIngestRoot prepares guarded reads without scanning the project.
+func openIngestRoot(projectRoot string) (*ingestSources, error) {
 	canonRoot, err := workspace.ResolveRoot(projectRoot)
 	if err != nil {
 		return nil, err
@@ -193,16 +188,31 @@ func openIngestSources(projectRoot string, targets []string) (_ *ingestSources, 
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if err != nil {
-			_ = rh.Close()
-		}
-	}()
-
 	matcher, err := workspace.NewIgnoreMatcherForRoot(rh, canonRoot, nil)
 	if err != nil {
+		_ = rh.Close()
 		return nil, fmt.Errorf("load ignore matcher: %w", err)
 	}
+	return &ingestSources{canonRoot: canonRoot, root: rh, matcher: matcher, skipped: map[string]int{}}, nil
+}
+
+func openIngestSources(projectRoot string, targets []string) (_ *ingestSources, err error) {
+	if len(targets) == 0 {
+		return nil, errors.New("at least one target path is required")
+	}
+	if len(targets) > maxIngestInputPaths {
+		return nil, fmt.Errorf("too many input paths (%d > %d)", len(targets), maxIngestInputPaths)
+	}
+	s, err := openIngestRoot(projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			s.Close()
+		}
+	}()
+	canonRoot, rh, matcher := s.canonRoot, s.root, s.matcher
 
 	skipped := map[string]int{}
 	addSkip := func(reason string) { skipped[reason]++ }
@@ -342,7 +352,8 @@ func openIngestSources(projectRoot string, targets []string) (_ *ingestSources, 
 
 	sort.Strings(candidates)
 
-	return &ingestSources{canonRoot, rh, matcher, candidates, skipped}, nil
+	s.candidates, s.skipped = candidates, skipped
+	return s, nil
 }
 
 // PrepareIngestSources walks one or more project-relative files or directories with os.OpenRoot,
@@ -489,9 +500,11 @@ func PrepareIngestSources(projectRoot string, targets []string, opts IngestPrepa
 			return IngestBatchPackage{}, fmt.Errorf("max-tokens %d too small to fit even a prefix of %q", maxTokens, src.SourcePath)
 		}
 		pkg.Sources = []IngestSource{partial}
+		// The rest of this file is not in any page. `kn ingest --next` reads
+		// documents to their end.
+		pkg.Truncated = true
 		nextIdx = idx + 1
 		if nextIdx < len(candidates) {
-			pkg.Truncated = true
 			pkg.NextOffset = nextIdx
 		}
 		break
@@ -1028,6 +1041,7 @@ func ApplyIngestWithReplacement(projectRoot, stateDir string, payload []byte, re
 			if strings.TrimSpace(ev.SHA256) == "" || strings.TrimSpace(ev.Excerpt) == "" {
 				return nil, fmt.Errorf("item[%d].evidence[%d]: sha256 and excerpt are required in batch mode", idx, j)
 			}
+			ev.SHA256 = sources.fullSHA(ev.Path, ev.SHA256)
 			if err := sources.check(ev.Path, ev.LineStart, ev.LineEnd, ev.Page, ev.SHA256, ev.Excerpt); err != nil {
 				return nil, fmt.Errorf("item[%d].evidence[%d]: %w", idx, j, err)
 			}

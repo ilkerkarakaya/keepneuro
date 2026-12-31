@@ -41,14 +41,14 @@ func TestCLIIngestSchemaAndDefaultPrepareDot(t *testing.T) {
 		t.Fatalf("expected exit 2 for --schema --prepare, got %d", code)
 	}
 
-	// 3. Bare `kn ingest` exits 2 with helpful hint mentioning --schema and /kn ingest.
+	// 3. Mixing the old and the new flow exits 2 with the usage.
 	out.Reset()
 	errBuf.Reset()
-	if code := run([]string{"ingest"}, nil, &out, &errBuf); code != 2 {
-		t.Fatalf("expected exit 2 for bare kn ingest, got %d", code)
+	if code := run([]string{"ingest", "--offset", "3"}, nil, &out, &errBuf); code != 2 {
+		t.Fatalf("expected exit 2 for --offset without --prepare, got %d", code)
 	}
-	if !strings.Contains(errBuf.String(), "--schema") || !strings.Contains(errBuf.String(), "/kn ingest") {
-		t.Fatalf("expected helpful usage/hint on bare kn ingest, got %q", errBuf.String())
+	if !strings.Contains(errBuf.String(), "--schema") || !strings.Contains(errBuf.String(), "--next") {
+		t.Fatalf("expected helpful usage, got %q", errBuf.String())
 	}
 
 	// 4. `kn ingest --prepare --root <repo>` without positional path defaults to "." and extracts repo files.
