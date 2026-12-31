@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -179,7 +180,12 @@ func (m *machine) install(from, to string) {
 	m.check(os.MkdirAll(filepath.Dir(to), 0o755))
 	// Hooks of the old version may have left a background sync that still runs.
 	for try := 0; ; try++ {
-		if err = os.WriteFile(to, raw, 0o755); err == nil || try == 50 {
+		// Without the lock, a process that a parallel test starts now can keep the
+		// file open for writing. Linux then refuses to run it: "text file busy".
+		syscall.ForkLock.RLock()
+		err = os.WriteFile(to, raw, 0o755)
+		syscall.ForkLock.RUnlock()
+		if err == nil || try == 50 {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
