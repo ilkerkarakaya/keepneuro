@@ -327,7 +327,7 @@ func (p *plannedRun) focus(root string, opts IngestPlanOpts, known map[string]ma
 				return err
 			}
 		}
-		if before := known[d.sub.Name]; before != nil {
+		if before := known[d.sub.Name]; before != nil && !maps.Equal(before, d.rs.Docs) {
 			if notes == nil {
 				var err error
 				if notes, err = ReadNotes(root); err != nil {

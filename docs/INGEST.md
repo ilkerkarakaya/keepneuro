@@ -24,7 +24,7 @@ In a small folder the assistant reads the documents completely. In a larger proj
 
 ## Tokens
 
-The preview counts exactly the text that `kn` hands out, at 3.5 bytes per token. The real count depends on the model and the language. The assistant's own work comes on top, because its context is sent again at every step. `kn` cannot see or limit that part.
+The preview counts exactly the text that `kn` hands out, at 3.5 bytes per token. The real count depends on the model and the language. The assistant's own work comes on top, because its context is sent again at every step. `kn` cannot see or limit that part, and it is usually the larger one. In a test with six short synthetic documents, reading by subject handed out 3,000 tokens and `--deep` 25,000, while the whole sessions processed 640,000 and 803,000 tokens, most of them cached repeats. Both sessions found the three contradictions that we had planted.
 
 Packages are plain text. Text that was already handed out is replaced by a reference, lines that repeat on every page are printed once, and long rows of drawing characters are shortened. On one set of 70 documents this took 337,000 tokens instead of 716,000 in the older JSON format, and every line could be restored.
 
@@ -34,7 +34,7 @@ The limit is 100,000 tokens. Change it with `--budget`.
 
 A package about a subject takes up to 4,000 tokens, and all packages together at most a fifth of what a complete reading would need. `kn` prefers lines with values, limits and conditions that are not in the package yet, keeps the header row of tables, and lists places where documents give different values for the same label. This is done by rules, without a model, so it can miss things. The assistant can ask `kn recall` for more.
 
-We compared the selection with 16 summary pages that a model had written earlier after reading the same 70 documents. Of the measurements in those pages that occur in the documents, the packages contained 57%. The same number of random lines about the subject contained 27%. Subjects whose name is in another language than the documents did worst, so give `--topic` the words that your documents use. The selection was tuned on this project, and other projects can differ.
+We compared the selection with 16 summary pages that a model had written earlier after reading the same 70 documents. Of the measurements in those pages that occur in the documents, the packages contained 55%. The same number of random lines about the subject contained 27%. Subjects whose name is in another language than the documents did worst, so give `--topic` the words that your documents use. The selection was tuned on this project, and other projects can differ.
 
 After a subject was read, it is offered again only when a document about it is new, changed or removed, also when all older documents stayed the same. The preview then names the wiki pages to review.
 
