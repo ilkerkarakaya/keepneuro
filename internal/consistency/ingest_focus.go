@@ -4,11 +4,11 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/extract"
+	"github.com/ilkerkarakaya/keepneuro/internal/lazy"
 )
 
 // A focused run reads about a subject instead of whole documents. kn collects
@@ -45,8 +45,8 @@ type runSubject struct {
 }
 
 var (
-	limitWordRe = regexp.MustCompile(`(?i)\b(?:max(?:imum)?|min(?:imum)?|typ(?:ical)?|absolute|limit|rated|must|shall|never|only|not|warning|caution|error|fail\w*|risk\w*|required|recommend\w*|because|instead|TODO|open)\b|(?:^|[^\p{L}])(?:azami|asgari|mutlak|sınır|zorunlu|asla|yalnız|değil|uyarı|dikkat|hata|risk|eksik|öner\w*|çünkü|yerine|uyuşmaz\w*|çeliş\w*|açık|karar)`)
-	numberSeqRe = regexp.MustCompile(`\d+(?:[.,]\d+)?`)
+	limitWordRe = lazy.Regexp(`(?i)\b(?:max(?:imum)?|min(?:imum)?|typ(?:ical)?|absolute|limit|rated|must|shall|never|only|not|warning|caution|error|fail\w*|risk\w*|required|recommend\w*|because|instead|TODO|open)\b|(?:^|[^\p{L}])(?:azami|asgari|mutlak|sınır|zorunlu|asla|yalnız|değil|uyarı|dikkat|hata|risk|eksik|öner\w*|çünkü|yerine|uyuşmaz\w*|çeliş\w*|açık|karar)`)
+	numberSeqRe = lazy.Regexp(`\d+(?:[.,]\d+)?`)
 )
 
 func foldLine(s string) string { return strings.ToLower(s) }
@@ -150,14 +150,14 @@ func focusSubject(sub Subject, sources []runSource, lines [][]streamLine, limit 
 					inDocs[v]++
 				}
 			}
-			f.score = 0.6 * float64(min(2, len(limitWordRe.FindAllString(l.text, 2))))
+			f.score = 0.6 * float64(min(2, len(limitWordRe().FindAllString(l.text, 2))))
 			if hit {
 				f.score++
 			}
 			if title {
 				f.score += 0.5
 			}
-			if len(f.values) == 0 && isTableRow(l.text) && numberSeqRe.MatchString(l.text) {
+			if len(f.values) == 0 && isTableRow(l.text) && numberSeqRe().MatchString(l.text) {
 				f.score += 0.5
 			}
 			if f.score > 0 || len(f.values) > 0 {
@@ -294,7 +294,7 @@ func isTableRow(s string) bool { return strings.Count(s, "|") >= 2 }
 
 var linkWords = map[string]bool{"the": true, "and": true, "with": true, "from": true, "than": true, "greater": true, "less": true, "about": true, "for": true, "are": true, "ile": true, "için": true, "olan": true, "veya": true}
 
-var labelWordRe = regexp.MustCompile(`[\p{L}][\p{L}\d_]*`)
+var labelWordRe = lazy.Regexp(`[\p{L}][\p{L}\d_]*`)
 
 // disagreements lists places where documents give different values for the same
 // label of a subject. Different conditions can explain them, so this is a hint
@@ -324,11 +324,11 @@ func disagreements(terms []string, sources []runSource, lines [][]streamLine) []
 				continue
 			}
 			for _, q := range qs {
-				at := strings.Index(folded, strings.ToLower(numberSeqRe.FindString(q.Raw)))
+				at := strings.Index(folded, strings.ToLower(numberSeqRe().FindString(q.Raw)))
 				if at < 0 {
 					continue
 				}
-				words := labelWordRe.FindAllString(folded[:at], -1)
+				words := labelWordRe().FindAllString(folded[:at], -1)
 				words = slices.DeleteFunc(words, func(w string) bool { return len([]rune(w)) < 3 || mentionsTerm(w, terms) || linkWords[w] })
 				if len(words) == 0 {
 					continue

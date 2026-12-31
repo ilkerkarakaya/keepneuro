@@ -7,12 +7,12 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"path"
-	"regexp"
 	"sort"
 	"strings"
 	"unicode"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
+	"github.com/ilkerkarakaya/keepneuro/internal/lazy"
 	"github.com/ilkerkarakaya/keepneuro/internal/retrieval"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 )
@@ -34,9 +34,9 @@ type Question struct {
 // Assistants can be batch files on Windows, where the shell reads characters
 // such as & and % even inside quotes. Questions therefore contain only these.
 var (
-	safeRe  = regexp.MustCompile(`^[\p{L}\p{N} _.,:/()-]+$`)
-	identRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{5,59}$`)
-	wordRe  = regexp.MustCompile(`\p{L}{5,}`)
+	safeRe  = lazy.Regexp(`^[\p{L}\p{N} _.,:/()-]+$`)
+	identRe = lazy.Regexp(`^[A-Za-z_][A-Za-z0-9_]{5,59}$`)
+	wordRe  = lazy.Regexp(`\p{L}{5,}`)
 )
 
 // Questions builds up to perKind questions of each kind. The same index gives
@@ -54,7 +54,7 @@ func Questions(ctx context.Context, idx *index.Store, perKind int) ([]Question, 
 			_ = rows.Close()
 			return nil, err
 		}
-		if identRe.MatchString(name) && !skipFile(file) {
+		if identRe().MatchString(name) && !skipFile(file) {
 			symbols = append(symbols, Question{KindSymbol, "Where is " + name + " defined and what is it for?", file})
 		}
 	}
@@ -139,7 +139,7 @@ func skipFile(file string) bool {
 func cleanTitle(heading string) string {
 	t := strings.TrimSpace(strings.NewReplacer("*", "", "`", "", "#", "").Replace(heading))
 	t = strings.TrimSpace(strings.TrimLeftFunc(t, func(r rune) bool { return !unicode.IsLetter(r) }))
-	if len(t) < 10 || len(t) > 80 || !safeRe.MatchString(t) || len(strings.Fields(t)) < 2 {
+	if len(t) < 10 || len(t) > 80 || !safeRe().MatchString(t) || len(strings.Fields(t)) < 2 {
 		return ""
 	}
 	return strings.TrimRight(t, " .,:")
@@ -152,7 +152,7 @@ func textQuestion(line string) string {
 	}
 	seen := map[string]bool{}
 	var words []string
-	for _, w := range wordRe.FindAllString(line, -1) {
+	for _, w := range wordRe().FindAllString(line, -1) {
 		if low := strings.ToLower(w); !seen[low] {
 			seen[low] = true
 			words = append(words, w)

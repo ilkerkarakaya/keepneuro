@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/extract"
+	"github.com/ilkerkarakaya/keepneuro/internal/lazy"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"gopkg.in/yaml.v3"
 )
@@ -102,9 +103,9 @@ func lostInside(src, want string) bool {
 }
 
 var (
-	absoluteMaxRe = regexp.MustCompile(`(?i)absolute\s+maximum|mutlak\s+(maksimum|azami)`)
-	operatingRe   = regexp.MustCompile(`(?i)recommended\s+operating|electrical\s+characteristics|operating\s+conditions|çalışma\s+koşul|elektriksel\s+özellik`)
-	limitWordsRe  = regexp.MustCompile(`(?i)absolute|maximum\s+rating|abs\.?\s*max|mutlak|dayanım|hasar|damage|stress`)
+	absoluteMaxRe = lazy.Regexp(`(?i)absolute\s+maximum|mutlak\s+(maksimum|azami)`)
+	operatingRe   = lazy.Regexp(`(?i)recommended\s+operating|electrical\s+characteristics|operating\s+conditions|çalışma\s+koşul|elektriksel\s+özellik`)
+	limitWordsRe  = lazy.Regexp(`(?i)absolute|maximum\s+rating|abs\.?\s*max|mutlak|dayanım|hasar|damage|stress`)
 )
 
 // absoluteMaximumOnly reports whether the excerpt stands below an "Absolute
@@ -123,7 +124,7 @@ func absoluteMaximumOnly(source, excerpt string) bool {
 		}
 		return -1
 	}
-	return last(absoluteMaxRe) > last(operatingRe)
+	return last(absoluteMaxRe()) > last(operatingRe())
 }
 
 // citedEvidence accepts the full form and the short form, which is only a path.
@@ -194,7 +195,7 @@ func noteWarnings(body string, ev []schema.EvidenceV2, sourceText func(schema.Ev
 	if v := extract.UnsupportedValues(body, cited); len(v) > 0 {
 		out = append(out, fmt.Sprintf("not stated with this unit in the cited excerpts: %s", strings.Join(v, ", ")))
 	}
-	if !limitWordsRe.MatchString(body) {
+	if !limitWordsRe().MatchString(body) {
 		for _, e := range ev {
 			if len(extract.Quantities(e.Excerpt)) > 0 && absoluteMaximumOnly(sourceText(e), e.Excerpt) {
 				out = append(out, fmt.Sprintf("%q is under Absolute Maximum Ratings in %s, but the note does not say so", trimExcerpt(e.Excerpt, 60), evidenceLocation(e)))

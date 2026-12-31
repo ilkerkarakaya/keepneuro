@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/lazy"
 )
 
 // Languages without a type checker are connected by their import statements.
@@ -261,7 +263,7 @@ func (f *importFinder) resolveScript(from, spec string) string {
 	}
 }
 
-var importWordRe = regexp.MustCompile(`[A-Za-z_$][\w$]*`)
+var importWordRe = lazy.Regexp(`[A-Za-z_$][\w$]*`)
 
 func (f *importFinder) script(from string, text *string, add func(to, name string, at int)) {
 	*text = blank(lineRe, blank(blockRe, *text))
@@ -275,7 +277,7 @@ func (f *importFinder) script(from string, text *string, add func(to, name strin
 		to := f.resolveScript(from, s[m[4]:m[5]])
 		named := false
 		for _, part := range strings.FieldsFunc(s[m[2]:m[3]], func(r rune) bool { return r == ',' || r == '{' || r == '}' }) {
-			w := slices.DeleteFunc(importWordRe.FindAllString(part, -1), func(x string) bool { return x == "type" || x == "typeof" })
+			w := slices.DeleteFunc(importWordRe().FindAllString(part, -1), func(x string) bool { return x == "type" || x == "typeof" })
 			if len(w) > 0 && w[0] != "as" {
 				add(to, w[0], m[4])
 				named = true
@@ -321,7 +323,7 @@ func stripJSONComments(s string) string {
 	return b.String()
 }
 
-var trailingCommaRe = regexp.MustCompile(`,(\s*[}\]])`)
+var trailingCommaRe = lazy.Regexp(`,(\s*[}\]])`)
 
 // readAliases reads compilerOptions.paths, for example "@/*": ["./src/*"].
 func (f *importFinder) readAliases(p string) {
@@ -332,7 +334,7 @@ func (f *importFinder) readAliases(p string) {
 		} `json:"compilerOptions"`
 	}
 	text := stripJSONComments(string(f.files[p]))
-	if json.Unmarshal([]byte(trailingCommaRe.ReplaceAllString(text, "$1")), &c) != nil {
+	if json.Unmarshal([]byte(trailingCommaRe().ReplaceAllString(text, "$1")), &c) != nil {
 		return
 	}
 	dir := path.Join(path.Dir(p), c.Options.BaseURL)

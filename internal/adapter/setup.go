@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
+	"github.com/ilkerkarakaya/keepneuro/internal/lazy"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 	"github.com/ilkerkarakaya/keepneuro/skills"
@@ -239,7 +239,7 @@ func takeOverHooks(stateDir, canonRoot, ch, want, reg string) bool {
 	return answer
 }
 
-var tomlCommandRe = regexp.MustCompile(`(?m)^command = ("(?:[^"\\]|\\.)*")`)
+var tomlCommandRe = lazy.Regexp(`(?m)^command = ("(?:[^"\\]|\\.)*")`)
 
 // managedMCPProgram returns the program of an MCP entry that kn wrote, or "".
 func managedMCPProgram(canonRoot, rel string, entry workspace.OwnershipEntry) string {
@@ -254,7 +254,7 @@ func managedMCPProgram(canonRoot, rel string, entry workspace.OwnershipEntry) st
 	if strings.HasSuffix(rel, ".toml") {
 		_, block, _ := strings.Cut(string(raw), codexBlockStart)
 		block, _, _ = strings.Cut(block, codexBlockEnd)
-		if m := tomlCommandRe.FindStringSubmatch(block); m != nil {
+		if m := tomlCommandRe().FindStringSubmatch(block); m != nil {
 			program, _ := strconv.Unquote(m[1])
 			return program
 		}

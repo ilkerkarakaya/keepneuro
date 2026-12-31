@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/consistency"
 	"github.com/ilkerkarakaya/keepneuro/internal/extract"
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
+	"github.com/ilkerkarakaya/keepneuro/internal/lazy"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
@@ -271,9 +271,9 @@ func (b *builder) addCode(root string, code map[string]bool) error {
 }
 
 var (
-	mdLinkRe   = regexp.MustCompile(`\]\(<?([^)<>#?\s]+)[^)]*\)`)
-	wikiLinkRe = regexp.MustCompile(`\[\[([^\]|#\n]+)`)
-	filePathRe = regexp.MustCompile(`[\w.-]+(?:/[\w.-]+)+\.\w{1,8}\b`)
+	mdLinkRe   = lazy.Regexp(`\]\(<?([^)<>#?\s]+)[^)]*\)`)
+	wikiLinkRe = lazy.Regexp(`\[\[([^\]|#\n]+)`)
+	filePathRe = lazy.Regexp(`[\w.-]+(?:/[\w.-]+)+\.\w{1,8}\b`)
 )
 
 // textLinks follows links and exact project paths that a text writes out.
@@ -286,20 +286,20 @@ func (b *builder) textLinks(from string, text []passage) {
 			}
 			return placeOf(0, p.page)
 		}
-		for _, m := range mdLinkRe.FindAllStringSubmatchIndex(p.body, -1) {
+		for _, m := range mdLinkRe().FindAllStringSubmatchIndex(p.body, -1) {
 			target := strings.ReplaceAll(p.body[m[2]:m[3]], "%20", " ")
 			if !strings.Contains(target, "://") {
 				b.link(from, path.Join(path.Dir(from), target), Links, at(m[0]), "", 1)
 			}
 		}
-		for _, m := range wikiLinkRe.FindAllStringSubmatchIndex(p.body, -1) {
+		for _, m := range wikiLinkRe().FindAllStringSubmatchIndex(p.body, -1) {
 			target := strings.TrimSuffix(strings.TrimSpace(p.body[m[2]:m[3]]), ".md") + ".md"
 			if schema.IsBrainDirName(brain) {
 				target = path.Join(brain, target)
 			}
 			b.link(from, target, Links, at(m[0]), "", 1)
 		}
-		for _, m := range filePathRe.FindAllStringIndex(p.body, -1) {
+		for _, m := range filePathRe().FindAllStringIndex(p.body, -1) {
 			b.link(from, p.body[m[0]:m[1]], Links, at(m[0]), "", 1)
 		}
 	}
@@ -308,18 +308,18 @@ func (b *builder) textLinks(from string, text []passage) {
 var (
 	// Names with a digit, such as LM5164 or SMBJ51A, and names such as
 	// PyroGuard. Ordinary words never match.
-	partRe = regexp.MustCompile(`[A-Z][A-Za-z]{0,7}\d[A-Z0-9]*(?:-[A-Z0-9]+)*|[A-Z][a-z]+(?:[A-Z][a-z0-9]+)+`)
+	partRe = lazy.Regexp(`[A-Z][A-Za-z]{0,7}\d[A-Z0-9]*(?:-[A-Z0-9]+)*|[A-Z][a-z]+(?:[A-Z][a-z0-9]+)+`)
 	// R101 on one board is not R101 on another board.
-	designatorRe = regexp.MustCompile(`^(?:R|C|L|D|Q|U|J|K|F|X|Y|T|TP|SW|FB|RV|CN|IC|LED|JP|H|M|P|GPIO|PA|PB|PC|PD|PF|ADC|PWM|TIM|CH|USART|SPI|I2C)\d+[A-Z]?$`)
+	designatorRe = lazy.Regexp(`^(?:R|C|L|D|Q|U|J|K|F|X|Y|T|TP|SW|FB|RV|CN|IC|LED|JP|H|M|P|GPIO|PA|PB|PC|PD|PF|ADC|PWM|TIM|CH|USART|SPI|I2C)\d+[A-Z]?$`)
 	// Packages, encodings and buses connect everything and explain nothing.
-	genericRe = regexp.MustCompile(`^(?:SOT|SOD|SOIC|SOP|SSOP|TSSOP|MSOP|QFN|DFN|WQFN|VQFN|LQFP|TQFP|BGA|DO|TO|SO|SMA|SMB|SMC|SHA|MD|UTF|ISO|IEC|EN|IP|RFC|RS|USB|HTTP|TLS|SSL|IPV|MP|H|X|ARM|CORTEX|BT|COVID|FR|V|REV|MSL|IPC|JEDEC|JESD|AEC)-?\d`)
-	rangeRe   = regexp.MustCompile(`^[A-Z]{1,4}\d+-[A-Z]{0,4}\d+$`)
-	brandRe   = regexp.MustCompile(`^(?:GitHub|JavaScript|TypeScript|PowerShell|MacOs|VsCode|YouTube|LinkedIn|OpenAi|ChatGpt)$`)
+	genericRe = lazy.Regexp(`^(?:SOT|SOD|SOIC|SOP|SSOP|TSSOP|MSOP|QFN|DFN|WQFN|VQFN|LQFP|TQFP|BGA|DO|TO|SO|SMA|SMB|SMC|SHA|MD|UTF|ISO|IEC|EN|IP|RFC|RS|USB|HTTP|TLS|SSL|IPV|MP|H|X|ARM|CORTEX|BT|COVID|FR|V|REV|MSL|IPC|JEDEC|JESD|AEC)-?\d`)
+	rangeRe   = lazy.Regexp(`^[A-Z]{1,4}\d+-[A-Z]{0,4}\d+$`)
+	brandRe   = lazy.Regexp(`^(?:GitHub|JavaScript|TypeScript|PowerShell|MacOs|VsCode|YouTube|LinkedIn|OpenAi|ChatGpt)$`)
 )
 
 func partNames(s string) [][2]int {
 	var out [][2]int
-	for _, m := range partRe.FindAllStringIndex(s, -1) {
+	for _, m := range partRe().FindAllStringIndex(s, -1) {
 		if m[0] > 0 && isNameByte(s[m[0]-1]) || m[1] < len(s) && (isNameByte(s[m[1]]) && s[m[1]] != '-' && s[m[1]] != '.') {
 			continue
 		}
@@ -333,7 +333,7 @@ func isNameByte(c byte) bool {
 }
 
 func isPartName(s string) bool {
-	return len(s) >= 5 && len(s) <= 40 && !designatorRe.MatchString(s) && !genericRe.MatchString(strings.ToUpper(s)) && !rangeRe.MatchString(s) && !brandRe.MatchString(s)
+	return len(s) >= 5 && len(s) <= 40 && !designatorRe().MatchString(s) && !genericRe().MatchString(strings.ToUpper(s)) && !rangeRe().MatchString(s) && !brandRe().MatchString(s)
 }
 
 // PartID is the node id of a part name.

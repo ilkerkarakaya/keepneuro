@@ -11,11 +11,11 @@ import (
 	"maps"
 	"os"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
+	"github.com/ilkerkarakaya/keepneuro/internal/lazy"
 	"github.com/ilkerkarakaya/keepneuro/internal/projectmap"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
@@ -41,14 +41,14 @@ func isUntouchedMapFile(raw []byte) bool {
 }
 
 // The hub of kn 2.7 and older had no checksum. Its lines had only a few shapes.
-var oldHubLineRe = regexp.MustCompile(`^(?:|<!-- keepneuro-generated-obsidian-index -->|# Project Brain Map|## (?:Wiki Pages|Decisions|Solved Fixes|Project Rules|Shared-Source Clusters)|- \[\[[^\]]+\]\]|- ` + "`[^`]+`" + `: \[\[.*\]\]|Open this .* as an Obsidian vault and press .*|Refresh this map anytime with .*)$`)
+var oldHubLineRe = lazy.Regexp(`^(?:|<!-- keepneuro-generated-obsidian-index -->|# Project Brain Map|## (?:Wiki Pages|Decisions|Solved Fixes|Project Rules|Shared-Source Clusters)|- \[\[[^\]]+\]\]|- ` + "`[^`]+`" + `: \[\[.*\]\]|Open this .* as an Obsidian vault and press .*|Refresh this map anytime with .*)$`)
 
 func isUntouchedOldHub(raw []byte) bool {
 	if !bytes.HasPrefix(raw, []byte(obsidianIndexMarker)) || bytes.Contains(raw, []byte(mapSealPrefix)) {
 		return false
 	}
 	for _, l := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
-		if !oldHubLineRe.MatchString(l) {
+		if !oldHubLineRe().MatchString(l) {
 			return false
 		}
 	}

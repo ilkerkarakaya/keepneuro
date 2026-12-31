@@ -119,7 +119,7 @@ func TestCardsLinkOnlyToExistingPages(t *testing.T) {
 			t.Errorf("card %s repeats source text", c.Rel)
 		}
 	}
-	for _, m := range wikiLinkRe.FindAllStringSubmatch(all, -1) {
+	for _, m := range wikiLinkRe().FindAllStringSubmatch(all, -1) {
 		if !pages[m[1]] {
 			t.Errorf("broken link %s", m[1])
 		}
