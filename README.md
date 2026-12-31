@@ -171,8 +171,10 @@ The text is your own statement. The evidence links it to a file. If a cited sour
 | `kn sync` | Updates the index now |
 | `kn ignore <folder>` | Excludes a folder from the index |
 | `kn supersede` | Replaces an old memory record with a newer one |
-| `kn ingest docs/ --prepare` | Prepares sources for wiki pages. Usually run for you by `/kn ingest` |
-| `kn obsidian` | Refreshes the Obsidian settings and map |
+| `kn ingest docs/` | Shows how many documents and tokens a wiki run would need. `--coverage` shows what was read and cited |
+| `kn map explain <name>` | Shows what refers to a document, part, file or function |
+| `kn map path <a> <b>` | Shows how two of them connect |
+| `kn obsidian` | Refreshes the Obsidian map |
 | `kn doctor` | Runs the health check |
 | `kn status --undo-last` | Removes the last automatic note if you have not changed it |
 | `kn deinit` | Previews removal from a project. Add `--apply` to remove |
@@ -226,11 +228,15 @@ Your assistant can turn existing documents into short, cited wiki pages. Start w
 /kn ingest docs/
 ```
 
-The assistant writes the summaries, so this step uses your assistant's quota. KeepNeuro checks that every quoted passage exists in the source. It cannot check that a summary is right, so review new pages. Pages that you edited by hand are not overwritten. The [ingest guide](docs/INGEST.md) covers conflicts and scripted use.
+The assistant writes the summaries, so this step uses your assistant's quota and sends the text to its provider. You first see the number of documents and the estimated tokens, and nothing is read before you agree. Reading stops at a limit and can continue later.
+
+KeepNeuro checks that every quoted passage exists in the source and warns about measurements that no quote contains. It cannot check that a summary is right, so review new pages. Pages that you edited by hand are not overwritten. The [ingest guide](docs/INGEST.md) covers conflicts and scripted use.
 
 ### Open it in Obsidian
 
-In [Obsidian](https://obsidian.md), choose *Open folder as vault* and select `<your-project>/.brain/`. Press `Ctrl+G` or `Cmd+G` for the graph. KeepNeuro prepares the colors and a map page automatically.
+In [Obsidian](https://obsidian.md), choose *Open folder as vault* and select `<your-project>/.brain/`. Press `Ctrl+G` or `Cmd+G` for the graph.
+
+Run `kn obsidian` for the full map. It connects your notes with the documents they cite, names that several documents share, such as part numbers, and the folders of your code. Building it uses no model and sends nothing to an assistant.
 
 <div align="center">
   <img src="docs/assets/keepneuro-neural.gif" alt="Animated Obsidian-style neural visualization of a KeepNeuro index with color-coded zones." width="100%"/>
@@ -307,7 +313,8 @@ KeepNeuro 2.7.0 was improved after an earlier run on these questions, the other 
 
 - **Search matches words, not meaning.** A question in one language rarely finds text or code in another unless they share terms.
 - **Verified means current, not correct.** A citation proves that the text is in the file now. It does not prove that a decision or summary is right.
-- **Scanned PDFs are not supported.** There is no OCR.
+- **Scanned PDFs are not supported.** There is no OCR. Characters that a PDF does not define are shown as `�`.
+- **The code map covers Go, Python, JavaScript, TypeScript, C, C++, Java and Kotlin.** In Go it follows types. In the other languages it follows imports, so it does not see which function calls which.
 - **Binaries are not code-signed.** Windows SmartScreen or macOS Gatekeeper may warn you. Releases include checksums, SBOMs and GitHub build attestations that you can [verify](docs/INSTALL.md#verify-sha-256-checksum--extract).
 
 See the [security policy](SECURITY.md) for the threat model and for reporting a vulnerability.

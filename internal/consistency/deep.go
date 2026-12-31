@@ -465,6 +465,9 @@ func (s *evidenceSource) span(ls, le, page int) (string, error) {
 		}
 		for _, p := range s.pages {
 			if p.Page == page {
+				if p.Text == "" {
+					return "", fmt.Errorf("page %d of %q has no readable text", page, s.rel)
+				}
 				return p.Text, nil
 			}
 		}

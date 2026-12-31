@@ -2477,7 +2477,7 @@ func emitIngestSchema(stdout, stderr io.Writer) int {
 			"prepare_max_walk_entries":   20000,
 		},
 		"evidence_rules": map[string]string{
-			"text_or_code": "Provide 1-based inclusive line_start and line_end, canonical LF sha256 (from --prepare source_sha), and verbatim excerpt present in that line range.",
+			"text_or_code": "Provide 1-based inclusive line_start and line_end, sha256 from the package (at least 16 digits), and verbatim excerpt present in that line range.",
 			"pdf":          "Provide 1-based page > 0 (do not combine with line_start/line_end), sha256, and verbatim excerpt from that page.",
 			"docx":         "Provide 1-based paragraph range in line_start..line_end, sha256, and verbatim excerpt from that paragraph range.",
 		},
@@ -2488,14 +2488,14 @@ func emitIngestSchema(stdout, stderr io.Writer) int {
 					"schema_version":  consistency.IngestApplyVersion,
 					"target_rel_path": ".brain/wiki/architecture.md",
 					"title":           "Broker TLS & Frame Limits",
-					"kind":            "wiki",
+					"kind":            "topic",
 					"body":            "The broker enforces TLS 1.3 and a 4 MiB max frame limit.",
 					"evidence": []map[string]any{
 						{
 							"path":       "config/broker.yaml",
 							"line_start": 1,
 							"line_end":   6,
-							"sha256":     "<64-hex source_sha from kn ingest --prepare>",
+							"sha256":     "<hash printed in the package, at least 16 digits>",
 							"excerpt":    "max_frame_bytes: 4194304",
 						},
 					},
@@ -2506,13 +2506,13 @@ func emitIngestSchema(stdout, stderr io.Writer) int {
 			"schema_version":  consistency.IngestApplyVersion,
 			"target_rel_path": ".brain/wiki/spec-notes.md",
 			"title":           "PDF Spec Summary",
-			"kind":            "wiki",
+			"kind":            "topic",
 			"body":            "Page 2 defines the heartbeat timeout as 30s.",
 			"evidence": []map[string]any{
 				{
 					"path":    "docs/spec.pdf",
 					"page":    2,
-					"sha256":  "<64-hex source_sha from kn ingest --prepare>",
+					"sha256":  "<hash printed in the package, at least 16 digits>",
 					"excerpt": "heartbeat timeout: 30s",
 				},
 			},

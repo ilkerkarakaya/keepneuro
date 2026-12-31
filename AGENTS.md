@@ -11,10 +11,11 @@ KeepNeuro (`kn`) is a single static Go binary (`CGO_ENABLED=0`) providing verifi
 
 ## Repository Layout
 
-- `cmd/kn/` — CLI entry point (`init`, `install`, `update`, `sync`, `recall`, `remember`, `supersede`, `check`, `status`, `doctor`, `ingest`, `hook`, `mcp`, `benchmark`, `deinit`, `version`)
+- `cmd/kn/` — CLI entry point (`init`, `install`, `update`, `sync`, `recall`, `map`, `remember`, `supersede`, `check`, `status`, `doctor`, `ingest`, `hook`, `mcp`, `benchmark`, `deinit`, `version`)
 - `internal/adapter/` — harness hooks (`claude`, `codex`, `antigravity`), MCP server, portable `init`/`deinit`
 - `internal/benchmark/` — `kn benchmark`: questions from the index, search test, optional live comparison with the user's assistant
-- `internal/consistency/` — deterministic 5-rule `kn check` + zero-LLM deep/ingest package preparation
+- `internal/consistency/` — deterministic `kn check` rules, ingest runs (preview, limit, continuation, coverage) and page writing
+- `internal/projectmap/` — `kn map` and the Obsidian cards: links between documents, notes, shared names and code
 - `internal/extract/` — polyglot code, Markdown, YAML/JSON/TOML, DOCX, and pure-Go PDF extractors
 - `internal/index/` — SQLite FTS5 (BM25F contentless index), B-tree anchors, incremental & parallel chunked sync
 - `internal/memory/` — `.brain/memory/` Markdown record writer, supersede, crash-safe autonomous journal

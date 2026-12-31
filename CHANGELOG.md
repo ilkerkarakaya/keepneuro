@@ -8,9 +8,18 @@ All notable changes to KeepNeuro are documented in this file.
 - `kn benchmark` tests KeepNeuro on your own project without a model. `kn benchmark --live` asks your own assistant a few questions with and without KeepNeuro and compares tokens, time and opened files.
 - `kn update` moves everything on the machine to the installed version after an upgrade: global hooks, `/kn` skills, and the hooks and MCP entries of every registered project. The installers and Scoop run it for you. If something is left, your assistant or the terminal asks you before updating it.
 - `kn status` and `kn install --status` report hooks and MCP entries that start a missing or an older `kn`, and an older `kn` that comes first on `PATH`.
+- `kn ingest` first shows a preview: number of documents, unreadable pages and estimated tokens. Reading starts only after you approve that plan, stops at the limit (100,000 tokens unless you change it), and continues later where it stopped, also in the middle of a document. `kn ingest --coverage` shows what was read, cited or unreadable.
+- `kn map explain NAME` shows what refers to a document, note, part name, code file or function. `kn map path A B` shows how two of them connect. Connections that files state themselves are kept apart from names that only occur in both texts.
+- `kn obsidian` writes a card for each connected document, shared name and code folder to `.brain/_kn_map/`. It uses no model. The cards are not searched, are not sent to an assistant on their own and stay out of Git.
+- `kn check` compares the excerpts of wiki pages with their sources again. It also reports measurements that no cited excerpt states, and damage limits that a page presents without saying so.
 - A release gate builds every released version, sets up projects with it and upgrades them to the current source.
 
 ### Fixed
+- **PDF tables are read as rows.** Text is placed by its position on the page. Before, "60 V" could be split over three lines, and "145" and "135" could become "145135". Greek letters and signs from Symbol fonts, and text from many Adobe files, are now read correctly.
+- **Unreadable PDF characters are never guessed.** Each one is shown as `�`. Such a page can now be searched, and its results carry a warning. Before, "1.2" with a lost point could be accepted as evidence for "12". Quotes that cross a lost character, cut a number or drop a minus sign are refused.
+- A result from a long PDF page shows the matching rows instead of the top of the page.
+- A long document was only read up to the first package. The rest was skipped without a clear message.
+- Text that you add to `_kn_map.md` is no longer lost when the map is refreshed.
 - After an upgrade, a project could keep running an older `kn` while `kn status` called it healthy. This happened when its project hooks started another copy of `kn`. Working global hooks now take over when project hooks are missing or start a deleted or older `kn`.
 - An index built by an older version is now rebuilt once, so improved extractors also reach files that did not change.
 - `kn init` and `kn install` no longer write an older `kn` from `PATH` into hooks, and they reject a `--binary` path that does not exist.
@@ -19,7 +28,10 @@ All notable changes to KeepNeuro are documented in this file.
 - On Windows, `kn check --staged` could leave an empty folder in the temporary directory.
 
 ### Changed
-- Removed unused code. Behavior is the same.
+- `kn ingest` without options now shows the preview instead of the usage text. `--prepare` works as before.
+- Evidence in `kn ingest --apply` may use the first 16 digits of the source hash. The page stores the full hash.
+- Search results mark a measurement in a wiki page when the cited excerpts do not state it, and do not call that page verified.
+- Removed unused code.
 
 ## [2.7.0] - 2026-12-30
 

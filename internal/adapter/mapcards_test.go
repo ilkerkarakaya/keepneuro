@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/consistency"
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
@@ -59,6 +60,20 @@ func TestMapCardsNeverOverwriteEdits(t *testing.T) {
 	}
 	if rep, _ = SetupObsidian(repo, ObsidianOpts{Map: true}); rep.CardsWritten != 0 || len(rep.Written) != 0 {
 		t.Fatalf("a second run wrote files again: %+v", rep)
+	}
+	sync()
+	root, _ := workspace.ResolveRoot(repo)
+	st, err := index.OpenReadOnly(initRep.StateDir, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var indexed int
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM files WHERE path LIKE '%_kn_map%'`).Scan(&indexed); err != nil || indexed != 0 {
+		t.Errorf("%d map files are searchable, %v", indexed, err)
+	}
+	_ = st.Close()
+	if p, err := consistency.PreviewIngest(root, state, consistency.IngestPlanOpts{Targets: []string{".brain/_kn_map"}}); err == nil && p.Documents != 0 {
+		t.Errorf("map files can be ingested: %+v", p)
 	}
 	const hub, card, gone = ".brain/_kn_map.md", ".brain/_kn_map/parts/LM5164.md", ".brain/_kn_map/parts/SMBJ51A.md"
 	for _, rel := range []string{hub, card} {

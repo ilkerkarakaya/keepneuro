@@ -1,56 +1,77 @@
-# Grounded Document & Codebase Distillation (`kn ingest`)
+# Wiki pages from documents (`kn ingest`)
 
-KeepNeuro (`kn`) never makes hidden LLM API calls. Instead, `kn ingest` provides a deterministic, fail-closed **prepare → host agent → apply** protocol so your active coding assistant (Claude Code, Codex CLI, Antigravity, Cursor, VS Code, etc.) can distill existing documentation, specs, PDFs, DOCX files, or source folders into SHA-256-pinned `.brain/wiki/*.md` pages.
+KeepNeuro never calls a model on its own. `kn ingest` hands documents to the assistant you already use, checks what it writes, and stores the result as pages with sources in `.brain/wiki/`.
 
-> **Do I need `kn ingest` for every existing repository?**
-> No. Running `kn init` already indexes all supported source code, configs, Markdown, PDFs, and DOCX files locally into `index.sqlite3` (Layer 0) for instant `kn recall` and native hooks — and `kn init --bootstrap` mines up to 5 high-signal git revert/hotfix/breaking-change records with zero LLM calls. Use `kn ingest` (or `/kn ingest`) when you want distilled architectural summaries or curated `.brain/wiki/*.md` notes backed by verified source citations.
+> **Do I need this?** No. `kn init` already makes all documents searchable. Use ingest when you want summaries, comparisons of several sources, or a list of contradictions.
 
----
-
-## Easiest Way: `/kn ingest` Inside Your AI Assistant
-
-After running `kn install` once and `kn init` in your project, simply type inside Claude Code, Antigravity, Cursor, or Codex (`$kn ingest`):
+## In your assistant
 
 ```text
 /kn ingest docs/
 ```
 
-The `/kn` skill checks compatibility and archive folders, prepares bounded pages, then drafts wiki notes with citations and Obsidian links. It reports skipped or partial inputs and stops on conflicts. A permanent decision or rule requires your approval and direct support from the sources.
+1. You see how many documents there are, how many tokens they need and how many PDF pages cannot be read. No text has been sent at this point.
+2. You agree, choose a smaller folder, or stop.
+3. The assistant reads the documents in packages and writes pages. Finished pages are saved on the way.
+4. At the limit it stops and asks. The next run continues where this one ended, also in the middle of a document. Documents that did not change are not read twice.
 
-The CLI verifies source hashes, locations and excerpts. A real citation can still accompany a mistaken conclusion. Text recall marks wiki content with `summary`. For structured results, check the path under `.brain/wiki/` or the legacy `brain/wiki/`. Always consult the original passage before acting on a consequential claim.
+## Tokens
 
----
+The preview counts exactly the text that `kn` hands out, at 3.5 bytes per token. The real count depends on the model and the language. The assistant's own work comes on top, because its context is sent again at every step. `kn` cannot see or limit that part.
 
-## CLI Reference
+Packages are plain text. Text that was already handed out is replaced by a reference, lines that repeat on every page are printed once, and long rows of drawing characters are shortened. On one set of 70 documents this took 337,000 tokens instead of 716,000 in the older JSON format, and every line could be restored.
+
+The limit is 100,000 tokens. Change it with `--budget`.
+
+## Commands
 
 ```sh
-# 1. Print the exact --apply JSON contract and limits (works anywhere)
-kn ingest --schema
-
-# 2. Extract a bounded, sanitized JSON source package (defaults to '.' when no path is given)
-kn ingest docs/ --prepare --max-tokens 12000 --max-files 64
-kn ingest docs/ --prepare --max-tokens 12000 --max-files 64 --offset <next_offset>   # continue when next_offset is returned
-
-# 3. Apply a verified single-item or batch JSON payload atomically into .brain/wiki/*.md
-kn ingest --apply notes.json
+kn ingest docs/                      # preview, changes nothing
+kn ingest docs/ --start PLAN_ID      # approve exactly this plan
+kn ingest --next                     # first package
+kn ingest --next --received 1        # package 1 arrived, send the next one
+kn ingest docs/ --coverage           # what was read, cited or unreadable
+kn ingest --apply notes.json         # check and write pages
+kn ingest --schema                   # format of notes.json
 ```
 
-### Limits & Security Guarantees
+- **Approval.** A plan id belongs to one project, one set of files with their content, one assistant and one limit. If any of them changes, the id no longer works and you preview again.
+- **Lost packages.** Without `--received` the same package is sent again. It counts toward the limit again.
+- **Code.** Source and configuration files are left out, because [`kn map`](#code-and-connections) covers their connections. `--code` adds them. `--restart` reads everything again.
+- **File names.** The list of files is printed only when you run the preview yourself. When an assistant runs it, it gets totals per folder.
+- **Exit code 3** means that a person has to decide: no approved plan, a changed source, or the limit.
 
-| Limit / Check | Enforced Rule |
+`--coverage` keeps four things apart: whether a document can be read, how many of its lines were handed out, how many notes cite it, and whether it is a copy of another file. Handed out does not mean understood.
+
+`--prepare` is the older way to get one JSON package without a run. It does not continue inside a document. Check `truncated` in its output.
+
+## What is checked
+
+| Check | Result |
 | :--- | :--- |
-| **Prepare token cap** | Default `4,000`, maximum `16,000` serialized JSON tokens per page (`--max-tokens`) |
-| **Prepare file / walk caps** | Default `32`, max `128` files per batch page (`--max-files`), max `128` input paths, `64 MiB` raw bytes/page, `20,000` walked entries |
-| **Apply payload cap** | `8 MiB` regular file (no symlinks), max `128` wiki items per batch, max `32` evidence entries per item |
-| **Target confinement** | `target_rel_path` must stay strictly inside `.brain/wiki/*.md` (no symlinks, no ignored paths) |
-| **Fail-closed grounding** | Every evidence entry is re-verified live via `os.OpenRoot` against canonical-LF `sha256`, 1-based line/paragraph/PDF-page bounds, and case/whitespace-normalized `excerpt` match |
-| **Crash safety & sync** | Both forms use the lifecycle and ingest locks, an out-of-repo recovery journal, per-file atomic writes and strict post-write index verification. |
+| Path, hash, page or lines, and quoted text of every evidence entry | The whole batch is refused if one is wrong |
+| Quote that crosses an unreadable character, cuts a number or drops its minus sign | Refused |
+| Measurement in the page that no quote states with that unit | Written with a warning. Search results mark the value |
+| Value from an "Absolute Maximum Ratings" table that the page does not call a limit | Written with a warning |
+| Page that someone edited by hand | Refused with `target_conflict` |
 
-*Note on single-file vs. batch flows:* Passing a single regular file without `--offset`/`--max-files` emits a compact single-file `IngestPackage` (truncating chunks to `--max-tokens` without pagination); passing directories, multiple paths, or paging flags uses the paginated `IngestBatchPackage`. If a single oversized file is partially extracted in batch mode, pagination still advances past it — always inspect per-source `"truncated": true` flags and top-level `"skipped"` counts rather than assuming exhaustive coverage. If `kn ingest --apply` reports files were written but incremental index sync failed, run `kn sync` instead of re-applying.
+Units are converted, so a quote with 0.5 A supports 500 mA. Lines that say a value was calculated or estimated are not checked. When a line names a part, only evidence about that part counts. KeepNeuro cannot tell whether a sentence is right, so read new pages before you rely on them. `kn check` repeats these checks for stored pages.
 
----
+Limits: 8 MiB and 128 pages per batch, 32 evidence entries per page, 20,000 files per scan. Targets must be `.md` files in `.brain/wiki/`. Symlinks and ignored paths are refused. A crash in the middle of a batch is rolled back or finished by the next run. If pages were written but indexing failed, run `kn sync`.
 
-The single-file response always includes `truncated`. In a batch the final page can have `truncated: false` while a source on that page has `truncated: true`. Follow all offsets, check each source, and report gaps. Repeated scans may report the same skipped files. Do not sum repeated counters or disclose filtered paths.
+## Code and connections
+
+```sh
+kn map explain LM5164                # a part name, document, note, file or function
+kn map path docs/spec.md lib/run.go  # how two of them connect
+kn obsidian                          # the same map as pages for Obsidian
+```
+
+The map is built locally without a model. `cites`, `links to` and `uses` are stated by the files themselves. `mentions` only means that a name occurs in a text. `kn map path` uses mentions only with `--names` and says so.
+
+Go names are resolved by type, so methods with the same name are not mixed up. Python, JavaScript, TypeScript, C, C++, Java and Kotlin files are connected by their imports. Other languages have no code map yet.
+
+The pages in `.brain/_kn_map/` are generated, stay out of Git and are never used as evidence. If you add text to one of them, KeepNeuro keeps your version. `kn deinit --apply` removes the unchanged ones.
 
 ## Protecting existing pages
 
@@ -81,14 +102,14 @@ Run `kn ingest --schema` at any time to print this contract directly from `kn`:
     {
       "target_rel_path": ".brain/wiki/architecture.md",
       "title": "Broker TLS & Frame Limits",
-      "kind": "wiki",
+      "kind": "topic",
       "body": "The broker enforces TLS 1.3 and caps frame payloads at 4 MiB.",
       "evidence": [
         {
           "path": "config/broker.yaml",
           "line_start": 1,
           "line_end": 6,
-          "sha256": "<64-hex source_sha from kn ingest --prepare>",
+          "sha256": "<hash printed in the package, at least 16 digits>",
           "excerpt": "max_frame_bytes: 4194304"
         }
       ]
