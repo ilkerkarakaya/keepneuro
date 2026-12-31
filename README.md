@@ -319,7 +319,7 @@ Yes. Review the notes and wiki pages for private content, then commit `.brain/`.
 <details>
 <summary><b>Does it slow down my assistant?</b></summary>
 
-A hook starts, searches and exits for each prompt. On a Windows 11 desktop this took about 50 ms at the median and 55 to 100 ms at the 95th percentile, depending on what else was running. On GitHub's Linux, Windows and macOS runners the 95th percentile was 9, 32 and 29 ms.
+A hook starts, searches and exits for each prompt. On a Windows 11 desktop this took about 50 ms at the median and 55 to 100 ms at the 95th percentile, depending on what else was running. On GitHub's Linux, Windows and macOS runners the 95th percentile was 13, 42 and 31 ms.
 </details>
 
 ---

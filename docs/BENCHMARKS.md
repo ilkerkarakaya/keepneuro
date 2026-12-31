@@ -145,12 +145,12 @@ Time for a complete hook process, including program start, 95th percentile over 
 
 | Machine | p95 |
 | :--- | :---: |
-| GitHub `ubuntu-latest` | 8.9 ms |
-| GitHub `windows-latest` | 32.0 ms |
-| GitHub `macos-latest` (arm64) | 29.0 ms |
+| GitHub `ubuntu-latest` | 12.7 ms |
+| GitHub `windows-latest` | 42.0 ms |
+| GitHub `macos-latest` (arm64) | 30.8 ms |
 | Windows 11 desktop | 55 to 100 ms (median about 50 ms) |
 
-The desktop range comes from repeated runs with other programs open. The local target is 75 ms for each hook type, and most runs on this machine exceeded it for at least one type. An empty Go program already took about 30 ms on this machine. In an alternating run on the same machine, a lookup with a result took 76 ms with 2.7.0 and 80 ms with 2.6.2. GitHub runners enforce only the 250 ms limit. The GitHub values come from run [52629519999](https://github.com/ilkerkarakaya/keepneuro/actions/runs/52629519999).
+The desktop range comes from repeated runs with other programs open. The local target is 75 ms for each hook type, and most runs on this machine exceeded it for at least one type. An empty Go program already took about 30 ms on this machine. In an alternating run on the same machine, a lookup with a result took 76 ms with 2.7.0 and 80 ms with 2.6.2. GitHub runners enforce only the 250 ms limit. The GitHub values come from run [52828387420](https://github.com/ilkerkarakaya/keepneuro/actions/runs/52828387420) of the released commit.
 
 ### Reproducibility
 

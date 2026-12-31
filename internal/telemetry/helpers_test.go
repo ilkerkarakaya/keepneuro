@@ -48,10 +48,3 @@ func (s *UsageStore) RemainingBudget(ctx context.Context, sessionID string, sess
 	}
 	return max(0, sessionCap-used), nil
 }
-
-// SessionSnapshotWithTurn returns remaining budget, record_id -> latest record_sha delivered in
-// sessionID, and whether (sessionID, turnKey) was already recorded, all in a single SQLite query.
-func (s *UsageStore) SessionSnapshotWithTurn(ctx context.Context, sessionID, turnKey string, sessionCap int) (int, map[string]string, bool, error) {
-	rem, latest, _, turnSeen, err := s.SessionSnapshotFull(ctx, sessionID, turnKey, sessionCap)
-	return rem, latest, turnSeen, err
-}
