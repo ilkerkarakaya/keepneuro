@@ -112,7 +112,7 @@ func initCheckRegexes() {
 	})
 }
 
-// Check executes all 5 deterministic 0-token consistency rules over the indexed store.
+// Check executes all deterministic 0-token consistency rules over the indexed store.
 func Check(ctx context.Context, store *index.Store, opts CheckOpts) (CheckReport, error) {
 	initCheckRegexes()
 	if store == nil || store.DB() == nil {
@@ -154,7 +154,7 @@ func Check(ctx context.Context, store *index.Store, opts CheckOpts) (CheckReport
 		}
 	}
 	for _, fn := range []func(context.Context, *sql.DB, *checkPolicy) ([]Finding, error){
-		checkNumericUnit, checkSymbolRef, checkConfigEnv, checkAnchorDrift, checkLifecycle,
+		checkNumericUnit, checkSymbolRef, checkConfigEnv, checkAnchorDrift, checkLifecycle, checkNoteEvidence,
 	} {
 		fs, err := fn(ctx, store.DB(), pol)
 		if err != nil {

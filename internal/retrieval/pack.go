@@ -3,10 +3,13 @@ package retrieval
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/extract"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/security"
 )
@@ -29,7 +32,8 @@ type preparedHit struct {
 	raw        schema.RecallHitV2
 	origStart  int
 	origEnd    int
-	numbered   bool
+	numbered   bool // show line numbers
+	paged      bool // lines of a PDF page, which have no numbers
 	lines      []numberedLine
 	rendered   schema.RecallHitV2
 	block      string
@@ -175,6 +179,8 @@ func PackHitsWithOptions(candidates []schema.RecallHitV2, queryTerms []string, b
 	hits := make([]schema.RecallHitV2, len(kept))
 	for i, p := range kept {
 		h := p.rendered
+		h.UnsupportedValues = visibleValues(h)
+		h.Verified = h.Verified && len(h.UnsupportedValues) == 0
 		h.Tokens = EstimateTokens(p.block)
 		hits[i] = h
 	}
@@ -339,8 +345,73 @@ func prepareCandidate(c schema.RecallHitV2, qTerms []string) preparedHit {
 				score:  scoreLine(trimmed, qTerms),
 			})
 		}
+	} else if c.Page > 0 && c.LineStart == 0 {
+		// A PDF page is long. Show the matching rows, not the page header.
+		p.paged = true
+		for i, ln := range rawLines {
+			if trimmed := strings.TrimSpace(ln); trimmed != "" {
+				p.lines = append(p.lines, numberedLine{lineNo: i + 1, text: trimmed})
+			}
+		}
+		scorePageLines(c.Path, p.lines, qTerms)
 	}
 	return p
+}
+
+func isPartNumber(t string) bool {
+	return len(t) >= 4 && strings.ContainsAny(t, "0123456789") && strings.ContainsFunc(t, unicode.IsLetter)
+}
+
+// partNumbers returns the whole identifiers of a query. The search terms split
+// SMBJ51CA into parts, which would match every row of a part table.
+func partNumbers(query string) []string {
+	var out []string
+	for _, w := range strings.FieldsFunc(query, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.'
+	}) {
+		if w = strings.Trim(w, "-_."); isPartNumber(w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// scorePageLines ranks the lines of one PDF page. A word that repeats all over
+// the page, such as the part name in its header, says little about where the
+// answer is, so each word counts less the more lines contain it.
+func scorePageLines(path string, lines []numberedLine, qTerms []string) {
+	foldedPath := foldTextForLineMatch(path)
+	folded := make([]string, len(lines))
+	for i, l := range lines {
+		folded[i] = foldTextForLineMatch(l.text)
+	}
+	best := 0
+	for _, t := range qTerms {
+		var in []int
+		for i, f := range folded {
+			if strings.Contains(f, t) {
+				in = append(in, i)
+			}
+		}
+		weight := 120
+		if len(t) >= 6 || strings.ContainsAny(t, "_-.") {
+			weight = 240
+		}
+		if strings.Contains(foldedPath, t) {
+			weight = 1 // the whole file is about it
+		} else if isPartNumber(t) {
+			weight *= 2 // a part number names the row
+		}
+		for _, i := range in {
+			lines[i].score += max(1, weight/len(in))
+			best = max(best, lines[i].score)
+		}
+	}
+	for i := range lines {
+		if lines[i].score*3 < best {
+			lines[i].score = 0
+		}
+	}
 }
 
 func isCrossLinkFooterLine(line string) bool {
@@ -455,7 +526,7 @@ func renderPreparedHit(p *preparedHit, budgetTokens int) {
 		return
 	}
 
-	if p.numbered && len(p.lines) > 0 {
+	if (p.numbered || p.paged) && len(p.lines) > 0 {
 		renderNumberedHit(p, budgetTokens)
 		return
 	}
@@ -466,11 +537,16 @@ func renderNumberedHit(p *preparedHit, budgetTokens int) {
 	// Fast path: check if all non-blank numbered lines fit without truncation.
 	allFormatted := make([]string, len(p.lines))
 	for i, nl := range p.lines {
-		allFormatted[i] = fmt.Sprintf("L%d: %s", nl.lineNo, nl.text)
+		allFormatted[i] = nl.text
+		if p.numbered {
+			allFormatted[i] = fmt.Sprintf("L%d: %s", nl.lineNo, nl.text)
+		}
 	}
 	fullHit := p.raw
-	fullHit.LineStart = p.lines[0].lineNo
-	fullHit.LineEnd = p.lines[len(p.lines)-1].lineNo
+	if p.numbered {
+		fullHit.LineStart = p.lines[0].lineNo
+		fullHit.LineEnd = p.lines[len(p.lines)-1].lineNo
+	}
 	fullHit.Snippet = strings.Join(allFormatted, "\n")
 	fullBlk := formatHitHeader(fullHit) + "\n" + fullHit.Snippet
 	if tok := EstimateTokens(fullBlk); tok <= budgetTokens {
@@ -544,6 +620,11 @@ func renderNumberedHit(p *preparedHit, budgetTokens int) {
 				push(idx - 1)
 			}
 		}
+		// Table cells often sit a few lines from their label.
+		for d := 2; p.paged && d <= 8; d++ {
+			push(ranked[0] + d)
+			push(ranked[0] - d)
+		}
 	} else {
 		for i := 0; i < n; i++ {
 			if !isCrossLinkFooterLine(p.lines[i].text) {
@@ -577,7 +658,9 @@ func renderNumberedHit(p *preparedHit, budgetTokens int) {
 		}
 		bodyLines = append(bodyLines, compactTruncTag)
 		h := p.raw
-		h.LineStart, h.LineEnd = visStart, visEnd
+		if p.numbered {
+			h.LineStart, h.LineEnd = visStart, visEnd
+		}
 		h.Snippet = strings.Join(bodyLines, "\n")
 		blk := formatHitHeader(h) + "\n" + h.Snippet
 		return h, blk, EstimateTokens(blk)
@@ -620,7 +703,9 @@ func renderNumberedHit(p *preparedHit, budgetTokens int) {
 	// Single selected line exceeded budget (e.g. minified line): never emit half-cut literal; emit read pointer.
 	ptrLine := p.lines[order[0]].lineNo
 	h := p.raw
-	h.LineStart, h.LineEnd = ptrLine, ptrLine
+	if p.numbered {
+		h.LineStart, h.LineEnd = ptrLine, ptrLine
+	}
 	h.Snippet = truncationNotice(p.raw.Path, p.origStart, p.origEnd, p.raw.Page)
 	blk := formatHitHeader(h) + "\n" + h.Snippet
 	if tok := EstimateTokens(blk); tok <= budgetTokens {
@@ -742,12 +827,32 @@ func isPathDerivedRecordID(recordID, filePath string) bool {
 	return false
 }
 
+// visibleValues keeps the unsupported values that the snippet really shows.
+func visibleValues(h schema.RecallHitV2) []string {
+	if len(h.UnsupportedValues) == 0 {
+		return nil
+	}
+	var out []string
+	for _, q := range extract.Quantities(h.Snippet) {
+		if slices.Contains(h.UnsupportedValues, q.Raw) && !slices.Contains(out, q.Raw) {
+			out = append(out, q.Raw)
+		}
+	}
+	return out
+}
+
 func formatHitHeader(h schema.RecallHitV2) string {
 	loc := h.Path
 	if h.LineStart > 0 && h.LineEnd >= h.LineStart {
 		loc = fmt.Sprintf("%s:L%d-L%d", h.Path, h.LineStart, h.LineEnd)
 	} else if h.Page > 0 {
 		loc = fmt.Sprintf("%s#p%d", h.Path, h.Page)
+	}
+	if v := visibleValues(h); len(v) > 0 {
+		loc += " | not in its cited sources: " + strings.Join(v, ", ")
+	}
+	if h.Unreadable {
+		loc += " | \uFFFD = unreadable character, check the page"
 	}
 	if schema.IsAnyBrainWikiPath(h.Path) {
 		loc = "summary | " + loc

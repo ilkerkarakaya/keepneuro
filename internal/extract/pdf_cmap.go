@@ -8,9 +8,13 @@ import (
 
 type (
 	pdfFont struct {
-		cmap        *toUnicodeCMap
-		unmappedCID bool
-		encoding    string
+		cmap *toUnicodeCMap
+		// simple is nil for composite (Type0) fonts, whose codes are named
+		// by encoding instead.
+		simple   *byteEncoding
+		encoding string
+		widths   *fontWidths
+		symbol   bool
 	}
 	csRange struct {
 		byteLen int
@@ -34,6 +38,12 @@ func (pe *pageExtractor) loadFonts(res pdfDict) (map[string]*pdfFont, error) {
 		return out, err
 	}
 	for name, ref := range fDict {
+		// Pages usually share fonts. Parsing each one once saves most of the work.
+		id, shared := ref.(pdfRef)
+		if f := pe.doc.fonts[int(id)]; shared && f != nil {
+			out[name] = f
+			continue
+		}
 		dict, err := pe.doc.resolveDict(ref)
 		if err != nil || dict == nil {
 			if err != nil {
@@ -41,15 +51,15 @@ func (pe *pageExtractor) loadFonts(res pdfDict) (map[string]*pdfFont, error) {
 			}
 			continue
 		}
-		f := &pdfFont{encoding: "WinAnsiEncoding"}
+		f := &pdfFont{symbol: strings.HasPrefix(fontFamily(dict), "symbol")}
+		var encDict pdfDict
 		if ev, ok := dict["Encoding"]; ok {
 			if ev, err = pe.doc.resolve(ev); err != nil {
 				return nil, err
 			}
-			if en := asName(ev); en != "" {
-				f.encoding = en
-			} else if base := asName(asDict(ev)["BaseEncoding"]); base != "" {
-				f.encoding = base
+			if f.encoding = asName(ev); f.encoding == "" {
+				encDict = asDict(ev)
+				f.encoding = asName(encDict["BaseEncoding"])
 			}
 		}
 		if tuRef, ok := dict["ToUnicode"]; ok {
@@ -67,10 +77,18 @@ func (pe *pageExtractor) loadFonts(res pdfDict) (map[string]*pdfFont, error) {
 				}
 			}
 		}
-		if f.cmap == nil && asName(dict["Subtype"]) == "Type0" && (f.encoding == "Identity-H" || f.encoding == "Identity-V") {
-			f.unmappedCID = true
+		if asName(dict["Subtype"]) != "Type0" {
+			if f.simple, err = pe.simpleFontEncoding(dict, f.encoding, encDict); err != nil {
+				return nil, err
+			}
+		}
+		if f.widths, err = pe.loadWidths(dict); err != nil {
+			return nil, err
 		}
 		out[name] = f
+		if shared {
+			pe.doc.fonts[int(id)] = f
+		}
 	}
 	return out, nil
 }
@@ -246,17 +264,50 @@ func decodeUTF16BEWithOffset(raw []byte, offset uint32) string {
 	return string(runes)
 }
 
-func (pe *pageExtractor) emitString(raw []byte, f *pdfFont) error {
-	if len(raw) == 0 {
-		return nil
+// decodeString turns the codes of a shown string into text. An unreadable
+// glyph leaves a visible mark. The advance is in units of the font size.
+func (pe *pageExtractor) decodeString(raw []byte, f *pdfFont) (text string, advance float64, spaces, count int, known bool, err error) {
+	initPDFEncodings()
+	simple := &winAnsiTable
+	var widths *fontWidths
+	if f != nil {
+		simple, widths = f.simple, f.widths
 	}
-	if f != nil && f.cmap != nil {
-		for i := 0; i < len(raw); {
-			key, step := cmapKey{}, 0
+	known = widths != nil
+	var b strings.Builder
+	emit := func(s string) {
+		pe.glyphs++
+		s = publicText(s, f != nil && f.symbol)
+		if s != "" && !strings.ContainsRune(s, LostGlyph) && !strings.ContainsRune(s, 0) {
+			b.WriteString(s)
+			return
+		}
+		pe.lostGlyphs++
+		b.WriteRune(LostGlyph)
+	}
+	for i := 0; i < len(raw); {
+		var code uint32
+		step := 1
+		if f != nil && f.cmap != nil && simple != nil {
+			// Simple fonts always use one byte per glyph, even when /ToUnicode
+			// declares a two-byte range, as files from Adobe tools do.
+			code = uint32(raw[i])
+			s := f.cmap.mapping[cmapKey{1, code}]
+			if s == "" {
+				s = f.cmap.mapping[cmapKey{2, code}]
+			}
+			// /ToUnicode may leave out codes that the font's own encoding names.
+			if s == "" && simple[raw[i]] != 0 {
+				s = string(simple[raw[i]])
+			}
+			emit(s)
+		} else if f != nil && f.cmap != nil {
+			key := cmapKey{}
+			step = 0
 			for _, r := range f.cmap.ranges {
 				if i+r.byteLen <= len(raw) {
-					if code := bytesToU32(raw[i : i+r.byteLen]); code >= r.lo && code <= r.hi {
-						key, step = cmapKey{r.byteLen, code}, r.byteLen
+					if c := bytesToU32(raw[i : i+r.byteLen]); c >= r.lo && c <= r.hi {
+						key, step = cmapKey{r.byteLen, c}, r.byteLen
 						break
 					}
 				}
@@ -265,30 +316,39 @@ func (pe *pageExtractor) emitString(raw []byte, f *pdfFont) error {
 				step = min(f.cmap.fallbackLen, len(raw)-i)
 				key = cmapKey{step, bytesToU32(raw[i : i+step])}
 			}
-			i += step
-			pe.totalGlyphs++
-			if s, ok := f.cmap.mapping[key]; ok && s != "" && !strings.ContainsRune(s, utf8.RuneError) && !strings.ContainsRune(s, 0) {
-				pe.out.WriteString(s)
-			} else {
-				pe.unmappedGlyphs++
+			code = key.code
+			emit(f.cmap.mapping[key])
+		} else {
+			r := rune(0)
+			switch {
+			case simple != nil:
+				r = simple[raw[i]]
+			case strings.HasPrefix(f.encoding, "GBK"):
+				r, step = decodeGBK(raw[i:])
+				known = false // /W is indexed by CID, not by GBK code
+			default:
+				step = min(2, len(raw)-i)
+				if step == 2 && (strings.Contains(f.encoding, "UCS2") || strings.Contains(f.encoding, "UTF16")) {
+					r, _ = utf8.DecodeRuneInString(decodeUTF16BEWithOffset(raw[i:i+2], 0))
+					known = false
+				}
 			}
+			code = bytesToU32(raw[i : i+step])
+			emit(string(r))
 		}
-	} else if f != nil && f.unmappedCID {
-		n := max(1, len(raw)/2)
-		pe.totalGlyphs += n
-		pe.unmappedGlyphs += n
-	} else {
-		for _, b := range raw {
-			pe.totalGlyphs++
-			if r := decodeWinAnsiByte(b); r != 0 {
-				pe.out.WriteRune(r)
-			}
+		w, ok := widths.advance(code)
+		known = known && ok
+		advance += w
+		count++
+		if step == 1 && raw[i] == ' ' {
+			spaces++
 		}
+		i += step
 	}
-	if pe.doc.totalTextBytes+pe.out.Len() > maxExtractedBytes {
-		return fail(StatusLimitExceeded, "extracted text buffer limit")
+	if pe.doc.totalTextBytes+pe.out.Len()+b.Len() > maxExtractedBytes {
+		return "", 0, 0, 0, false, fail(StatusLimitExceeded, "extracted text buffer limit")
 	}
-	return nil
+	return b.String(), advance, spaces, count, known, nil
 }
 
 var winAnsi80To9F = [32]rune{

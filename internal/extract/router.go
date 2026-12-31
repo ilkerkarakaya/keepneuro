@@ -71,8 +71,10 @@ func ExtractBytes(relPath string, data []byte) (FileExtract, error) {
 		pages, err := ExtractPDFBytes(data)
 		fe := FileExtract{RelPath: relPath, Kind: "pdf", Status: DocumentStatus(pages, err), Pages: pages}
 		for i, p := range pages {
-			if p.Status == StatusOK && strings.TrimSpace(p.Text) != "" {
-				clean := sanitizeTextBlock(p.Text)
+			// Nothing below this point may see text that was not checked here.
+			fe.Pages[i].Text = ""
+			if p.Readable() {
+				clean := sanitizePage(p)
 				fe.Pages[i].Text = clean
 				fe.Passages = append(fe.Passages, Passage{HeadingPath: fmt.Sprintf("Page %d", p.Page), Text: clean, Page: p.Page})
 			}
@@ -3453,6 +3455,25 @@ func sanitizeLinesOpts(lines []string, allowCodeDottedRef bool) []string {
 func sanitizeTextBlock(s string) string {
 	norm := strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
 	return strings.Join(sanitizeLines(strings.Split(norm, "\n")), "\n")
+}
+
+// sanitizePage redacts secrets from PDF text. An unreadable glyph inside a key
+// must not hide it, so each line is also checked with the marks removed.
+func sanitizePage(p PageText) string {
+	lines := strings.Split(p.Text, "\n")
+	out := sanitizeLines(lines)
+	if p.Lost > 0 {
+		bare := make([]string, len(lines))
+		for i, l := range lines {
+			bare[i] = strings.ReplaceAll(l, string(LostGlyph), "")
+		}
+		for i, l := range sanitizeLines(bare) {
+			if l != bare[i] {
+				out[i] = "[REDACTED]"
+			}
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 func fileStem(relPath string) string {

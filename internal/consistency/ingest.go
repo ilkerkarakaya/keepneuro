@@ -52,6 +52,8 @@ type IngestSource struct {
 	SourceSHA  string        `json:"source_sha"`
 	Chunks     []IngestChunk `json:"chunks"`
 	Truncated  bool          `json:"truncated"`
+
+	pages []extract.PageText
 }
 
 // IngestBatchPackage is the token-bounded wire envelope for directory or multi-path `kn ingest --prepare`.
@@ -99,45 +101,107 @@ func IsRegularTargetFile(projectRoot, targetRelPath string) bool {
 	return err == nil && lfi.Mode()&os.ModeSymlink == 0 && lfi.Mode().IsRegular()
 }
 
-// PrepareIngestSources walks one or more project-relative files or directories with os.OpenRoot,
-// symlink rejection, fail-closed ignore filtering, deterministic lexical ordering, pagination,
-// and strict pretty-JSON token budget accounting.
-func PrepareIngestSources(projectRoot string, targets []string, opts IngestPrepareOpts) (IngestBatchPackage, error) {
+// ingestSources is the filtered list of files behind a set of ingest targets.
+type ingestSources struct {
+	canonRoot  string
+	root       *os.Root
+	matcher    *workspace.IgnoreMatcher
+	candidates []string
+	skipped    map[string]int // reasons without filenames
+}
+
+func (s *ingestSources) Close()             { _ = s.root.Close() }
+func (s *ingestSources) skip(reason string) { s.skipped[reason]++ }
+
+// noSymlinkInPath rejects a path when any part of it is a symlink.
+func noSymlinkInPath(canonRoot, rel string) error {
+	if rel == "" || rel == "." {
+		return nil
+	}
+	cur := canonRoot
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		cur = filepath.Join(cur, seg)
+		lfi, lerr := os.Lstat(cur)
+		if lerr != nil {
+			return lerr
+		}
+		if lfi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink rejected")
+		}
+	}
+	return nil
+}
+
+// load reads and sanitizes one candidate. It is safe for concurrent use. The
+// reason is empty on success and never names the file.
+func (s *ingestSources) load(rel string) (src IngestSource, size int64, reason string) {
+	cleanRel := rel
+	if sanitizeFields(&cleanRel) != nil {
+		return src, 0, "sanitized"
+	}
+	if noSymlinkInPath(s.canonRoot, rel) != nil {
+		return src, 0, "symlink"
+	}
+	exactRel, raw, err := workspace.ReadNonIgnoredRegularFile(s.root, s.canonRoot, rel, extract.MaxDecompressedBytes, s.matcher)
+	switch {
+	case errors.Is(err, workspace.ErrSymlinkPath):
+		return src, 0, "symlink"
+	case errors.Is(err, workspace.ErrIgnoredPath):
+		return src, 0, "ignored"
+	case err != nil && strings.Contains(err.Error(), "exceeds size limit"):
+		return src, 0, "oversized"
+	case err != nil:
+		return src, 0, "unreadable"
+	}
+	size = int64(len(raw))
+	canonSHA, _, _ := workspace.HashEvidenceBytes(exactRel, raw)
+	fe, extErr := extract.ExtractBytes(exactRel, raw)
+	if extErr != nil && len(fe.Passages) == 0 {
+		return src, size, "unreadable"
+	}
+	src = IngestSource{SourcePath: cleanRel, Kind: fe.Kind, SourceSHA: canonSHA, Chunks: []IngestChunk{}, pages: fe.Pages}
+	for _, p := range fe.Passages {
+		txt, head := p.Text, p.HeadingPath
+		if sanitizeFields(&txt, &head) != nil || strings.TrimSpace(txt) == "" {
+			continue
+		}
+		src.Chunks = append(src.Chunks, IngestChunk{
+			Index: len(src.Chunks) + 1, Heading: head, LineStart: p.LineStart, LineEnd: p.LineEnd, Page: p.Page, Text: txt,
+		})
+	}
+	if len(src.Chunks) == 0 {
+		return src, size, "empty"
+	}
+	return src, size, ""
+}
+
+func openIngestSources(projectRoot string, targets []string) (_ *ingestSources, err error) {
 	if len(targets) == 0 {
-		return IngestBatchPackage{}, errors.New("at least one target path is required")
+		return nil, errors.New("at least one target path is required")
 	}
 	if len(targets) > maxIngestInputPaths {
-		return IngestBatchPackage{}, fmt.Errorf("too many input paths (%d > %d)", len(targets), maxIngestInputPaths)
+		return nil, fmt.Errorf("too many input paths (%d > %d)", len(targets), maxIngestInputPaths)
 	}
-	if opts.Offset < 0 {
-		return IngestBatchPackage{}, errors.New("offset must be non-negative")
-	}
-	maxTokens := opts.MaxTokens
-	if maxTokens <= 0 {
-		maxTokens = 4000
-	} else if maxTokens > 16000 {
-		maxTokens = 16000
-	}
-	maxFiles := opts.MaxFiles
-	if maxFiles <= 0 {
-		maxFiles = defaultIngestMaxFiles
-	} else if maxFiles > maxIngestMaxFiles {
-		maxFiles = maxIngestMaxFiles
-	}
-
 	canonRoot, err := workspace.ResolveRoot(projectRoot)
 	if err != nil {
-		return IngestBatchPackage{}, err
+		return nil, err
 	}
 	rh, err := os.OpenRoot(canonRoot)
 	if err != nil {
-		return IngestBatchPackage{}, err
+		return nil, err
 	}
-	defer rh.Close()
+	defer func() {
+		if err != nil {
+			_ = rh.Close()
+		}
+	}()
 
 	matcher, err := workspace.NewIgnoreMatcherForRoot(rh, canonRoot, nil)
 	if err != nil {
-		return IngestBatchPackage{}, fmt.Errorf("load ignore matcher: %w", err)
+		return nil, fmt.Errorf("load ignore matcher: %w", err)
 	}
 
 	skipped := map[string]int{}
@@ -145,27 +209,6 @@ func PrepareIngestSources(projectRoot string, targets []string, opts IngestPrepa
 	seen := map[string]bool{}
 	var candidates []string
 	walkedEntries := 0
-
-	checkRelChainNoSymlink := func(rel string) error {
-		if rel == "" || rel == "." {
-			return nil
-		}
-		cur := canonRoot
-		for _, seg := range strings.Split(rel, "/") {
-			if seg == "" || seg == "." {
-				continue
-			}
-			cur = filepath.Join(cur, seg)
-			lfi, lerr := os.Lstat(cur)
-			if lerr != nil {
-				return lerr
-			}
-			if lfi.Mode()&os.ModeSymlink != 0 {
-				return fmt.Errorf("symlink rejected")
-			}
-		}
-		return nil
-	}
 
 	var walkDir func(relDir string) error
 	walkDir = func(relDir string) error {
@@ -243,13 +286,13 @@ func PrepareIngestSources(projectRoot string, targets []string, opts IngestPrepa
 		if normRel != "." {
 			safeTarget := normRel
 			if sanitizeFields(&safeTarget) != nil {
-				return IngestBatchPackage{}, fmt.Errorf("ingest target blocked by secret/injection filter")
+				return nil, fmt.Errorf("ingest target blocked by secret/injection filter")
 			}
 			if _, err := security.SafeJoin(canonRoot, normRel); err != nil {
-				return IngestBatchPackage{}, sanitizeErr(err)
+				return nil, sanitizeErr(err)
 			}
-			if err := checkRelChainNoSymlink(normRel); err != nil {
-				return IngestBatchPackage{}, sanitizeErr(fmt.Errorf("target %q: %w", safeTarget, err))
+			if err := noSymlinkInPath(canonRoot, normRel); err != nil {
+				return nil, sanitizeErr(fmt.Errorf("target %q: %w", safeTarget, err))
 			}
 			lowTop := strings.ToLower(normRel)
 			activeBrainLow := strings.ToLower(schema.ActiveBrainDirOrDefault(canonRoot))
@@ -265,7 +308,7 @@ func PrepareIngestSources(projectRoot string, targets []string, opts IngestPrepa
 			fi, err = rh.Stat(normRel)
 		}
 		if err != nil {
-			return IngestBatchPackage{}, sanitizeErr(fmt.Errorf("stat target %q: %w", sanitizeCheckPath(rawTarget), err))
+			return nil, sanitizeErr(fmt.Errorf("stat target %q: %w", sanitizeCheckPath(rawTarget), err))
 		}
 		if fi.IsDir() {
 			if normRel != "." {
@@ -275,7 +318,7 @@ func PrepareIngestSources(projectRoot string, targets []string, opts IngestPrepa
 				}
 			}
 			if err := walkDir(normRel); err != nil {
-				return IngestBatchPackage{}, err
+				return nil, err
 			}
 			continue
 		}
@@ -298,6 +341,36 @@ func PrepareIngestSources(projectRoot string, targets []string, opts IngestPrepa
 	}
 
 	sort.Strings(candidates)
+
+	return &ingestSources{canonRoot, rh, matcher, candidates, skipped}, nil
+}
+
+// PrepareIngestSources walks one or more project-relative files or directories with os.OpenRoot,
+// symlink rejection, fail-closed ignore filtering, deterministic lexical ordering, pagination,
+// and strict pretty-JSON token budget accounting.
+func PrepareIngestSources(projectRoot string, targets []string, opts IngestPrepareOpts) (IngestBatchPackage, error) {
+	if opts.Offset < 0 {
+		return IngestBatchPackage{}, errors.New("offset must be non-negative")
+	}
+	maxTokens := opts.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = 4000
+	} else if maxTokens > 16000 {
+		maxTokens = 16000
+	}
+	maxFiles := opts.MaxFiles
+	if maxFiles <= 0 {
+		maxFiles = defaultIngestMaxFiles
+	} else if maxFiles > maxIngestMaxFiles {
+		maxFiles = maxIngestMaxFiles
+	}
+
+	srcs, err := openIngestSources(projectRoot, targets)
+	if err != nil {
+		return IngestBatchPackage{}, err
+	}
+	defer srcs.Close()
+	candidates, skipped, addSkip := srcs.candidates, srcs.skipped, srcs.skip
 
 	pkg := IngestBatchPackage{
 		SchemaVersion: schema.SchemaVersion,
@@ -322,71 +395,18 @@ func PrepareIngestSources(projectRoot string, targets []string, opts IngestPrepa
 			pkg.NextOffset = idx
 			break
 		}
-		rel := candidates[idx]
-		cleanRel := rel
-		if sanitizeFields(&cleanRel) != nil {
-			addSkip("sanitized")
+		src, size, reason := srcs.load(candidates[idx])
+		if reason != "" {
+			addSkip(reason)
 			nextIdx = idx + 1
 			continue
 		}
-		if err := checkRelChainNoSymlink(rel); err != nil {
-			addSkip("symlink")
-			nextIdx = idx + 1
-			continue
-		}
-		exactRel, raw, rerr := workspace.ReadNonIgnoredRegularFile(rh, canonRoot, rel, extract.MaxDecompressedBytes, matcher)
-		if rerr != nil {
-			switch {
-			case errors.Is(rerr, workspace.ErrSymlinkPath):
-				addSkip("symlink")
-			case errors.Is(rerr, workspace.ErrIgnoredPath):
-				addSkip("ignored")
-			case strings.Contains(rerr.Error(), "exceeds size limit"):
-				addSkip("oversized")
-			default:
-				addSkip("unreadable")
-			}
-			nextIdx = idx + 1
-			continue
-		}
-		if pageRawBytes > 0 && pageRawBytes+int64(len(raw)) > maxIngestPageRawBytes {
+		if pageRawBytes > 0 && pageRawBytes+size > maxIngestPageRawBytes {
 			pkg.Truncated = true
 			pkg.NextOffset = idx
 			break
 		}
-		pageRawBytes += int64(len(raw))
-		canonSHA, _, _ := workspace.HashEvidenceBytes(exactRel, raw)
-		fe, extErr := extract.ExtractBytes(exactRel, raw)
-		if extErr != nil && len(fe.Passages) == 0 {
-			addSkip("unreadable")
-			nextIdx = idx + 1
-			continue
-		}
-		src := IngestSource{
-			SourcePath: cleanRel,
-			Kind:       fe.Kind,
-			SourceSHA:  canonSHA,
-			Chunks:     []IngestChunk{},
-		}
-		for _, p := range fe.Passages {
-			txt, head := p.Text, p.HeadingPath
-			if sanitizeFields(&txt, &head) != nil || strings.TrimSpace(txt) == "" {
-				continue
-			}
-			src.Chunks = append(src.Chunks, IngestChunk{
-				Index:     len(src.Chunks) + 1,
-				Heading:   head,
-				LineStart: p.LineStart,
-				LineEnd:   p.LineEnd,
-				Page:      p.Page,
-				Text:      txt,
-			})
-		}
-		if len(src.Chunks) == 0 {
-			addSkip("empty")
-			nextIdx = idx + 1
-			continue
-		}
+		pageRawBytes += size
 
 		// Try fitting full source into current page.
 		tryFull := pkg
@@ -832,6 +852,9 @@ type AppliedIngestTarget struct {
 	AbsPath string
 	RelPath string
 	SHA256  string
+	// Warnings lists values that the cited excerpts do not state. The page is
+	// written anyway, and recall marks those values.
+	Warnings []string
 }
 
 // ApplyIngestWithReplacement requires the same lifecycle lock as
@@ -944,10 +967,16 @@ func ApplyIngestWithReplacement(projectRoot, stateDir string, payload []byte, re
 		targetAbs string
 		doc       []byte
 		postHash  string
+		warnings  []string
 	}
 	plans := make([]plannedWrite, 0, len(batch.Items))
 	seenNorm := map[string]bool{}
 	seenDirs := map[string]bool{}
+	sources, err := newEvidenceReader(resolvedRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer sources.Close()
 
 	for idx, in := range batch.Items {
 		if in.SchemaVersion != 0 && in.SchemaVersion != batch.SchemaVersion {
@@ -999,7 +1028,7 @@ func ApplyIngestWithReplacement(projectRoot, stateDir string, payload []byte, re
 			if strings.TrimSpace(ev.SHA256) == "" || strings.TrimSpace(ev.Excerpt) == "" {
 				return nil, fmt.Errorf("item[%d].evidence[%d]: sha256 and excerpt are required in batch mode", idx, j)
 			}
-			if err := checkEvidence(resolvedRoot, ev.Path, ev.LineStart, ev.LineEnd, ev.Page, ev.SHA256, ev.Excerpt); err != nil {
+			if err := sources.check(ev.Path, ev.LineStart, ev.LineEnd, ev.Page, ev.SHA256, ev.Excerpt); err != nil {
 				return nil, fmt.Errorf("item[%d].evidence[%d]: %w", idx, j, err)
 			}
 		}
@@ -1015,7 +1044,14 @@ func ApplyIngestWithReplacement(projectRoot, stateDir string, payload []byte, re
 		}
 		doc := []byte(fmt.Sprintf("---\n%s---\n\n# %s\n\n%s\n", string(fm), strings.TrimSpace(in.Title), strings.TrimSpace(in.Body)))
 		doc = sealWiki(doc)
-		plans = append(plans, plannedWrite{normRel: normTarget, targetAbs: targetAbs, doc: doc, postHash: sha256HexBytes(doc)})
+		warnings := noteWarnings(in.Body, in.Evidence, func(e schema.EvidenceV2) string {
+			s, err := sources.open(e.Path)
+			if err != nil {
+				return ""
+			}
+			return s.context(e)
+		})
+		plans = append(plans, plannedWrite{normRel: normTarget, targetAbs: targetAbs, doc: doc, postHash: sha256HexBytes(doc), warnings: warnings})
 	}
 
 	// Phase 2: Capture all pre-images up front and persist durable recovery intent (when stateDir set)
@@ -1197,7 +1233,7 @@ func ApplyIngestWithReplacement(projectRoot, stateDir string, payload []byte, re
 	for i, p := range plans {
 		snap := preSnaps[i]
 		if snap.unchanged {
-			targets = append(targets, AppliedIngestTarget{AbsPath: p.targetAbs, RelPath: p.normRel, SHA256: snap.preHash})
+			targets = append(targets, AppliedIngestTarget{AbsPath: p.targetAbs, RelPath: p.normRel, SHA256: snap.preHash, Warnings: p.warnings})
 			continue
 		}
 		if ingestBeforeWriteHookFn != nil {
@@ -1212,9 +1248,10 @@ func ApplyIngestWithReplacement(projectRoot, stateDir string, payload []byte, re
 		}
 		written = append(written, snap)
 		targets = append(targets, AppliedIngestTarget{
-			AbsPath: p.targetAbs,
-			RelPath: p.normRel,
-			SHA256:  p.postHash,
+			AbsPath:  p.targetAbs,
+			RelPath:  p.normRel,
+			SHA256:   p.postHash,
+			Warnings: p.warnings,
 		})
 	}
 	// Phase 4: Durably mark committed BEFORE deleting the journal so a transient delete failure

@@ -36,6 +36,13 @@ const (
 type PageText struct {
 	Page         int
 	Text, Status string
+	Glyphs, Lost int // decoded glyphs and how many of them are unreadable
+}
+
+// Readable reports whether the page has usable text. A page with unreadable
+// glyphs stays usable while most of it can be read. Every gap is marked.
+func (p PageText) Readable() bool {
+	return strings.TrimSpace(p.Text) != "" && (p.Status == StatusOK || p.Status == StatusGlyphLoss && p.Lost*4 <= p.Glyphs)
 }
 
 type ExtractError struct{ Status, Message string }
@@ -88,7 +95,7 @@ func ExtractPDFBytes(data []byte) (pages []PageText, retErr error) {
 	doc := &pdfDoc{
 		data: data, xref: map[int]xrefEntry{}, objCache: map[int]any{},
 		objStmCache: map[int]map[int]any{}, resolving: map[int]bool{},
-		deadline: time.Now().Add(DefaultWatchdogTimeout),
+		deadline: time.Now().Add(DefaultWatchdogTimeout), fonts: map[int]*pdfFont{},
 	}
 	if err := doc.loadXRef(); err != nil {
 		return nil, err
@@ -148,6 +155,7 @@ type (
 		resolveDepth, formInvokes, totalTextBytes int
 		decompressed, processedBytes              int64
 		deadline                                  time.Time
+		fonts                                     map[int]*pdfFont
 	}
 )
 
@@ -636,13 +644,17 @@ func (d *pdfDoc) collectPages(ref any, inh pdfDict, visited map[int]bool, out *[
 }
 
 type pageExtractor struct {
-	doc                         *pdfDoc
-	out                         strings.Builder
-	totalGlyphs, unmappedGlyphs int
+	doc        *pdfDoc
+	out        strings.Builder
+	glyphs     int
+	lostGlyphs int
+	st         graphicsState
+	tm, tlm    pdfMatrix
+	cur        textCursor
 }
 
 func (d *pdfDoc) extractPage(pageNum int, pn pageNode) (PageText, error) {
-	pe := &pageExtractor{doc: d}
+	pe := &pageExtractor{doc: d, st: graphicsState{ctm: identityMatrix, scale: 1}, tm: identityMatrix, tlm: identityMatrix}
 	cv, err := d.resolve(pn.dict["Contents"])
 	if err != nil {
 		return PageText{}, err
@@ -677,17 +689,21 @@ func (d *pdfDoc) extractPage(pageNum int, pn pageNode) (PageText, error) {
 	}
 	var lines []string
 	for _, ln := range strings.Split(pe.out.String(), "\n") {
-		if ln = strings.TrimSpace(ln); ln != "" {
+		// Neighboring marks say no more than one.
+		for strings.Contains(ln, "\uFFFD\uFFFD") {
+			ln = strings.ReplaceAll(ln, "\uFFFD\uFFFD", "\uFFFD")
+		}
+		if ln = strings.Join(strings.Fields(ln), " "); ln != "" {
 			lines = append(lines, ln)
 		}
 	}
 	text, status := strings.Join(lines, "\n"), StatusOK
-	if pe.unmappedGlyphs > 0 {
+	if pe.lostGlyphs > 0 {
 		status = StatusGlyphLoss
 	} else if text == "" {
 		status = StatusNoText
 	}
-	return PageText{pageNum, text, status}, nil
+	return PageText{Page: pageNum, Text: text, Status: status, Glyphs: pe.glyphs, Lost: pe.lostGlyphs}, nil
 }
 
 func (pe *pageExtractor) ensureNL() {
@@ -716,8 +732,7 @@ func (pe *pageExtractor) execStream(stream []byte, res pdfDict, depth int) error
 		return err
 	}
 
-	var curFont *pdfFont
-	var fontStack []*pdfFont
+	var stack []graphicsState
 	var ops []any
 	p := pdfParser{data: stream}
 
@@ -757,33 +772,79 @@ func (pe *pageExtractor) execStream(stream []byte, res pdfDict, depth int) error
 			ops = append(ops, nil)
 			continue
 		case "q":
-			if len(fontStack) >= maxFontStack {
+			if len(stack) >= maxFontStack {
 				return fail(StatusLimitExceeded, "graphics state stack limit")
 			}
-			fontStack = append(fontStack, curFont)
+			stack = append(stack, pe.st)
 		case "Q":
-			if n := len(fontStack); n > 0 {
-				curFont, fontStack = fontStack[n-1], fontStack[:n-1]
+			if n := len(stack); n > 0 {
+				pe.st, stack = stack[n-1], stack[:n-1]
 			}
-		case "BT", "ET", "Tm", "T*":
-			pe.ensureNL()
+		case "cm":
+			if m, ok := matrixFrom(ops); ok {
+				pe.st.ctm = m.mul(pe.st.ctm)
+			}
+		case "BT":
+			pe.tm, pe.tlm, pe.cur.moved = identityMatrix, identityMatrix, true
+		case "ET":
+			pe.cur.moved = true
+		case "Tm":
+			pe.cur.moved = true
+			if m, ok := matrixFrom(ops); ok {
+				pe.tm, pe.tlm = m, m
+			} else {
+				pe.cur.known = false
+			}
+		case "T*":
+			pe.cur.moved = true
+			pe.nextLine(0, -pe.st.leading)
 		case "Tf":
 			if len(ops) >= 2 {
-				curFont = fonts[asName(ops[len(ops)-2])]
+				pe.st.font = fonts[asName(ops[len(ops)-2])]
+				pe.st.size, _ = asFloat(ops[len(ops)-1])
+			}
+		case "Tc", "Tw", "Tz", "TL", "Ts":
+			if len(ops) >= 1 {
+				if v, ok := asFloat(ops[len(ops)-1]); ok {
+					switch word {
+					case "Tc":
+						pe.st.charSpace = v
+					case "Tw":
+						pe.st.wordSpace = v
+					case "Tz":
+						pe.st.scale = v / 100
+					case "TL":
+						pe.st.leading = v
+					case "Ts":
+						pe.st.rise = v
+					}
+				}
 			}
 		case "Td", "TD":
 			if len(ops) >= 2 {
-				if ty, ok := asFloat(ops[len(ops)-1]); ok && ty != 0 {
-					pe.ensureNL()
+				tx, okX := asFloat(ops[len(ops)-2])
+				ty, okY := asFloat(ops[len(ops)-1])
+				if okX && okY {
+					if word == "TD" {
+						pe.st.leading = -ty
+					}
+					// Without glyph widths only a vertical move is a safe break.
+					pe.cur.moved = pe.cur.moved || ty != 0
+					pe.nextLine(tx, ty)
 				}
 			}
 		case "Tj", "'", `"`:
 			if word != "Tj" {
-				pe.ensureNL()
+				if n := len(ops); word == `"` && n >= 3 {
+					pe.st.wordSpace, _ = asFloat(ops[n-3])
+					pe.st.charSpace, _ = asFloat(ops[n-2])
+				}
+				pe.cur.moved = true
+				pe.nextLine(0, -pe.st.leading)
 			}
 			if len(ops) >= 1 {
 				if raw, ok := ops[len(ops)-1].([]byte); ok {
-					if err := pe.emitString(raw, curFont); err != nil {
+					if err := pe.showText(raw); err != nil {
 						return err
 					}
 				}
@@ -793,13 +854,11 @@ func (pe *pageExtractor) execStream(stream []byte, res pdfDict, depth int) error
 				if arr, ok := ops[len(ops)-1].([]any); ok {
 					for _, el := range arr {
 						if raw, ok := el.([]byte); ok {
-							if err := pe.emitString(raw, curFont); err != nil {
+							if err := pe.showText(raw); err != nil {
 								return err
 							}
-						} else if adj, ok := asFloat(el); ok && adj < -180 {
-							if s := pe.out.String(); len(s) > 0 && s[len(s)-1] != ' ' && s[len(s)-1] != '\n' {
-								pe.out.WriteByte(' ')
-							}
+						} else if adj, ok := asFloat(el); ok {
+							pe.kern(adj)
 						}
 					}
 				}
@@ -844,10 +903,21 @@ func (pe *pageExtractor) execForm(xRef any, res pdfDict, depth int) error {
 		maps.Copy(fRes, res)
 		maps.Copy(fRes, fr)
 	}
+	mv, err := pe.doc.resolve(stm.dict["Matrix"])
+	if err != nil {
+		return err
+	}
+	saved, savedTm, savedTlm := pe.st, pe.tm, pe.tlm
+	if arr, ok := mv.([]any); ok {
+		if m, ok := matrixFrom(arr); ok {
+			pe.st.ctm = m.mul(pe.st.ctm)
+		}
+	}
 	pe.ensureNL()
 	if err := pe.execStream(fb, fRes, depth+1); err != nil {
 		return err
 	}
 	pe.ensureNL()
+	pe.st, pe.tm, pe.tlm = saved, savedTm, savedTlm
 	return nil
 }

@@ -405,3 +405,35 @@ func TestPackHits_NoDuplicatePathHeaderAndWikilinkFooterNeverStealsEvidence(t *t
 		t.Fatalf("unrelated line leaked into matched passage hit:\n%s", packed[1].Snippet)
 	}
 }
+
+func TestPackHitsShowsMatchingRowOfPDFPage(t *testing.T) {
+	page := []string{"ACME X100", "Document number 40375", "Electrical characteristics"}
+	for i := range 80 {
+		page = append(page, fmt.Sprintf("Leakage current of input %d is small and has no limit in this table", i))
+	}
+	page = append(page, "Gate threshold voltage 1.1 1.4 1.8 V", "Turn-on delay \uFFFD 12 ns", "ACME X100")
+	hits, used := PackHitsWithOptions([]schema.RecallHitV2{{RecordID: "docs/X100.pdf#p3", Path: "docs/X100.pdf", Page: 3, Snippet: strings.Join(page, "\n"), Score: 1, Unreadable: true, Verified: true}},
+		[]string{"x100", "gate", "threshold", "voltage"}, 160, 3, nil, true, false, true)
+	if len(hits) != 1 || used > 160 {
+		t.Fatalf("hits=%+v used=%d", hits, used)
+	}
+	if h := hits[0]; !strings.Contains(h.Snippet, "1.1 1.4 1.8 V") || h.LineStart != 0 || !strings.Contains(h.Snippet, "read docs/X100.pdf#p3") {
+		t.Errorf("snippet:\n%s", h.Snippet)
+	}
+	// The warning stays even when the marked line itself was cut.
+	if out := FormatStrictEnvelope(schema.RecallResultV2{Hits: hits}); !strings.Contains(out, "[docs/X100.pdf#p3 | \uFFFD = unreadable character, check the page]") {
+		t.Errorf("no warning in:\n%s", out)
+	}
+}
+
+func TestPackHitsMarksUnsupportedValues(t *testing.T) {
+	hit := schema.RecallHitV2{RecordID: "w", Path: ".brain/wiki/a.md", LineStart: 3, LineEnd: 4, Score: 1, Verified: true,
+		Snippet: "The regulator is certified for 9000 V.\nIt runs from 5 V.", UnsupportedValues: []string{"9000 V", "7 A"}}
+	hits, _ := PackHitsWithOptions([]schema.RecallHitV2{hit}, []string{"regulator"}, 320, 3, nil, true, false, true)
+	if len(hits) != 1 || hits[0].Verified || len(hits[0].UnsupportedValues) != 1 {
+		t.Fatalf("hits=%+v", hits)
+	}
+	if out := FormatStrictEnvelope(schema.RecallResultV2{Hits: hits}); !strings.Contains(out, "not in its cited sources: 9000 V]") {
+		t.Errorf("no mark in:\n%s", out)
+	}
+}

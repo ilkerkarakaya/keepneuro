@@ -18,6 +18,7 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/consistency"
 	"github.com/ilkerkarakaya/keepneuro/internal/extract"
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
@@ -545,9 +546,16 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 		if title == "" {
 			title = path.Base(cleanPath)
 		}
+		var unsupported []string
+		if r.evidHashes != "" && schema.IsAnyBrainWikiPath(r.filePath) {
+			if _, raw, err := workspace.ReadNonIgnoredRegularFile(rootHandle, store.CanonicalRoot(), r.filePath, maxLiveFallbackBytes, ignoreMatcher); err == nil {
+				unsupported = consistency.UnsupportedNoteValues(raw, cleanBody)
+			}
+		}
 		verifiedCands = append(verifiedCands, schema.RecallHitV2{
 			RecordID: cleanID, RecordSHA: r.fileSHA, Kind: r.kind, Status: extract.CanonicalStatus(r.recStatus), Title: title, Path: cleanPath,
 			Heading: cleanHead, LineStart: r.lineStart, LineEnd: r.lineEnd, Page: r.page,
+			Unreadable: r.page > 0 && extract.HasLostGlyph(cleanBody), UnsupportedValues: unsupported,
 			Snippet: cleanBody, Score: sc.score, Verified: hitVerified,
 		})
 		perFileCount[r.filePath]++
@@ -569,6 +577,7 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 	windowTerms := append(append([]string(nil), terms...), anchors.symbols...)
 	windowTerms = append(windowTerms, anchors.errors...)
 	windowTerms = append(windowTerms, anchors.records...)
+	windowTerms = append(windowTerms, partNumbers(query)...)
 	withEnvelope := opts.Strict || opts.IncludeEnvelope
 	packed, used := PackHitsWithOptions(verifiedCands, windowTerms, budget, maxHits, opts.SkipIDs, withEnvelope, opts.CompactHeader, opts.Strict && !recordScoped)
 	if len(packed) == 0 {

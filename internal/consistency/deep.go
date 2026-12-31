@@ -261,6 +261,11 @@ func ApplyDeepResult(projectRoot string, payload []byte) ([]Finding, error) {
 		return nil, fmt.Errorf("invalid deep result payload (schema=%d, err=%v)", in.SchemaVersion, err)
 	}
 	out := make([]Finding, 0, len(in.Findings))
+	sources, err := newEvidenceReader(projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer sources.Close()
 	for i, f := range in.Findings {
 		if err := sanitizeFields(&f.Rule, &f.Severity, &f.Key, &f.Scope, &f.Message, &f.EvidenceA.Path, &f.EvidenceA.Value, &f.EvidenceB.Path, &f.EvidenceB.Value); err != nil {
 			return nil, fmt.Errorf("finding[%d]: %w", i, err)
@@ -269,8 +274,8 @@ func ApplyDeepResult(projectRoot string, payload []byte) ([]Finding, error) {
 			return nil, fmt.Errorf("finding[%d]: rule and message required", i)
 		}
 		if err := errors.Join(
-			checkEvidence(projectRoot, f.EvidenceA.Path, f.EvidenceA.LineStart, f.EvidenceA.LineEnd, 0, "", f.EvidenceA.Value),
-			checkEvidence(projectRoot, f.EvidenceB.Path, f.EvidenceB.LineStart, f.EvidenceB.LineEnd, 0, "", f.EvidenceB.Value),
+			sources.check(f.EvidenceA.Path, f.EvidenceA.LineStart, f.EvidenceA.LineEnd, 0, "", f.EvidenceA.Value),
+			sources.check(f.EvidenceB.Path, f.EvidenceB.LineStart, f.EvidenceB.LineEnd, 0, "", f.EvidenceB.Value),
 		); err != nil {
 			return nil, fmt.Errorf("finding[%d]: %w", i, err)
 		}
@@ -380,94 +385,139 @@ func sanitizeFields(ptrs ...*string) error {
 	return nil
 }
 
-func checkEvidence(projectRoot, rel string, ls, le, page int, expectedSHA, expectedText string) error {
+// evidenceReader opens cited sources through the ignore and symlink guards. It
+// keeps each parsed source, because one batch often cites the same PDF often.
+type evidenceReader struct {
+	canonRoot string
+	root      *os.Root
+	matcher   *workspace.IgnoreMatcher
+	sources   map[string]*evidenceSource
+}
+
+type evidenceSource struct {
+	rel              string
+	raw              []byte
+	canonSHA, rawSHA string
+	pages            []extract.PageText
+	pagesErr         error
+	lines            []string
+}
+
+func newEvidenceReader(projectRoot string) (*evidenceReader, error) {
+	canonRoot, err := workspace.ResolveRoot(projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	rh, err := os.OpenRoot(canonRoot)
+	if err != nil {
+		return nil, err
+	}
+	matcher, err := workspace.NewIgnoreMatcherForRoot(rh, canonRoot, nil)
+	if err != nil {
+		_ = rh.Close()
+		return nil, fmt.Errorf("load ignore rules for evidence: %w", err)
+	}
+	return &evidenceReader{canonRoot, rh, matcher, map[string]*evidenceSource{}}, nil
+}
+
+func (r *evidenceReader) Close() { _ = r.root.Close() }
+
+func (r *evidenceReader) open(rel string) (*evidenceSource, error) {
+	norm := cleanSlash(rel)
+	if s := r.sources[norm]; s != nil {
+		return s, nil
+	}
+	exactRel, raw, err := workspace.ReadNonIgnoredRegularFile(r.root, r.canonRoot, norm, extract.MaxDecompressedBytes, r.matcher)
+	if err != nil {
+		return nil, fmt.Errorf("evidence target %q rejected: %w", rel, err)
+	}
+	s := &evidenceSource{rel: exactRel, raw: raw}
+	if s.canonSHA, s.rawSHA, _, err = workspace.HashEvidenceReader(exactRel, bytes.NewReader(raw), extract.MaxDecompressedBytes); err != nil {
+		return nil, fmt.Errorf("hash %q: %w", rel, err)
+	}
+	switch {
+	case isPDFPath(exactRel):
+		fe, err := extract.ExtractBytes(exactRel, raw)
+		s.pages, s.pagesErr = fe.Pages, err
+	case !isDOCXPath(exactRel):
+		s.lines = splitRawLines(raw)
+		if isMarkdownRelPath(norm) {
+			s.lines = extract.SanitizeMarkdownTableLines(s.lines)
+		}
+		s.lines = extract.SanitizeLinesForPath(norm, s.lines)
+	}
+	r.sources[norm] = s
+	return s, nil
+}
+
+// span returns the cited part of the source.
+func (s *evidenceSource) span(ls, le, page int) (string, error) {
+	switch {
+	case page > 0:
+		if !isPDFPath(s.rel) {
+			return "", fmt.Errorf("page range is only valid for PDF targets, got %q", s.rel)
+		}
+		if ls > 0 || le > 0 {
+			return "", errors.New("cannot combine line range with PDF page range")
+		}
+		if s.pagesErr != nil || len(s.pages) == 0 {
+			return "", fmt.Errorf("page %d out of bounds (pages=%d, err=%v)", page, len(s.pages), s.pagesErr)
+		}
+		for _, p := range s.pages {
+			if p.Page == page {
+				return p.Text, nil
+			}
+		}
+		return "", fmt.Errorf("page %d not found in %q (pages=%d)", page, s.rel, len(s.pages))
+	case isDOCXPath(s.rel):
+		if ls < 1 || le < ls {
+			return "", errors.New("DOCX evidence requires valid 1-based paragraph range (line_start..line_end)")
+		}
+		text, err := extract.ExtractDOCXParagraphRange(s.raw, ls, le)
+		if err != nil {
+			return "", fmt.Errorf("DOCX paragraph range L%d-L%d in %q: %w", ls, le, s.rel, err)
+		}
+		return text, nil
+	case isPDFPath(s.rel):
+		return "", errors.New("PDF evidence requires page > 0")
+	case ls <= 0 && le <= 0:
+		return "", errors.New("valid line range or page is required")
+	case ls < 1 || le < ls || le > len(s.lines):
+		return "", fmt.Errorf("line range L%d-L%d out of bounds (1..%d)", ls, le, len(s.lines))
+	}
+	return strings.Join(s.lines[ls-1:le], "\n"), nil
+}
+
+// context returns the cited part with the text above it, to find its section.
+func (s *evidenceSource) context(e schema.EvidenceV2) string {
+	ls := e.LineStart
+	if s.lines != nil && ls > 0 {
+		ls = max(1, ls-80)
+	}
+	text, _ := s.span(ls, e.LineEnd, e.Page)
+	return text
+}
+
+func (r *evidenceReader) check(rel string, ls, le, page int, expectedSHA, expectedText string) error {
 	if strings.TrimSpace(rel) == "" {
 		return errors.New("path is required")
 	}
 	if ls < 0 || le < 0 || page < 0 {
 		return errors.New("line and page numbers must be non-negative")
 	}
-	normRel := cleanSlash(rel)
-	canonRoot, rerr := workspace.ResolveRoot(projectRoot)
-	if rerr != nil {
-		return rerr
-	}
-	rh, err := os.OpenRoot(canonRoot)
+	s, err := r.open(rel)
 	if err != nil {
 		return err
 	}
-	defer rh.Close()
-	matcher, merr := workspace.NewIgnoreMatcherForRoot(rh, canonRoot, nil)
-	if merr != nil {
-		return fmt.Errorf("load ignore rules for evidence %q: %w", rel, merr)
+	if want := strings.TrimSpace(expectedSHA); want != "" && !strings.EqualFold(s.rawSHA, want) && !strings.EqualFold(s.canonSHA, want) {
+		return fmt.Errorf("sha256 mismatch for %q (got %s, want %s)", rel, s.rawSHA, want)
 	}
-	exactRel, raw, rerr := workspace.ReadNonIgnoredRegularFile(rh, canonRoot, normRel, extract.MaxDecompressedBytes, matcher)
-	if rerr != nil {
-		return fmt.Errorf("evidence target %q rejected: %w", rel, rerr)
+	text, err := s.span(ls, le, page)
+	if err != nil {
+		return err
 	}
-	if wantSHA := strings.TrimSpace(expectedSHA); wantSHA != "" {
-		canonSHA, rawSHA, _, herr := workspace.HashEvidenceReader(exactRel, bytes.NewReader(raw), extract.MaxDecompressedBytes)
-		if herr != nil {
-			return fmt.Errorf("hash %q: %w", rel, herr)
-		}
-		if !strings.EqualFold(rawSHA, wantSHA) && !strings.EqualFold(canonSHA, wantSHA) {
-			return fmt.Errorf("sha256 mismatch for %q (got %s, want %s)", rel, rawSHA, wantSHA)
-		}
-	}
-	isPDF := strings.EqualFold(filepath.Ext(exactRel), ".pdf")
-	isDOCX := strings.EqualFold(filepath.Ext(exactRel), ".docx")
-	var sliceText string
-	if page > 0 {
-		if !isPDF {
-			return fmt.Errorf("page range is only valid for PDF targets, got %q", rel)
-		}
-		if ls > 0 || le > 0 {
-			return errors.New("cannot combine line range with PDF page range")
-		}
-		fe, err := extract.ExtractBytes(exactRel, raw)
-		if err != nil || len(fe.Pages) == 0 {
-			return fmt.Errorf("page %d out of bounds (pages=%d, err=%v)", page, len(fe.Pages), err)
-		}
-		foundPage := false
-		for _, p := range fe.Pages {
-			if p.Page == page {
-				sliceText, foundPage = p.Text, true
-				break
-			}
-		}
-		if !foundPage {
-			return fmt.Errorf("page %d not found in %q (pages=%d)", page, rel, len(fe.Pages))
-		}
-	} else if isDOCX {
-		if ls < 1 || le < ls {
-			return errors.New("DOCX evidence requires valid 1-based paragraph range (line_start..line_end)")
-		}
-		rangeText, err := extract.ExtractDOCXParagraphRange(raw, ls, le)
-		if err != nil {
-			return fmt.Errorf("DOCX paragraph range L%d-L%d in %q: %w", ls, le, rel, err)
-		}
-		sliceText = rangeText
-	} else {
-		if isPDF {
-			return errors.New("PDF evidence requires page > 0")
-		}
-		if ls <= 0 && le <= 0 {
-			return errors.New("valid line range or page is required")
-		}
-		lines := splitRawLines(raw)
-		if isMarkdownRelPath(normRel) {
-			lines = extract.SanitizeMarkdownTableLines(lines)
-		}
-		lines = extract.SanitizeLinesForPath(normRel, lines)
-		if ls < 1 || le < ls || le > len(lines) {
-			return fmt.Errorf("line range L%d-L%d out of bounds (1..%d)", ls, le, len(lines))
-		}
-		sliceText = strings.Join(lines[ls-1:le], "\n")
-	}
-	if want := strings.TrimSpace(expectedText); want != "" {
-		if !containsGroundedText(sliceText, want) {
-			return fmt.Errorf("evidence text %q not found in %q", trimExcerpt(want, 80), rel)
-		}
+	if err := matchExcerpt(text, expectedText); err != nil {
+		return fmt.Errorf("evidence text %q not confirmed in %q: %w", trimExcerpt(strings.TrimSpace(expectedText), 80), rel, err)
 	}
 	return nil
 }
@@ -511,18 +561,4 @@ func splitRawLines(data []byte) []string {
 		return lines[:len(lines)-1]
 	}
 	return lines
-}
-
-func containsGroundedText(sliceText, needle string) bool {
-	lowSlice := strings.ToLower(sliceText)
-	lowNeedle := strings.ToLower(strings.TrimSpace(needle))
-	if lowNeedle == "" {
-		return true
-	}
-	if strings.Contains(lowSlice, lowNeedle) {
-		return true
-	}
-	normSlice := strings.Join(strings.Fields(lowSlice), " ")
-	normNeedle := strings.Join(strings.Fields(lowNeedle), " ")
-	return normNeedle != "" && strings.Contains(normSlice, normNeedle)
 }
