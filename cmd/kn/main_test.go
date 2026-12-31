@@ -221,8 +221,8 @@ func TestCLIStatusAndRememberErgonomics(t *testing.T) {
 }
 
 func TestOfferUpdateNeedsAYes(t *testing.T) {
-	t.Setenv("KEEPNEURO_STATE_DIR", t.TempDir())
-	home := t.TempDir()
+	t.Setenv("KEEPNEURO_STATE_DIR", testutil.TempDir(t))
+	home := testutil.TempDir(t)
 	defer adapter.SetGlobalPathsForTest(func() (string, error) { return home, nil }, func() (string, error) { return home, nil }, func(string) string { return "" })()
 	for _, tc := range []struct {
 		input       string

@@ -63,4 +63,4 @@ KeepNeuro's `kn` binary makes zero outbound network calls; upgrades run via your
 3. **Move everything to the new binary:** Run `kn update`. It updates global hooks, `/kn` skills, and the hooks and MCP entries of every registered project. It keeps notes, settings, usage data and hand edits. Report each `attention:` line with its command. If it mentions Codex, tell the user to approve the hooks once via `/hooks`.
 4. **Verify:** Run `kn version`, `kn install --status` and `kn status`. No `problem:` line and `healthy=true` mean that nothing uses an older version.
 
-If a KeepNeuro setup notice says that settings still use an older version, ask the user a yes/no question first. On yes, run step 3 and 4. On no, give the user the command and do not ask again in this session.
+If a KeepNeuro setup notice says that settings still use an older version, ask the user a yes/no question first. On yes, run step 3 and 4. On no, give the user the command and do not ask again in this session. If a sandbox blocks `kn update`, ask the user to approve it or to run it in a terminal. Never edit the hook files by hand.
