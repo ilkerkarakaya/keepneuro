@@ -113,7 +113,7 @@ func TestLiveComparesOnlyCompleteQuestions(t *testing.T) {
 	qs := []Question{{KindSymbol, "one", "src/pay.go"}, {KindSymbol, "fail-two", "src/pay.go"}, {KindSymbol, "three", "src/other.go"}}
 	setups := []string{WithKeepNeuro, NoMemory, BuiltInMemory}
 	n := 0
-	ss := Live(context.Background(), a, t.TempDir(), qs, setups, func() int { n++; return n }, func(int, int, Session) {})
+	ss := Live(context.Background(), a, testutil.TempDir(t), qs, setups, func() int { n++; return n }, func(int, int, Session) {})
 	if len(ss) != 9 {
 		t.Fatalf("got %d sessions", len(ss))
 	}

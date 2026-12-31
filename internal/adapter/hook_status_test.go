@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestInstallStatusReportsOutdatedGlobalHooks(t *testing.T) {
-	home, state := t.TempDir(), t.TempDir()
+	home, state := testutil.TempDir(t), testutil.TempDir(t)
 	defer SetGlobalPathsForTest(
 		func() (string, error) { return home, nil },
 		func() (string, error) { return state, nil },
@@ -64,14 +66,14 @@ func TestInstallStatusReportsOutdatedGlobalHooks(t *testing.T) {
 }
 
 func TestIncompleteGlobalHooksKeepProjectHooks(t *testing.T) {
-	home, state := t.TempDir(), t.TempDir()
+	home, state := testutil.TempDir(t), testutil.TempDir(t)
 	t.Setenv("KEEPNEURO_STATE_DIR", state)
 	defer SetGlobalPathsForTest(
 		func() (string, error) { return home, nil },
 		func() (string, error) { return state, nil },
 		func(string) string { return "" },
 	)()
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	bin := filepath.Join(home, "kn.exe")
 	for _, p := range []string{filepath.Join(home, ".claude", "x"), filepath.Join(root, ".git", "x"), bin} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

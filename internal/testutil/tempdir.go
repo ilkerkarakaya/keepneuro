@@ -14,7 +14,8 @@ import (
 
 // TempDir is t.TempDir with a bounded Windows-only cleanup for test trees.
 // Go retries sharing violations, but Windows can also report DIR_NOT_EMPTY
-// just after the final file disappears. Never retry a product operation.
+// just after the final file disappears, and a virus scanner can hold a program
+// for a moment after it ran. Never retry a product operation.
 func TempDir(t testing.TB) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -26,7 +27,7 @@ func TempDir(t testing.TB) string {
 				return
 			}
 			retries := 0
-			for _, delay := range []time.Duration{10, 25, 50, 100, 200} {
+			for _, delay := range []time.Duration{10, 25, 50, 100, 200, 400, 800, 1600} {
 				if !transientCleanup(err) {
 					break
 				}

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestEnsureProjectLocalDirRepairsGitignore(t *testing.T) {
@@ -15,7 +17,7 @@ func TestEnsureProjectLocalDirRepairsGitignore(t *testing.T) {
 		{"*\r\n", "*\r\n"},
 		{"# mine\n*\n!.gitignore\n", "# mine\n*\n!.gitignore\n"},
 	} {
-		root := t.TempDir()
+		root := testutil.TempDir(t)
 		p := filepath.Join(root, ".brain", ".local", ".gitignore")
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -35,7 +37,7 @@ func TestEnsureProjectLocalDirRepairsGitignore(t *testing.T) {
 }
 
 func TestInitStateRefusesRegistryInsideProject(t *testing.T) {
-	root, err := ResolveRoot(t.TempDir())
+	root, err := ResolveRoot(testutil.TempDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -68,7 +68,7 @@ func TestLegacyWorktreeRevocationSurvivesProjectMode(t *testing.T) {
 }
 
 func TestCodexHooksAreRemovedAfterCodexHomeChanges(t *testing.T) {
-	home, state := t.TempDir(), t.TempDir()
+	home, state := testutil.TempDir(t), testutil.TempDir(t)
 	codexHome := filepath.Join(home, "first")
 	defer SetGlobalPathsForTest(
 		func() (string, error) { return home, nil },

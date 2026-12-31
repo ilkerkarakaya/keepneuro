@@ -19,6 +19,7 @@ import (
 
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/telemetry"
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
@@ -51,9 +52,9 @@ var fullGitSHARe = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func setupCanaryProject(t *testing.T, harness string) (projDir, stateBase, knBin string) {
 	t.Helper()
-	projDir = t.TempDir()
-	stateBase = t.TempDir()
-	binDir := t.TempDir()
+	projDir = testutil.TempDir(t)
+	stateBase = testutil.TempDir(t)
+	binDir := testutil.TempDir(t)
 
 	binName := "kn"
 	if runtime.GOOS == "windows" {

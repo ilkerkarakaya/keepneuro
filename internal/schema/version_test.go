@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
 
 func TestCompareVersionsFollowsSemVerPrecedence(t *testing.T) {
@@ -29,7 +31,7 @@ func TestProgramVersion(t *testing.T) {
 	} else if got, ok := ProgramVersion(exe); !ok || got != AppVersion {
 		t.Fatalf("own program: got %q ok=%v, want %q", got, ok, AppVersion)
 	}
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 	for name, tc := range map[string]struct {
 		body, want string
 		ok         bool

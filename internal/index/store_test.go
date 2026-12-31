@@ -326,10 +326,10 @@ func TestBackgroundSyncNeverMultiplies(t *testing.T) {
 	}
 	// A program that cannot start shows whether a start was attempted.
 	missing := exe + "-missing"
-	if err := SpawnBackgroundSync(missing, t.TempDir()); err != nil {
+	if err := SpawnBackgroundSync(missing, testutil.TempDir(t)); err != nil {
 		t.Fatalf("a test program tried to start a background sync: %v", err)
 	}
-	cmd, err := buildBackgroundSyncCmd(exe, t.TempDir())
+	cmd, err := buildBackgroundSyncCmd(exe, testutil.TempDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}

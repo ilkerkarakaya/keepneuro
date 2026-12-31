@@ -86,7 +86,7 @@ func TestInitShapesExactRestoreAndPreservesMigrateBackups(t *testing.T) {
 	writeTestFile(t, filepath.Join(root, ".agents", "hooks.json"), preAgyHooks)
 	writeTestFile(t, filepath.Join(root, "AGENTS.md"), preAgentsMD)
 
-	binWithSpace := fakeProgram(t, filepath.Join(t.TempDir(), "Program Files", "KeepNeuro", "kn.exe"))
+	binWithSpace := fakeProgram(t, filepath.Join(testutil.TempDir(t), "Program Files", "KeepNeuro", "kn.exe"))
 	rep1, err := Init(context.Background(), root, InitOpts{BinaryPath: binWithSpace, AgentsBridge: true, WithMCP: true})
 	if err != nil {
 		t.Fatalf("Init 1: %v", err)

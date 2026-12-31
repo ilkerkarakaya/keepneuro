@@ -851,7 +851,7 @@ func TestSyncSnapshotsGitInfoExcludeBeforeCommit(t *testing.T) {
 // A newer kn must read every file again once, because the file hashes do not
 // change when its extractors do.
 func TestSyncRebuildsAnIndexBuiltByAnOlderVersion(t *testing.T) {
-	ctx, root, state := context.Background(), t.TempDir(), t.TempDir()
+	ctx, root, state := context.Background(), testutil.TempDir(t), testutil.TempDir(t)
 	for name, body := range map[string]string{"a.md": "# Alpha\n\nalpha body\n", "b.md": "# Beta\n\nbeta body\n"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
