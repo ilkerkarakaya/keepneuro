@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -216,5 +217,31 @@ func TestCLIStatusAndRememberErgonomics(t *testing.T) {
 	c, stJSON, eb := exec("status", "--root", root, "--json")
 	if c != 0 || !strings.Contains(stJSON, `"active_records": 1`) {
 		t.Fatalf("status --json failed (%d): out=%s err=%s", c, stJSON, eb)
+	}
+}
+
+func TestOfferUpdateNeedsAYes(t *testing.T) {
+	t.Setenv("KEEPNEURO_STATE_DIR", t.TempDir())
+	home := t.TempDir()
+	defer adapter.SetGlobalPathsForTest(func() (string, error) { return home, nil }, func() (string, error) { return home, nil }, func(string) string { return "" })()
+	for _, tc := range []struct {
+		input       string
+		interactive bool
+		updates     bool
+	}{
+		{"\n", true, true}, {"y\n", true, true}, {"YES\n", true, true},
+		{"n\n", true, false}, {"later\n", true, false}, {"", true, false}, {"y\n", false, false},
+	} {
+		var out bytes.Buffer
+		offerUpdate(context.Background(), 2, tc.interactive, strings.NewReader(tc.input), &out)
+		if got := strings.Contains(out.String(), "all assistants and projects"); got != tc.updates {
+			t.Errorf("answer %q (terminal %v): updated=%v\n%s", tc.input, tc.interactive, got, out.String())
+		}
+		if !tc.updates && !strings.Contains(out.String(), "kn update") {
+			t.Errorf("answer %q: the command is missing\n%s", tc.input, out.String())
+		}
+	}
+	if offersUpdate([]string{"hook", "claude", "Stop"}) || offersUpdate([]string{"sync", "--bg"}) || offersUpdate([]string{"mcp"}) || !offersUpdate([]string{"status"}) {
+		t.Error("only commands run by hand may ask")
 	}
 }

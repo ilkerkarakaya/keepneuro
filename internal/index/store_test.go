@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -313,5 +314,26 @@ func TestSyncPathsAcceptsInRootAbsolutePath(t *testing.T) {
 	}
 	if stats.Indexed != 1 || stats.Errors != 0 {
 		t.Fatalf("expected 1 indexed / 0 errors for in-root absolute path, got %+v", stats)
+	}
+}
+
+// A test program that starts itself as a background sync runs all of its tests
+// again, and every copy starts more of them.
+func TestBackgroundSyncNeverMultiplies(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A program that cannot start shows whether a start was attempted.
+	missing := exe + "-missing"
+	if err := SpawnBackgroundSync(missing, t.TempDir()); err != nil {
+		t.Fatalf("a test program tried to start a background sync: %v", err)
+	}
+	cmd, err := buildBackgroundSyncCmd(exe, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(cmd.Env, backgroundEnv+"=1") {
+		t.Fatal("a background sync could start another one")
 	}
 }

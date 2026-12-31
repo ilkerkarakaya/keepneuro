@@ -143,6 +143,7 @@ func NewMCPServerWithOpts(projectRoot string, allowWrite bool) (*mcp.Server, err
 			return nil, nil, sanitizeMCPError(err)
 		}
 		defer idx.Close()
+		RebuildIfOutdated(idx, canonRoot)
 		res, err := retrieval.Search(ctx, idx, retrieval.SearchOpts{
 			Query: query, BudgetTokens: budget, MaxHits: maxHits,
 			StrictFloor: cfg.StrictFloor, VerifyFreshness: true, IncludeDiagnostics: true,

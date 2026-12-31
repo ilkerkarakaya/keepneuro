@@ -72,7 +72,7 @@ func handleAntigravityHook(ctx context.Context, h hookCtx, event string, raw []b
 			return nil
 		}
 		queueRuleIfPresent(ctx, h, "antigravity", convID, turnKey, cwd, p.LastUserInput)
-		text := deliverRecall(ctx, h, convID, turnKey, p.LastUserInput, false)
+		text := promptContext(ctx, h, convID, turnKey, p.LastUserInput)
 		if strings.TrimSpace(text) == "" || stdout == nil {
 			return nil
 		}

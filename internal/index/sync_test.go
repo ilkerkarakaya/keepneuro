@@ -847,3 +847,80 @@ func TestSyncSnapshotsGitInfoExcludeBeforeCommit(t *testing.T) {
 	}
 	assertZeroOrphans(t, st.DB())
 }
+
+// A newer kn must read every file again once, because the file hashes do not
+// change when its extractors do.
+func TestSyncRebuildsAnIndexBuiltByAnOlderVersion(t *testing.T) {
+	ctx, root, state := context.Background(), t.TempDir(), t.TempDir()
+	for name, body := range map[string]string{"a.md": "# Alpha\n\nalpha body\n", "b.md": "# Beta\n\nbeta body\n"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := Open(state, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	sync := func(paths ...string) SyncStats {
+		t.Helper()
+		var stats SyncStats
+		if len(paths) > 0 {
+			stats, err = st.SyncPaths(ctx, root, paths)
+		} else {
+			stats, err = st.Sync(ctx, root, false)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stats
+	}
+	needsRebuild := func() bool {
+		t.Helper()
+		ro, err := OpenReadOnly(state, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ro.Close()
+		return ro.NeedsRebuild()
+	}
+	if got := sync(); got.Indexed != 2 || needsRebuild() {
+		t.Fatalf("first sync: %+v rebuild=%v", got, needsRebuild())
+	}
+	if got := sync(); got.Indexed != 0 || got.Skipped != 2 {
+		t.Fatalf("unchanged files were read again: %+v", got)
+	}
+	set := func(version string) {
+		t.Helper()
+		if _, err := st.DB().Exec(`UPDATE metadata SET value = ? WHERE key = ?`, version, builtByKey); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, older := range []string{"2.6.2", ""} {
+		for _, paths := range [][]string{nil, {"a.md"}} {
+			set(older)
+			if !needsRebuild() {
+				t.Fatalf("index of %q must be due for a rebuild", older)
+			}
+			if got := sync(paths...); got.Indexed != 2 || needsRebuild() {
+				t.Fatalf("index of %q, paths %v: %+v rebuild=%v", older, paths, got, needsRebuild())
+			}
+		}
+	}
+	// An older kn must not undo the work of a newer one.
+	set("99.0.0")
+	if got := sync(); needsRebuild() || got.Indexed != 0 {
+		t.Fatalf("index of a newer version was rebuilt: %+v", got)
+	}
+	// A file that cannot be extracted must not make every later sync a full one.
+	if err := os.WriteFile(filepath.Join(root, "broken.docx"), []byte("not a zip"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set("2.6.2")
+	if got := sync(); got.Errors == 0 {
+		t.Fatalf("expected an extraction error: %+v", got)
+	}
+	if got := sync(); needsRebuild() || got.Indexed != 0 || got.Skipped < 2 {
+		t.Fatalf("a broken file causes endless rebuilds: %+v rebuild=%v", got, needsRebuild())
+	}
+}

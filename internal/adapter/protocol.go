@@ -44,21 +44,15 @@ var (
 	hookExecuteTestHook       func() // nil in production; test seam for panic recovery tests
 	hookBeforeReserveTestHook func() // nil in production; test seam for watchdog phantom-delivery tests
 	hookLateReconcileDoneHook func() // nil in production; test seam to observe late-write reconciliation
-	spawnBgSync               = func(bin, root string) error {
-		base := strings.ToLower(filepath.Base(bin))
-		if strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".test.exe") {
-			return nil
-		}
-		return index.SpawnBackgroundSync(bin, root)
-	}
-	resolveExecutable = os.Executable
-	protocolRegexOnce sync.Once
-	testCmdRe         *regexp.Regexp
-	testNameRe        *regexp.Regexp
-	exitCodeRe        *regexp.Regexp
-	noTestRunRe       *regexp.Regexp
-	applyPatchPathRe  *regexp.Regexp
-	writeTools        = map[string]bool{
+	spawnBgSync               = index.SpawnBackgroundSync
+	resolveExecutable         = os.Executable
+	protocolRegexOnce         sync.Once
+	testCmdRe                 *regexp.Regexp
+	testNameRe                *regexp.Regexp
+	exitCodeRe                *regexp.Regexp
+	noTestRunRe               *regexp.Regexp
+	applyPatchPathRe          *regexp.Regexp
+	writeTools                = map[string]bool{
 		"edit": true, "write": true, "multiedit": true, "notebookedit": true,
 		"edit_file": true, "write_file": true, "write_to_file": true,
 		"replace_file_content": true, "multi_replace_file_content": true,
@@ -605,6 +599,9 @@ func deliverRecall(ctx context.Context, h hookCtx, sessionID, turnKey, query str
 		return ""
 	}
 	defer idx.Close()
+	if idx.NeedsRebuild() && !h.worktreeBootstrapped {
+		h.gate.startBgSync(h.canonRoot)
+	}
 
 	opts := retrieval.SearchOpts{
 		Query: query, Strict: true, SolvedOnly: solvedOnly, BudgetTokens: h.cfg.TokenBudgetTurn,

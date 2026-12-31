@@ -173,6 +173,13 @@ func renderHomebrewFormula(version, repo string, sums map[string]string) string 
     pkgshare.install "LICENSE", "THIRD_PARTY_NOTICES.txt", "licenses"
   end
 
+  def caveats
+    <<~EOS
+      After an upgrade, update the hooks and skills of your assistants once:
+        kn update
+    EOS
+  end
+
   test do
     assert_match "kn #{version}", shell_output("#{bin}/kn version")
   end
@@ -202,6 +209,7 @@ type scoopManifest struct {
 	License      string               `json:"license"`
 	Architecture map[string]scoopArch `json:"architecture"`
 	Bin          string               `json:"bin"`
+	PostInstall  string               `json:"post_install"`
 	Checkver     string               `json:"checkver"`
 	Autoupdate   map[string]any       `json:"autoupdate"`
 }
@@ -226,8 +234,10 @@ func renderScoopManifest(version, repo string, sums map[string]string) ([]byte, 
 				Hash: sums[winArm],
 			},
 		},
-		Bin:      "kn.exe",
-		Checkver: "github",
+		Bin: "kn.exe",
+		// Updates hooks, skills and projects set up by an earlier version.
+		PostInstall: `& "$dir\kn.exe" update`,
+		Checkver:    "github",
 		Autoupdate: map[string]any{
 			"architecture": map[string]scoopAutoupdateArch{
 				"64bit": {URL: fmt.Sprintf("https://github.com/%s/releases/download/v$version/kn_$version_windows_amd64.zip", repo)},

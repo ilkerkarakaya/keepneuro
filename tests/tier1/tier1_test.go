@@ -54,7 +54,7 @@ func runTier1Main(m *testing.M) int {
 		return 1
 	}
 
-	return m.Run()
+	return testutil.RunIsolated(m)
 }
 
 type fixtureEnv struct {

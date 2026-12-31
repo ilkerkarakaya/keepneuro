@@ -48,7 +48,7 @@ func TestDeinitGlobalHooksHandsOffRoutingToClaudePlugin(t *testing.T) {
 	rep, err := Init(context.Background(), proj, InitOpts{
 		GlobalHooks:  true,
 		Harnesses:    []string{"claude"},
-		BinaryPath:   filepath.Join(home, "kn"),
+		BinaryPath:   fakeProgram(t, filepath.Join(home, "kn")),
 		BootstrapGit: false,
 	})
 	if err != nil {

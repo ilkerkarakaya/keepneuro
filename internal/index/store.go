@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
@@ -23,6 +24,30 @@ var ErrVaultMismatch = errors.New("index vault project_root mismatch")
 var ErrSchemaTooNew = errors.New("index schema version is newer than this keepneuro binary; please upgrade")
 
 const schemaVersion = "2.5"
+
+// builtByKey records which kn version extracted the whole index. File hashes do
+// not change when the extractors improve, so an upgrade needs this to know that
+// every file must be read again.
+const builtByKey = "indexed_by_version"
+
+func builtByOlderVersion(builtBy string) bool {
+	return builtBy == "" || schema.CompareVersions(builtBy, schema.AppVersion) < 0
+}
+
+// NeedsRebuild reports whether an older kn built this read-only index. Its
+// results stay verified against the files on disk, and the next sync reads
+// every file again.
+func (s *Store) NeedsRebuild() bool { return s.readOnly && builtByOlderVersion(s.builtBy) }
+
+// rebuildDue reports whether the next sync must read every file again.
+func (s *Store) rebuildDue(ctx context.Context) bool {
+	var flag, builtBy string
+	if s.db.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = 'needs_full_reindex'`).Scan(&flag) == nil && flag == "1" {
+		return true
+	}
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = ?`, builtByKey).Scan(&builtBy)
+	return (err == nil || errors.Is(err, sql.ErrNoRows)) && builtByOlderVersion(builtBy)
+}
 
 // CompareSchemaVersion compares dotted major.minor version strings numerically.
 // Returns -1 if a < b, 0 if a == b, +1 if a > b. Unparseable versions compare less than valid versions.
@@ -178,6 +203,7 @@ type Store struct {
 	db                              *sql.DB
 	stateDir, canonicalRoot, dbPath string
 	schemaVer                       string
+	builtBy                         string // kn version of the last full index, read-only stores only
 	readOnly                        bool
 	hasCachedPassages               bool
 	cachedPassages                  int
@@ -373,9 +399,9 @@ func OpenReadOnlyContext(ctx context.Context, stateDir, canonicalRoot string) (*
 	if err != nil {
 		return nil, err
 	}
-	var storedRoot, storedVer, totalPassagesRaw string
+	var storedRoot, storedVer, totalPassagesRaw, builtBy string
 	var sawRoot bool
-	rows, err := db.Query(`SELECT key, value FROM metadata WHERE key IN ('project_root','schema_version','total_passages')`)
+	rows, err := db.Query(`SELECT key, value FROM metadata WHERE key IN ('project_root','schema_version','total_passages', ?)`, builtByKey)
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("read vault metadata: %w", err)
@@ -394,6 +420,8 @@ func OpenReadOnlyContext(ctx context.Context, stateDir, canonicalRoot string) (*
 			storedVer = v
 		case "total_passages":
 			totalPassagesRaw = v
+		case builtByKey:
+			builtBy = v
 		}
 	}
 	if rerr := rows.Err(); rerr != nil {
@@ -414,7 +442,7 @@ func OpenReadOnlyContext(ctx context.Context, stateDir, canonicalRoot string) (*
 		_ = db.Close()
 		return nil, fmt.Errorf("%w: database has %s, binary supports %s", ErrSchemaTooNew, storedVer, schemaVersion)
 	}
-	st := &Store{db: db, stateDir: cleanState, canonicalRoot: cleanRoot, dbPath: dbPath, schemaVer: storedVer, readOnly: true}
+	st := &Store{db: db, stateDir: cleanState, canonicalRoot: cleanRoot, dbPath: dbPath, schemaVer: storedVer, builtBy: builtBy, readOnly: true}
 	if totalPassagesRaw != "" {
 		if n, perr := strconv.Atoi(strings.TrimSpace(totalPassagesRaw)); perr == nil && n >= 0 {
 			st.hasCachedPassages, st.cachedPassages = true, n

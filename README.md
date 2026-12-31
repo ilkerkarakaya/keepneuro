@@ -166,7 +166,8 @@ The text is your own statement. The evidence links it to a file. If a cited sour
 
 | Command | What it does |
 | :--- | :--- |
-| `kn install --status` | Shows connected assistants and outdated hooks or skills |
+| `kn update` | After you install a newer `kn`: updates assistant hooks, skills and all your projects to it |
+| `kn install --status` | Shows connected assistants and anything that still uses an older version |
 | `kn sync` | Updates the index now |
 | `kn ignore <folder>` | Excludes a folder from the index |
 | `kn supersede` | Replaces an old memory record with a newer one |
@@ -318,7 +319,15 @@ See the [security policy](SECURITY.md) for the threat model and for reporting a 
 <details>
 <summary><b>How do I upgrade?</b></summary>
 
-Run `brew upgrade keepneuro`, `scoop update keepneuro` or the installer again. Then run `kn install --status`. If it reports outdated hooks or an outdated skill, run `kn install`. Your `.brain/` notes are not touched.
+Run `brew upgrade keepneuro`, `scoop update keepneuro` or the installer again. The installer and Scoop then update your assistants and projects by themselves.
+
+If something still uses an older version, your assistant asks you once whether to update it. Answer yes, or run this yourself:
+
+```sh
+kn update
+```
+
+It updates hooks, skills and every project on your computer. Your notes, settings and usage data are kept. Codex asks you to approve changed hooks once with `/hooks`.
 
 Coming from 2.6? Read the [2.7.0 upgrade note](CHANGELOG.md#270---2026-12-30).
 </details>

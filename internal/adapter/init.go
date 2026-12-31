@@ -69,6 +69,7 @@ type InitOpts struct {
 	WithMCP      bool // Opt-in: also register stdio MCP server configs on hook-capable harnesses
 	GlobalHooks  bool // Opt-in: install user-level global hooks so project repos keep only .brain/
 	ProjectHooks bool // Opt-in: force project-local hook configs even if global hooks or plugin are active
+	Refresh      bool // Only bring the integrations this project already has up to this version
 }
 
 type InitReport struct {
@@ -149,7 +150,9 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 	// When no explicit --harness / --ide was passed and kn init was invoked from an active
 	// MCP-only IDE (Cursor, VS Code, Gemini CLI, OpenCode, Windsurf), auto-wire that IDE's
 	// MCP config instead of falling back to unrelated CLI hooks on PATH.
-	if len(opts.Harnesses) == 0 && len(opts.IDEs) == 0 && !opts.GlobalHooks && activeIDE != "" {
+	if opts.Refresh {
+		harnesses = nil // read from the project's records below
+	} else if len(opts.Harnesses) == 0 && len(opts.IDEs) == 0 && !opts.GlobalHooks && activeIDE != "" {
 		ides = []string{activeIDE}
 		harnesses = detectProjectHarnessDirs(canonRoot)
 	}
@@ -157,17 +160,22 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 	rootArg := "."
 	var initWarnings []string
 	if bin == "" {
-		if _, lpErr := initLookPathFn("kn"); lpErr == nil {
+		pathKn := checkProgram("kn")
+		if pathKn == setupOK {
 			bin = "kn"
 		} else if exe, exeErr := os.Executable(); exeErr == nil && strings.TrimSpace(exe) != "" {
 			bin = exe
 			rootArg = canonRoot
-			if len(harnesses) != 0 || len(ides) != 0 {
+			if pathKn == setupProgramOld {
+				initWarnings = append(initWarnings, "the first kn on PATH is older than this one; wrote the absolute path of this one")
+			} else if len(harnesses) != 0 || len(ides) != 0 {
 				initWarnings = append(initWarnings, "kn not found on PATH; wrote absolute binary path (put kn on PATH and re-run kn init for team-portable configs)")
 			}
 		} else {
 			bin = "kn"
 		}
+	} else if filepath.IsAbs(bin) && checkProgram(bin) == setupProgramGone {
+		return InitReport{}, fmt.Errorf("--binary %q does not exist", bin)
 	} else if filepath.IsAbs(bin) {
 		rootArg = canonRoot
 	}
@@ -473,6 +481,27 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 			}
 		}
 	}
+	if opts.Refresh {
+		if len(hookSources) == 0 {
+			hookSources = projectHookSources(stateDir, ledger)
+		}
+		for _, h := range hookHarnesses {
+			// A route to global hooks or the plugin that are gone has nothing to refresh.
+			if src := hookSources[h]; src == "project" || (src != "" && (isGlobalHookActive(h) || (h == "claude" && isClaudePluginEnabled()))) {
+				harnesses = append(harnesses, h)
+			}
+		}
+		for rel := range ledger.Entries {
+			if ide := ideOfConfig(rel); ide != "" && !slices.Contains(ides, ide) {
+				ides = append(ides, ide)
+			}
+		}
+	}
+	// ownsMCP keeps MCP entries of earlier inits up to date during a refresh.
+	ownsMCP := func(rel string) bool {
+		_, owned := ledger.Entries[rel]
+		return opts.WithMCP || (opts.Refresh && owned)
+	}
 	rep = InitReport{
 		ProjectRoot:   canonRoot,
 		StateMode:     string(ps.Mode),
@@ -613,9 +642,12 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 		// Determine whether this harness should skip project-local hook files (global/plugin already active).
 		skipLocalHooks := opts.GlobalHooks
 		forceProjectHooks := explicitHarnesses || opts.ProjectHooks
+		// A refresh moves project hooks to the global ones only when they are dead
+		// or start an older kn. Otherwise it rewrites them in place.
+		stayProject := opts.Refresh && hookSources[h] == "project" && !checkProjectHooks(canonRoot, h).replaceable()
 		if !opts.GlobalHooks {
 			if h == "claude" && isClaudePluginEnabled() {
-				if !forceProjectHooks {
+				if !forceProjectHooks && !stayProject {
 					skipLocalHooks = true
 					hookSources["claude"] = "plugin"
 				} else {
@@ -623,7 +655,7 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 					rep.Warnings = append(rep.Warnings, "Claude Code plugin is enabled; routing this repo to project hooks to prevent double execution")
 				}
 			} else if isGlobalHookActive(h) {
-				keepProject := hookSources[h] == "project" && globalHooksOutdated(h)
+				keepProject := stayProject || (hookSources[h] == "project" && globalHooksOutdated(h))
 				if !forceProjectHooks && !keepProject {
 					skipLocalHooks = true
 					hookSources[h] = "global"
@@ -638,9 +670,7 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 		switch h {
 		case "claude":
 			if skipLocalHooks {
-				if opts.GlobalHooks {
-					err = cleanLocalHookIfOwned(".claude/settings.local.json", stripProjectHooks)
-				}
+				err = cleanLocalHookIfOwned(".claude/settings.local.json", stripProjectHooks)
 			} else {
 				var exp snapExpect
 				if exp, err = snapManagedRel(".claude/settings.local.json"); err == nil {
@@ -669,7 +699,7 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 				}
 			}
 			if err == nil {
-				if opts.WithMCP {
+				if ownsMCP(".mcp.json") {
 					var exp snapExpect
 					if exp, err = snapManagedRel(".mcp.json"); err == nil {
 						prev, alreadyOwned := ledger.Entries[".mcp.json"]
@@ -701,9 +731,7 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 			}
 		case "codex":
 			if skipLocalHooks {
-				if opts.GlobalHooks {
-					err = cleanLocalHookIfOwned(".codex/hooks.json", stripProjectHooks)
-				}
+				err = cleanLocalHookIfOwned(".codex/hooks.json", stripProjectHooks)
 			} else {
 				var exp snapExpect
 				if exp, err = snapManagedRel(".codex/hooks.json"); err == nil {
@@ -729,7 +757,7 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 				}
 			}
 			if err == nil {
-				if opts.WithMCP {
+				if ownsMCP(".codex/config.toml") {
 					var exp snapExpect
 					if exp, err = snapManagedRel(".codex/config.toml"); err == nil {
 						block := fmt.Sprintf("%s\n[mcp_servers.keepneuro]\ncommand = %s\nargs = [\"mcp\", \"--root\", %s]\n%s", codexBlockStart, strconv.Quote(bin), strconv.Quote(rootArg), codexBlockEnd)
@@ -749,9 +777,7 @@ func Init(ctx context.Context, projectRoot string, opts InitOpts) (rep InitRepor
 			}
 		case "antigravity":
 			if skipLocalHooks {
-				if opts.GlobalHooks {
-					err = cleanLocalHookIfOwned(".agents/hooks.json", stripProjectAgyHooks)
-				}
+				err = cleanLocalHookIfOwned(".agents/hooks.json", stripProjectAgyHooks)
 			} else {
 				var exp snapExpect
 				if exp, err = snapManagedRel(".agents/hooks.json"); err == nil {

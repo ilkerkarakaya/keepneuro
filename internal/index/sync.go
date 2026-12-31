@@ -71,7 +71,7 @@ type fileUpsert struct {
 
 type syncBatch struct {
 	upserts, mtimeUpdates []fileUpsert
-	removes               []string
+	removes, retries      []string
 	autoJournalSig        *string
 	gitExcludeSig         *string
 }
@@ -90,12 +90,6 @@ type fileWorkResult struct {
 // Sync walks projectRoot using a bounded parallel extraction pool and commits in chunked
 // BEGIN IMMEDIATE transactions (250 files/chunk) to keep peak RSS low and WAL readers unblocked.
 func (s *Store) Sync(ctx context.Context, projectRoot string, full bool) (SyncStats, error) {
-	if !full {
-		var flag string
-		if s.db.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = 'needs_full_reindex'`).Scan(&flag) == nil && flag == "1" {
-			full = true
-		}
-	}
 	start := time.Now()
 	canonRoot, err := workspace.ResolveRoot(projectRoot)
 	if err != nil {
@@ -109,6 +103,8 @@ func (s *Store) Sync(ctx context.Context, projectRoot string, full bool) (SyncSt
 		return SyncStats{}, fmt.Errorf("acquire sync lock: %w", err)
 	}
 	defer lock.Release()
+	// Checked under the lock, so syncs that waited for a rebuild do not repeat it.
+	full = full || s.rebuildDue(ctx)
 
 	rootHandle, err := os.OpenRoot(canonRoot)
 	if err != nil {
@@ -175,6 +171,9 @@ func (s *Store) Sync(ctx context.Context, projectRoot string, full bool) (SyncSt
 			colStats.Errors += r.errs
 			if r.missing {
 				missingSet[r.relPath] = true
+			}
+			if r.errs > 0 && r.upsert == nil {
+				batch.retries = append(batch.retries, r.relPath)
 			}
 			if r.mtimeUpdate != nil {
 				batch.mtimeUpdates = append(batch.mtimeUpdates, *r.mtimeUpdate)
@@ -271,7 +270,6 @@ func (s *Store) Sync(ctx context.Context, projectRoot string, full bool) (SyncSt
 	sort.Strings(batch.removes)
 
 	cleanFull := stats.Errors == 0
-	clearReindex := full && cleanFull
 	if cleanFull {
 		geCopy := gitExcludeSig
 		batch.gitExcludeSig = &geCopy
@@ -280,7 +278,7 @@ func (s *Store) Sync(ctx context.Context, projectRoot string, full bool) (SyncSt
 		sigCopy := journalSig
 		batch.autoJournalSig = &sigCopy
 	}
-	if err := s.applyBatch(ctx, &batch, lock, cleanFull, clearReindex); err != nil {
+	if err := s.applyBatch(ctx, &batch, lock, cleanFull, full); err != nil {
 		return stats, err
 	}
 	stats.Removed = len(batch.removes)
@@ -494,9 +492,8 @@ func (s *Store) SyncPathsStrict(ctx context.Context, projectRoot string, relPath
 }
 
 func (s *Store) syncPaths(ctx context.Context, projectRoot string, relPaths []string, forceHash bool) (SyncStats, error) {
-	var flag string
-	if s.db.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = 'needs_full_reindex'`).Scan(&flag) == nil && flag == "1" {
-		return s.Sync(ctx, projectRoot, true)
+	if s.rebuildDue(ctx) {
+		return s.Sync(ctx, projectRoot, forceHash)
 	}
 	start := time.Now()
 	canonRoot, err := workspace.ResolveRoot(projectRoot)
@@ -829,7 +826,7 @@ func extractOneFile(rootHandle *os.Root, canonRoot, relSlash string, existing ma
 	return res
 }
 
-func (s *Store) applyBatch(ctx context.Context, b *syncBatch, lock *workspace.FileLock, markFullSync, clearReindex bool) error {
+func (s *Store) applyBatch(ctx context.Context, b *syncBatch, lock *workspace.FileLock, markFullSync, rebuilt bool) error {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire sqlite conn: %w", err)
@@ -894,7 +891,17 @@ func (s *Store) applyBatch(ctx context.Context, b *syncBatch, lock *workspace.Fi
 			return fmt.Errorf("update last_full_sync_at: %w", err)
 		}
 	}
-	if clearReindex {
+	if rebuilt {
+		// Files that could not be read keep their old rows. Forget their hashes,
+		// so later syncs retry only them instead of the whole project.
+		for _, relPath := range b.retries {
+			if _, err := conn.ExecContext(ctx, `UPDATE files SET mtime_ns = 0, sha256 = '' WHERE path = ?`, relPath); err != nil {
+				return fmt.Errorf("mark %q for retry: %w", relPath, err)
+			}
+		}
+		if _, err := conn.ExecContext(ctx, `INSERT INTO metadata(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, builtByKey, schema.AppVersion); err != nil {
+			return fmt.Errorf("record index version: %w", err)
+		}
 		if _, err := conn.ExecContext(ctx, `DELETE FROM metadata WHERE key = 'needs_full_reindex'`); err != nil {
 			return fmt.Errorf("clear needs_full_reindex: %w", err)
 		}

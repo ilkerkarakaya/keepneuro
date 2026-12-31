@@ -39,7 +39,7 @@ An automatic solution needs a direct foreground test command such as `go test ./
 **Managed files:** `.claude/settings.local.json` by default *(plus `.mcp.json` when `--with-mcp` is passed; both tracked in `ownership.json`)*.
 
 - Hooks are merged under `hooks.{UserPromptSubmit,PostToolUse,PostToolUseFailure,Stop}` with `"id": "keepneuro-v2"`.
-- Matchers: `PostToolUse` uses `Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell`; `PostToolUseFailure` uses `Bash|PowerShell`. Projects and global hooks set up before v2.7 need `kn init` or `kn install` once more to add PowerShell.
+- Matchers: `PostToolUse` uses `Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell`; `PostToolUseFailure` uses `Bash|PowerShell`. `kn update` adds PowerShell to hooks set up before v2.7.
 - By default (`v2.4.1+`), `kn init` wires hooks only to avoid per-turn MCP tool-schema overhead on unrelated prompts. Pass `--with-mcp` to register `mcpServers.keepneuro` in `.mcp.json` (preserving any pre-existing user-owned `keepneuro` entry with a warning). When re-running `kn init` after upgrading from `v2.3.x`, an existing KeepNeuro-owned `.mcp.json` entry is preserved with a migration warning rather than silently deleted.
 
 | Event | Stdin Fields Used | Stdout Wire Format / Side Effect |

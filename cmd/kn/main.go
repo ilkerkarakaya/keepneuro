@@ -43,7 +43,48 @@ func appVersion() string {
 	return schema.AppVersion
 }
 
-func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
+func main() {
+	args := os.Args[1:]
+	code := run(args, os.Stdin, os.Stdout, os.Stderr)
+	if code == 0 && offersUpdate(args) {
+		if n := adapter.CheckSetup(""); n > 0 {
+			offerUpdate(context.Background(), n, isTerminal(os.Stdin) && isTerminal(os.Stderr), os.Stdin, os.Stderr)
+		}
+	}
+	os.Exit(code)
+}
+
+// offersUpdate limits the offer to the commands people and assistants run by
+// hand. Hooks, the MCP server and background syncs never ask.
+func offersUpdate(args []string) bool {
+	if len(args) == 0 || slices.ContainsFunc(args, func(a string) bool { return strings.TrimLeft(a, "-") == "bg" || a == "--help" || a == "-h" }) {
+		return false
+	}
+	return slices.Contains([]string{"init", "recall", "remember", "check", "sync", "status", "ignore", "ingest", "benchmark"}, args[0])
+}
+
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// offerUpdate asks a person at a terminal. Assistants get a line that tells
+// them to ask.
+func offerUpdate(ctx context.Context, problems int, interactive bool, stdin io.Reader, out io.Writer) {
+	fmt.Fprintf(out, "\nkn is now %s, but %d assistant or project setting(s) on this machine still use an older version.\n", appVersion(), problems)
+	if !interactive {
+		fmt.Fprintln(out, "Run 'kn update' to update them. Assistants: ask the user first. Notes, settings and usage data are kept.")
+		return
+	}
+	fmt.Fprint(out, "Update them now? Notes, settings and usage data are kept. [Y/n] ")
+	line, err := bufio.NewReader(stdin).ReadString('\n')
+	switch ans := strings.ToLower(strings.TrimSpace(line)); {
+	case err == nil && (ans == "" || ans == "y" || ans == "yes"):
+		runUpdate(ctx, "", false, out, out)
+	default:
+		fmt.Fprintln(out, "Nothing changed. Run 'kn update' when you are ready.")
+	}
+}
 
 func printUsage(w io.Writer) {
 	fmt.Fprintf(w, `KeepNeuro %s — local verified project recall, memory, and consistency checker
@@ -54,6 +95,7 @@ Usage:
 Core commands:
   init        Initialize .brain/ scaffold, auto-detected harness hooks, and index
   install     Register global hooks and /kn assistant skills (Claude, Codex, Antigravity, Cursor, ...)
+  update      After installing a newer kn: update hooks, skills and all projects to it
   recall      Search verified project evidence and memory with line citations
   remember    Save a decision, solved-bug, or rule (supports --supersedes)
   check       Run deterministic 5-rule consistency checks (zero LLM calls)
@@ -142,9 +184,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 					fmt.Fprintf(stdout, " (%s)", p.SkillPath)
 				}
 				if p.HookStatus == "outdated" {
-					fmt.Fprintf(stdout, " | hooks outdated, run: kn install --hooks-only --platform %s", p.Platform)
+					fmt.Fprintf(stdout, " | hooks outdated, run: kn update")
 				}
 				fmt.Fprintln(stdout)
+			}
+			for _, p := range stRep.Problems {
+				fmt.Fprintf(stdout, "problem: %s\n", p)
 			}
 			return 0
 		}
@@ -220,6 +265,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, "next: run 'kn init' inside any repository")
 		}
 		return 0
+	case "update":
+		fs := newFS(sub, stderr)
+		root := fs.String("root", ".", "also update this project if it is not registered yet")
+		asJSON := fs.Bool("json", false, "emit machine-readable JSON")
+		if !parseArgs(fs, rest, "json") {
+			return 2
+		}
+		if fs.NArg() > 0 {
+			fmt.Fprintln(stderr, "usage: kn update [--root DIR] [--json]")
+			return 2
+		}
+		return runUpdate(ctx, *root, *asJSON, stdout, stderr)
 	case "init":
 		fs := newFS(sub, stderr)
 		root := fs.String("root", ".", "project root directory")
@@ -374,6 +431,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			Full: *full, Incremental: *bg, Paths: splitPathCSV(*paths),
 		})
 		if *bg {
+			adapter.CheckSetup(*root)
 			return 0
 		}
 		if err != nil {
@@ -411,6 +469,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return fail(stderr, sub, err)
 		}
 		defer idx.Close()
+		adapter.RebuildIfOutdated(idx, idx.CanonicalRoot())
 		effBudget := *budget
 		if effBudget == 0 {
 			if *strict {
@@ -757,6 +816,34 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
+func runUpdate(ctx context.Context, root string, asJSON bool, stdout, stderr io.Writer) int {
+	rep, err := adapter.Update(ctx, root)
+	if err != nil {
+		return fail(stderr, "update", err)
+	}
+	if asJSON {
+		return emitJSON(stdout, stderr, rep)
+	}
+	switch {
+	case len(rep.Remaining) > 0:
+		fmt.Fprintf(stdout, "kn %s: %d updated, %d need your attention\n", appVersion(), len(rep.Updated), len(rep.Remaining))
+	case len(rep.Updated) > 0:
+		fmt.Fprintf(stdout, "kn %s: %d updated, all assistants and projects use this version\n", appVersion(), len(rep.Updated))
+	default:
+		fmt.Fprintf(stdout, "kn %s: all assistants and projects already use this version\n", appVersion())
+	}
+	for _, u := range rep.Updated {
+		fmt.Fprintf(stdout, "  updated: %s\n", u)
+	}
+	for _, r := range rep.Remaining {
+		fmt.Fprintf(stdout, "  attention: %s\n", r)
+	}
+	if rep.CodexApproval {
+		fmt.Fprintln(stdout, "codex: approve the updated hooks once via /hooks")
+	}
+	return 0
+}
+
 func runStatus(ctx context.Context, rest []string, stdout, stderr io.Writer, includeRecords bool) int {
 	name := "doctor"
 	if includeRecords {
@@ -865,6 +952,11 @@ func runStatus(ctx context.Context, rest []string, stdout, stderr io.Writer, inc
 	rep, err := telemetry.RunDoctor(ctx, canonRoot, stateDir)
 	if err != nil {
 		return fail(stderr, name, err)
+	}
+	if rep.Trusted {
+		if problems := adapter.ProjectSetupProblems(canonRoot, stateDir); len(problems) > 0 {
+			rep.Issues, rep.Healthy = append(rep.Issues, problems...), false
+		}
 	}
 	sanitizeStatusField := func(s string) string {
 		if s == "" {

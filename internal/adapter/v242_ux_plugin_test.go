@@ -153,7 +153,7 @@ func TestGlobalHooksSingleBrainFolderDedupAndDeinit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fakeBin := filepath.Join(fakeHome, "bin", "kn-test-bin")
+	fakeBin := fakeProgram(t, filepath.Join(fakeHome, "bin", "kn-test-bin"))
 	rep1, err := Init(context.Background(), repo1, InitOpts{
 		Harnesses:   []string{"claude", "codex", "antigravity"},
 		GlobalHooks: true,

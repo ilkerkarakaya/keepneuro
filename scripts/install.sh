@@ -372,4 +372,8 @@ esac
 if [ "$OS" = "darwin" ] && [ "$INSTALL_DIR" = "$HOME/.local/bin" ]; then
 	printf 'Note (macOS GUI IDEs): if Cursor/VS Code/Antigravity cannot find `kn`, install to /usr/local/bin or /opt/homebrew/bin.\n'
 fi
+if [ "$HAD_PREV_BIN" -eq 1 ] || [ -n "$(command -v kn 2>/dev/null || true)" ]; then
+	# Assistant hooks, skills and projects set up by an earlier version.
+	"${INSTALL_DIR}/kn" update || printf 'warning: run "%s/kn update" to finish the upgrade\n' "$INSTALL_DIR" >&2
+fi
 printf '\nNext step in any project directory:\n  kn init\n'

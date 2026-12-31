@@ -11,7 +11,7 @@ KeepNeuro (`kn`) is a single static Go binary (`CGO_ENABLED=0`) providing verifi
 
 ## Repository Layout
 
-- `cmd/kn/` — CLI entry point (`init`, `install`, `sync`, `recall`, `remember`, `supersede`, `check`, `status`, `doctor`, `ingest`, `hook`, `mcp`, `benchmark`, `deinit`, `version`)
+- `cmd/kn/` — CLI entry point (`init`, `install`, `update`, `sync`, `recall`, `remember`, `supersede`, `check`, `status`, `doctor`, `ingest`, `hook`, `mcp`, `benchmark`, `deinit`, `version`)
 - `internal/adapter/` — harness hooks (`claude`, `codex`, `antigravity`), MCP server, portable `init`/`deinit`
 - `internal/benchmark/` — `kn benchmark`: questions from the index, search test, optional live comparison with the user's assistant
 - `internal/consistency/` — deterministic 5-rule `kn check` + zero-LLM deep/ingest package preparation
@@ -24,10 +24,11 @@ KeepNeuro (`kn`) is a single static Go binary (`CGO_ENABLED=0`) providing verifi
 - `internal/telemetry/` — zero-content `usage.sqlite3`, abstention reason counters, `kn doctor`
 - `internal/workspace/` — canonical root resolution, trust & ownership ledgers, nested `.gitignore` matcher
 - `tests/tier1/` — 9 deterministic compiled-binary release-gate tests (27 init/retrieval checks including 19 direct positive recall cases, 300 negative prompts + 15 compiled-hook checks, token budget/dedup, staleness/ignore, `kn check` precision, privacy/security, fresh-process hook latency in both `external` and real `project` `.brain/.local/` modes, and 2,000-file scale)
+- `tests/upgrade/` — release gate that builds every release tag, sets up projects with it and upgrades them to the current source
 - `tests/canary/` — opt-in live harness visibility tests (`KEEPNEURO_RUN_CANARY=1`)
 
 ## Invariants
 
 - Keep `CGO_ENABLED=0` static builds green on Linux, macOS, and Windows.
 - Never make outbound network calls or store raw prompts/snippets in telemetry DBs.
-- Run `CGO_ENABLED=0 go vet ./...`, `CGO_ENABLED=0 go test -count=1 ./cmd/... ./internal/... ./scripts/...`, and `CGO_ENABLED=0 go test -count=1 -p 1 -v ./tests/tier1/...` before finalizing any change.
+- Run `CGO_ENABLED=0 go vet ./...`, `CGO_ENABLED=0 go test -count=1 ./cmd/... ./internal/... ./scripts/...`, `CGO_ENABLED=0 go test -count=1 ./tests/upgrade/...` (needs the release tags), and `CGO_ENABLED=0 go test -count=1 -p 1 -v ./tests/tier1/...` before finalizing any change.

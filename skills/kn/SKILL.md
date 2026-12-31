@@ -24,7 +24,7 @@ Parse the first token after `/kn`:
 | `/kn check [flags]` | Run `kn check` (supports `--staged`, `--changed`, `--strict`) and report findings with both cited file ranges, highlighting root instruction drift (`AGENTS.md`, `CLAUDE.md`) and any archive-folder noise tips. |
 | `/kn obsidian [flags]` | Run `kn obsidian` (supports `--dry-run`, `--force`, `--json`) to configure `.brain/.obsidian/` graph colors/plugins and refresh the `.brain/_kn_map.md` vault hub, then tell the user to open `<project>/.brain/` as an Obsidian vault. |
 | `/kn status` | Run `kn status` (shows active `kn` version, binary path, mode, connected hooks, indexed counts, and memory records) and `kn install --status` when checking global assistant integrations. |
-| `/kn update` | Upgrade the single global `kn` binary via the verified workflow below (`brew upgrade keepneuro`, `scoop update keepneuro`, or SHA-256/OIDC-verified installer), refresh `/kn` skills across all assistants, and verify `kn version` + `kn status`. |
+| `/kn update` | Upgrade the single global `kn` binary via the verified workflow below (`brew upgrade keepneuro`, `scoop update keepneuro`, or SHA-256/OIDC-verified installer), then run `kn update` to move all hooks, skills and projects to it. |
 
 ## Grounded Distillation Workflow (`/kn ingest [paths...]`)
 
@@ -56,8 +56,11 @@ Use this when distilling an existing repository, documentation tree, PDF, or DOC
 KeepNeuro's `kn` binary makes zero outbound network calls; upgrades run via your package manager or the official checksum-verified installer:
 
 1. **Inspect current installation:** Run `kn version` and `kn install --status`.
-2. **Upgrade the single global binary** *(automatically updates every repository on the machine)*:
+2. **Upgrade the global binary:**
    - **Homebrew (macOS/Linux):** If `kn` is managed by Homebrew, run `brew upgrade keepneuro`.
    - **Scoop (Windows):** If `kn` is managed by Scoop, run `scoop update keepneuro`.
    - **Official installer (default):** Download `scripts/install.ps1` (Windows) or `scripts/install.sh` (macOS/Linux) from `https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/main/scripts/` into a fresh temp directory, run it (enforces `SHA256SUMS.txt` and atomic rollback; also verify the release archive with `gh attestation verify` when `gh` is available), and remove the temp directory.
-3. **Refresh assistant skills & verify:** Run `kn install --skills-only --force`, then `kn install --status`. If it prints `hooks outdated`, run the command it shows. In projects with project-local hooks, run `kn init` again. Finish with `kn version` and `kn status`.
+3. **Move everything to the new binary:** Run `kn update`. It updates global hooks, `/kn` skills, and the hooks and MCP entries of every registered project. It keeps notes, settings, usage data and hand edits. Report each `attention:` line with its command. If it mentions Codex, tell the user to approve the hooks once via `/hooks`.
+4. **Verify:** Run `kn version`, `kn install --status` and `kn status`. No `problem:` line and `healthy=true` mean that nothing uses an older version.
+
+If a KeepNeuro setup notice says that settings still use an older version, ask the user a yes/no question first. On yes, run step 3 and 4. On no, give the user the command and do not ask again in this session.

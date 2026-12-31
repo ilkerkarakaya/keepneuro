@@ -3,9 +3,6 @@ package schema
 // SchemaVersion is the wire and on-disk schema version for KeepNeuro v2 records.
 const SchemaVersion = 2
 
-// AppVersion is the canonical CLI and MCP release version, overridable via -ldflags.
-var AppVersion = "2.7.0"
-
 // LineRange identifies a 1-based inclusive line span within a relative file path.
 type LineRange struct {
 	Path  string `json:"path" yaml:"path"`

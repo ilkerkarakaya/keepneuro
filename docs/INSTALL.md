@@ -50,7 +50,13 @@ Invoke-WebRequest -Uri https://raw.githubusercontent.com/ilkerkarakaya/keepneuro
   scoop install keepneuro
   ```
 
-Upgrade with `brew upgrade keepneuro` or `scoop update keepneuro`, then run `kn install --status`. If it reports outdated hooks or an outdated skill, run `kn install` once. In projects with project-local hooks, run `kn init` again. The install recipes live in this repository, in `Formula/` and `bucket/`.
+Upgrade with `brew upgrade keepneuro` or `scoop update keepneuro`, then run `kn update`. The installer scripts and Scoop run it for you.
+
+`kn update` does not download anything. It moves everything on the machine that still depends on an older version to the installed one: global hooks, `/kn` skills, and the hooks and MCP entries of every registered project. It keeps notes, settings, usage data and entries that you edited by hand, and it adds no new integration. Run by hand or from an assistant, other `kn` commands offer it when it is needed. The prompt hook asks through your assistant at most once a day and three times per release (about 80 tokens each).
+
+Two things need no command at all. When project hooks are missing, or start a deleted or older `kn`, working global hooks take over that project. When a newer `kn` first syncs a project, it reads every file again, so improved extractors reach old projects.
+
+The install recipes live in this repository, in `Formula/` and `bucket/`.
 
 If you installed 2.6 from the older `homebrew-tap` or `scoop-bucket` repository, switch once. Your project notes are not affected:
 ```sh

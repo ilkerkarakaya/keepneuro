@@ -51,7 +51,7 @@ jobs:
 
           # On stable tag pushes, enforce exact version alignment across source, plugin manifests, install.md, and CHANGELOG.
           if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${PRERELEASE}" = "false" ]; then
-            APP_VER="$(awk -F'"' '/var AppVersion = "/ { print $2; exit }' internal/schema/types.go)"
+            APP_VER="$(awk -F'[=;]' '/^var versionStamp = "/ { print $3; exit }' internal/schema/version.go)"
             PLUG_VER="$(jq -er '.version' .claude-plugin/plugin.json)"
             MKT_VER="$(jq -er '.plugins[0].version' .claude-plugin/marketplace.json)"
             INST_VER="$(awk -F'"' '/^PINNED_VERSION="/ { print $2; exit }' install.md)"
@@ -95,6 +95,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.checkout_sha }}
+          fetch-depth: 0 # release tags for the upgrade tests
 
       - name: Setup Go 1.26
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -110,6 +111,9 @@ jobs:
 
       - name: Tier 1 Acceptance Tests (Serial)
         run: go test -count=1 -p 1 ./tests/tier1/... -v
+
+      - name: Upgrade From Every Release
+        run: go test -count=1 ./tests/upgrade/...
 
       - name: Validate Installer Scripts Syntax
         shell: bash
@@ -189,7 +193,7 @@ jobs:
             "linux:arm64::tar.gz"
           )
 
-          LDFLAGS="-s -w -X main.version=${VERSION} -X github.com/ilkerkarakaya/keepneuro/internal/schema.AppVersion=${VERSION}"
+          LDFLAGS="-s -w -X github.com/ilkerkarakaya/keepneuro/internal/schema.versionStamp=keepneuro-release=${VERSION};"
 
           for entry in "${targets[@]}"; do
             IFS=':' read -r GOOS GOARCH EXT FMT <<< "${entry}"

@@ -199,7 +199,7 @@ func allowHookRegistrationContext(ctx context.Context, stateDir, canonRoot, harn
 			if want == "global" && reg == "plugin" && ch == "claude" && !isGlobalHookStillActive(ch) {
 				return true
 			}
-			return false
+			return reg != "project" && takeOverHooks(stateDir, canonRoot, ch, want, reg)
 		}
 		// Harness not explicitly listed in hook-sources.json: allow project/global/plugin cleanly.
 		return true
@@ -227,7 +227,7 @@ func allowHookRegistrationContext(ctx context.Context, stateDir, canonRoot, harn
 	}
 	if _, owned := ledger.Entries[localRel]; owned {
 		if _, serr := os.Stat(filepath.Join(canonRoot, filepath.FromSlash(localRel))); serr == nil {
-			return false
+			return takeOverHooks(stateDir, canonRoot, ch, "project", reg)
 		}
 	}
 	return true
@@ -384,13 +384,16 @@ func resolveGlobalBinary(explicitBin string) (string, error) {
 			}
 			bin = lp
 		}
+		if checkProgram(bin) == setupProgramGone {
+			return "", fmt.Errorf("--binary %q does not exist", bin)
+		}
 		abs, err := filepath.Abs(bin)
 		if err != nil {
 			return "", err
 		}
 		return filepath.Clean(abs), nil
 	}
-	if lp, err := initLookPathFn("kn"); err == nil && strings.TrimSpace(lp) != "" {
+	if lp, err := initLookPathFn("kn"); err == nil && strings.TrimSpace(lp) != "" && checkProgram("kn") != setupProgramOld {
 		if abs, aerr := filepath.Abs(lp); aerr == nil {
 			return filepath.Clean(abs), nil
 		}
@@ -465,41 +468,11 @@ func globalHookEntries(ch, absBin string) map[string]any {
 	return out
 }
 
-// globalHooksOutdated reports whether a registered harness lacks an event or
-// tool matcher that this version relies on, or runs another event's command.
-// Binary paths are not compared.
+// globalHooksOutdated reports whether the global hooks of a harness lack an
+// event or tool matcher of this version, or start a missing or older program.
 func globalHooksOutdated(harness string) bool {
-	ch := canonicalHarnessName(harness)
-	_, targetPath, err := globalHookTargetPath(ch)
-	if err != nil {
-		return false
-	}
-	obj, err := readJSONObject(targetPath)
-	if err != nil {
-		return false
-	}
-	key := "hooks"
-	if ch == "antigravity" {
-		key = keepNeuroTag
-	}
-	current, _ := obj[key].(map[string]any)
-	for ev, want := range globalHookEntries(ch, "kn") {
-		wantMatcher, _ := want.([]any)[0].(map[string]any)["matcher"].(string)
-		items, _ := current[ev].([]any)
-		found := false
-		for _, it := range items {
-			if b, err := json.Marshal(it); err != nil || !strings.Contains(string(b), "hook "+ch+" "+ev+" --registration global") {
-				continue
-			}
-			m, _ := it.(map[string]any)
-			matcher, _ := m["matcher"].(string)
-			found = found || matcher == wantMatcher
-		}
-		if !found {
-			return true
-		}
-	}
-	return false
+	fault := checkGlobalHooks(harness).fault
+	return fault != setupOK && fault != setupUnreadable
 }
 
 func upsertGlobalHookItem(existing any, harness string, entry map[string]any) []any {

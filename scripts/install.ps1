@@ -390,6 +390,13 @@ param(
             finally {
                 if ($null -ne $envRegKey) { $envRegKey.Dispose() }
             }
+            if ($hadPrev -or (Get-Command kn -ErrorAction SilentlyContinue)) {
+                # Assistant hooks, skills and projects set up by an earlier version.
+                & $dstBin update | Out-Host
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Warning "Run '$dstBin update' to finish the upgrade."
+                }
+            }
             Write-Host ""
             Write-Host "Next step in any project directory:"
             Write-Host "  kn init"

@@ -24,7 +24,7 @@ import (
 
 func buildKnBinary(t *testing.T, repoRoot, version, outPath string) {
 	t.Helper()
-	ldflags := fmt.Sprintf("-s -w -X main.version=%s -X github.com/ilkerkarakaya/keepneuro/internal/schema.AppVersion=%s", version, version)
+	ldflags := fmt.Sprintf("-s -w -X github.com/ilkerkarakaya/keepneuro/internal/schema.versionStamp=keepneuro-release=%s;", version)
 	cmd := exec.Command("go", "build", "-trimpath", "-ldflags="+ldflags, "-o", outPath, "./cmd/kn")
 	cmd.Dir = repoRoot
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
@@ -89,6 +89,15 @@ func shaHex(b []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
+// installerHome replaces the user profile, because the installer refreshes
+// existing assistant setups.
+var installerHome string
+
+func isolatedEnv() []string {
+	return append(os.Environ(), "HOME="+installerHome, "USERPROFILE="+installerHome, "LOCALAPPDATA="+installerHome,
+		"XDG_STATE_HOME="+installerHome, "CODEX_HOME=", "KEEPNEURO_STATE_DIR=")
+}
+
 func runInstaller(t *testing.T, repoRoot, baseURL, version, installDir, expectedSHA string) (string, error) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -104,12 +113,13 @@ func runInstaller(t *testing.T, repoRoot, baseURL, version, installDir, expected
 			args = append(args, "-ExpectedSha256", expectedSHA)
 		}
 		cmd := exec.Command("powershell", args...)
+		cmd.Env = isolatedEnv()
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
 	script := filepath.Join(repoRoot, "scripts", "install.sh")
 	cmd := exec.Command("sh", script)
-	env := append(os.Environ(),
+	env := append(isolatedEnv(),
 		"KEEPNEURO_VERSION="+version,
 		"INSTALL_DIR="+installDir,
 		"KEEPNEURO_BASE_URL="+baseURL,
@@ -135,7 +145,8 @@ func TestInstallerEndToEndLifecycleAndFailureGuards(t *testing.T) {
 		ext = "zip"
 	}
 
-	buildDir := testutil.TempDir(t)
+	buildDir, home := testutil.TempDir(t), testutil.TempDir(t)
+	installerHome = home
 	binOld := filepath.Join(buildDir, "old-"+binName)
 	binNew := filepath.Join(buildDir, "new-"+binName)
 	buildKnBinary(t, repoRoot, "2.4.9", binOld)
@@ -237,6 +248,23 @@ func TestInstallerEndToEndLifecycleAndFailureGuards(t *testing.T) {
 		t.Fatalf("failed version check must preserve v2.4.9, got %q", string(out))
 	}
 
+	// Hooks that start a deleted copy of the old version.
+	stale := filepath.Join(home, "stale", binName)
+	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(binOld); err != nil || os.WriteFile(stale, raw, 0o755) != nil {
+		t.Fatalf("copy old program: %v", err)
+	}
+	hookCmd := exec.Command(stale, "install", "--hooks-only", "--platform", "claude", "--binary", stale)
+	hookCmd.Env = isolatedEnv()
+	if out, err := hookCmd.CombinedOutput(); err != nil {
+		t.Fatalf("register old hooks: %v\n%s", err, out)
+	}
+	if err := os.Remove(stale); err != nil {
+		t.Fatal(err)
+	}
+
 	// 6. Clean upgrade v2.4.9 -> v2.5.0 + verify notices updated to exact v2.5.0 content + idempotent re-install
 	setServed(map[string][]byte{
 		nameNew:          archNew,
@@ -247,6 +275,10 @@ func TestInstallerEndToEndLifecycleAndFailureGuards(t *testing.T) {
 	}
 	if out, err := exec.Command(dstBin, "version").CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "kn 2.5.0" {
 		t.Fatalf("expected upgraded kn 2.5.0, got %q (err=%v)", string(out), err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json")); err != nil ||
+		bytes.Contains(raw, []byte("stale")) || !bytes.Contains(raw, []byte("keepneuro bin dir")) {
+		t.Fatalf("the installer left old hooks behind (err=%v):\n%s", err, raw)
 	}
 	noticePath := filepath.Join(installDir, "..", "share", "keepneuro", "THIRD_PARTY_NOTICES.txt")
 	if isWin {

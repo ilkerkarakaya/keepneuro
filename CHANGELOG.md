@@ -6,8 +6,16 @@ All notable changes to KeepNeuro are documented in this file.
 
 ### Added
 - `kn benchmark` tests KeepNeuro on your own project without a model. `kn benchmark --live` asks your own assistant a few questions with and without KeepNeuro and compares tokens, time and opened files.
+- `kn update` moves everything on the machine to the installed version after an upgrade: global hooks, `/kn` skills, and the hooks and MCP entries of every registered project. The installers and Scoop run it for you. If something is left, your assistant or the terminal asks you before updating it.
+- `kn status` and `kn install --status` report hooks and MCP entries that start a missing or an older `kn`, and an older `kn` that comes first on `PATH`.
+- A release gate builds every released version, sets up projects with it and upgrades them to the current source.
 
 ### Fixed
+- After an upgrade, a project could keep running an older `kn` while `kn status` called it healthy. This happened when its project hooks started another copy of `kn`. Working global hooks now take over when project hooks are missing or start a deleted or older `kn`.
+- An index built by an older version is now rebuilt once, so improved extractors also reach files that did not change.
+- `kn init` and `kn install` no longer write an older `kn` from `PATH` into hooks, and they reject a `--binary` path that does not exist.
+- `kn init` removes leftover project hooks when a project uses global hooks.
+- On Windows, a background sync no longer opens console windows for Git.
 - On Windows, `kn check --staged` could leave an empty folder in the temporary directory.
 
 ### Changed

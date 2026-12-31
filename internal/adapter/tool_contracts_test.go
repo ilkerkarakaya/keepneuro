@@ -179,7 +179,7 @@ func TestClaudeShellMatchers(t *testing.T) {
 			}
 		}
 	}
-	opts := InitOpts{Harnesses: []string{"claude"}, BinaryPath: filepath.Join(home, "bin", "kn")}
+	opts := InitOpts{Harnesses: []string{"claude"}, BinaryPath: fakeProgram(t, filepath.Join(home, "bin", "kn"))}
 	root := testutil.TempDir(t)
 	if _, err := Init(context.Background(), root, opts); err != nil {
 		t.Fatal(err)

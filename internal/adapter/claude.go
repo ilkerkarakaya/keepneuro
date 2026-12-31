@@ -48,7 +48,7 @@ func handleClaudeHook(ctx context.Context, h hookCtx, event string, raw []byte, 
 		}
 		queueRuleIfPresent(ctx, h, "claude", sess, p.TurnID, cwd, p.Prompt)
 		turnKey := firstNonEmpty(p.TurnID, "claude-"+promptHash(p.Prompt)[:16])
-		return writeHookAdditionalContext(stdout, "UserPromptSubmit", deliverRecall(ctx, h, sess, turnKey, p.Prompt, false))
+		return writeHookAdditionalContext(stdout, "UserPromptSubmit", promptContext(ctx, h, sess, turnKey, p.Prompt))
 	case "posttooluse":
 		var status toolStatus
 		if !status.read(toolObject(raw)) || !status.clean() {

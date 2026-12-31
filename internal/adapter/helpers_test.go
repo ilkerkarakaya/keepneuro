@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
@@ -85,4 +86,16 @@ func readJSONCObject(abs string) (map[string]any, error) {
 		return nil, err
 	}
 	return parseJSONCBytes(raw)
+}
+
+// fakeProgram creates a file that stands in for an installed program.
+func fakeProgram(t *testing.T, path string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("program"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

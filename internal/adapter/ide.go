@@ -51,6 +51,22 @@ func normalizeIDEs(in []string) ([]string, error) {
 
 // applyIDEConfigs writes opt-in project-local MCP configurations (or emits the Windsurf
 // user-global snippet) with full snapshot, ownership ledger, and user-entry preservation.
+// ideOfConfig returns the --ide name that writes a project config file, or "".
+func ideOfConfig(rel string) string {
+	switch rel {
+	case ".cursor/mcp.json":
+		return "cursor"
+	case ".vscode/mcp.json":
+		return "vscode"
+	case ".gemini/settings.json":
+		return "gemini"
+	}
+	if strings.Contains(filepath.Base(rel), "opencode.json") {
+		return "opencode"
+	}
+	return ""
+}
+
 func applyIDEConfigs(
 	canonRoot, stateDir, bin, rootArg string,
 	ides []string,

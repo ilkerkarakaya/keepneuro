@@ -1154,6 +1154,7 @@ func OfflineGitCommand(ctx context.Context, canonRoot string, args ...string) *e
 	}
 	denyProto := "/" + hex.EncodeToString(nonce[:]) + "/"
 	cmd := exec.CommandContext(ctx, "git", full...)
+	hideConsole(cmd)
 	cmd.Env = withEnvOverrides(os.Environ(), map[string]string{
 		"GIT_ALLOW_PROTOCOL":  denyProto,
 		"GIT_NO_LAZY_FETCH":   "1",

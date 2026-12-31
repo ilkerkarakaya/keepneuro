@@ -19,7 +19,7 @@ func TestDeinitStripsHooksFromReplacedFiles(t *testing.T) {
 	isolateMachineStateBase(t)
 	root := testutil.TempDir(t)
 	if _, err := Init(context.Background(), root, InitOpts{Harnesses: []string{"claude"}, ProjectHooks: true, AgentsBridge: true,
-		BinaryPath: filepath.Join(root, "kn")}); err != nil {
+		BinaryPath: fakeProgram(t, filepath.Join(root, "kn"))}); err != nil {
 		t.Fatal(err)
 	}
 	for rel, edit := range map[string]func(string) string{
@@ -112,7 +112,7 @@ func TestDeinitAfterMoveOwnership(t *testing.T) {
 				t.Helper()
 				rep, err := Init(context.Background(), root, InitOpts{
 					Harnesses: []string{"claude"}, ProjectHooks: true, AgentsBridge: true,
-					BinaryPath: filepath.Join(base, "kn"),
+					BinaryPath: fakeProgram(t, filepath.Join(base, "kn")),
 				})
 				if err != nil {
 					t.Fatal(err)

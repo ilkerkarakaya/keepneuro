@@ -1180,6 +1180,7 @@ type InstallStatusReport struct {
 	OnPath    string                  `json:"on_path,omitempty"`
 	Scope     string                  `json:"scope"`
 	Platforms []PlatformInstallStatus `json:"platforms"`
+	Problems  []string                `json:"problems,omitempty"`
 }
 
 // InstallStatus inspects active global (or --project) hooks and /kn skill status without mutating any files.
@@ -1252,6 +1253,9 @@ func InstallStatus(opts InstallOpts) (InstallStatusReport, error) {
 			}
 		}
 		rep.Platforms = append(rep.Platforms, st)
+	}
+	if !opts.Project {
+		rep.Problems = setupProblems(registeredProjects(""))
 	}
 	return rep, nil
 }

@@ -167,7 +167,7 @@ func TestInstallGlobalHooksFirstTargetWriteFailureAndScopedRollback(t *testing.T
 	defer restoreGlobal()
 
 	// Seed an unrelated pre-existing global Codex entry so we verify rollback NEVER clobbers other harnesses.
-	if _, _, _, err := InstallGlobalHooks([]string{"codex"}, filepath.Join(base, "fake-kn")); err != nil {
+	if _, _, _, err := InstallGlobalHooks([]string{"codex"}, fakeProgram(t, filepath.Join(base, "fake-kn"))); err != nil {
 		t.Fatalf("seed codex global hook: %v", err)
 	}
 
@@ -176,7 +176,7 @@ func TestInstallGlobalHooksFirstTargetWriteFailureAndScopedRollback(t *testing.T
 	globalWriteFileFn = func(path string, data []byte, perm os.FileMode) error {
 		return errors.New("injected first-target write failure")
 	}
-	_, _, _, err := InstallGlobalHooks([]string{"claude"}, filepath.Join(base, "fake-kn"))
+	_, _, _, err := InstallGlobalHooks([]string{"claude"}, fakeProgram(t, filepath.Join(base, "fake-kn")))
 	globalWriteFileFn = origWrite
 	if err == nil {
 		t.Fatal("expected InstallGlobalHooks to fail on injected first-target write failure")
@@ -205,7 +205,7 @@ func TestInstallGlobalHooksFirstTargetWriteFailureAndScopedRollback(t *testing.T
 		Harnesses:    []string{"claude"},
 		GlobalHooks:  true,
 		AgentsBridge: true,
-		BinaryPath:   filepath.Join(base, "fake-kn"),
+		BinaryPath:   fakeProgram(t, filepath.Join(base, "fake-kn")),
 	})
 	if err == nil {
 		t.Fatal("expected Init to fail when AGENTS.md is a directory")
