@@ -2,6 +2,14 @@
 
 All notable changes to KeepNeuro are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- On Windows, `kn check --staged` could leave an empty folder in the temporary directory.
+
+### Changed
+- Removed unused code. Behavior is the same.
+
 ## [2.7.0] - 2026-12-30
 
 **Upgrade note.** Version 2.6.2 can overwrite a wiki page that you edited by hand when you run ingest for the same page again. Version 2.7.0 stops with `target_conflict` and keeps your text. Until you upgrade, back up `.brain/wiki/` before you run ingest.

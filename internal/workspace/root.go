@@ -438,10 +438,6 @@ func readValidLegacyTrustRecord(stateDir, canonicalRoot string) (trustRecord, bo
 	return rec, true
 }
 
-func readValidTrustRecord(stateDir, canonicalRoot string) (trustRecord, bool) {
-	return readValidLegacyTrustRecord(stateDir, canonicalRoot)
-}
-
 // TrustMatchesToken reports whether trust for canonicalRoot is valid and non-revoked
 // AND carries the exact non-empty commit token written by a specific Init transaction.
 func TrustMatchesToken(stateDir, canonicalRoot, txToken string) bool {
@@ -537,17 +533,6 @@ func WriteWorktreeRevoked(stateDir, canonicalRoot string) error {
 		return err
 	}
 	_ = os.Remove(filepath.Join(stateDir, worktreeRevokedFile))
-	return nil
-}
-
-// ClearWorktreeRevoked removes any legacy worktree revocation marker file from stateDir.
-func ClearWorktreeRevoked(stateDir string) error {
-	if strings.TrimSpace(stateDir) == "" {
-		return nil
-	}
-	if err := os.Remove(filepath.Join(stateDir, worktreeRevokedFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
 	return nil
 }
 

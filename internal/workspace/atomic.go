@@ -202,14 +202,6 @@ func AcquireLock(lockPath string, timeout time.Duration) (func(), error) {
 	return fl.Release, nil
 }
 
-func acquireLockWithAge(lockPath string, timeout, staleAge time.Duration) (func(), error) {
-	fl, err := acquireManagedLockWithAge(lockPath, timeout, staleAge)
-	if err != nil {
-		return nil, err
-	}
-	return fl.Release, nil
-}
-
 func acquireManagedLockWithAge(lockPath string, timeout, staleAge time.Duration) (*FileLock, error) {
 	if strings.TrimSpace(lockPath) == "" {
 		return nil, errors.New("lock path must not be empty")

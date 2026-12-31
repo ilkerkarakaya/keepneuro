@@ -175,11 +175,6 @@ func LoadHookSources(stateDir string) (HookSources, bool) {
 	return hs, true
 }
 
-// allowHookRegistration enforces single-source hook dispatch per harness BEFORE opening SQLite or queuing events.
-func allowHookRegistration(stateDir, canonRoot, harness, reg string) bool {
-	return allowHookRegistrationContext(context.Background(), stateDir, canonRoot, harness, reg)
-}
-
 func allowHookRegistrationContext(ctx context.Context, stateDir, canonRoot, harness, reg string) bool {
 	ch := canonicalHarnessName(harness)
 	if ch == "" {
@@ -770,20 +765,6 @@ func recoverInterruptedGlobalHooksTx(stateBase string) error {
 		}
 	}
 	return errors.Join(errs...)
-}
-
-// InstallGlobalHooks registers user-level KeepNeuro hooks for the requested harnesses with
-// symlink checks, atomic writes, exact pre-edit backups, and global ownership tracking.
-func InstallGlobalHooks(harnesses []string, explicitBin string) (installed []string, modifiedPaths []string, warnings []string, err error) {
-	installed, modifiedPaths, warnings, commitFn, rollbackFn, err := InstallGlobalHooksTransactional(harnesses, explicitBin)
-	if err != nil {
-		return installed, modifiedPaths, warnings, err
-	}
-	if cerr := commitFn(); cerr != nil {
-		_ = rollbackFn()
-		return nil, nil, warnings, cerr
-	}
-	return installed, modifiedPaths, warnings, nil
 }
 
 // InstallGlobalHooksTransactional performs InstallGlobalHooks while holding global-lifecycle.lock

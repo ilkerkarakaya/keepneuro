@@ -469,7 +469,6 @@ func PrepareIngestSources(projectRoot string, targets []string, opts IngestPrepa
 			return IngestBatchPackage{}, fmt.Errorf("max-tokens %d too small to fit even a prefix of %q", maxTokens, src.SourcePath)
 		}
 		pkg.Sources = []IngestSource{partial}
-		includedCandidates++
 		nextIdx = idx + 1
 		if nextIdx < len(candidates) {
 			pkg.Truncated = true
@@ -833,55 +832,6 @@ type AppliedIngestTarget struct {
 	AbsPath string
 	RelPath string
 	SHA256  string
-}
-
-// ApplyIngestBatch accepts EITHER a legacy single IngestApplyPayload object OR a batch
-// IngestBatchApplyPayload ({"schema_version":2,"items":[...]}).
-func ApplyIngestBatch(projectRoot string, payload []byte) ([]string, error) {
-	return ApplyIngestBatchLocked(projectRoot, "", payload)
-}
-
-// ApplyIngestBatchLocked executes ApplyIngestBatch serialized by canonical lock order
-// (project lifecycle.lock -> <stateDir>/ingest.lock) with a project-bound durable recovery
-// journal (<stateDir>/ingest-tx.json), explicit commit boundary, post-hash guarded rollback,
-// and surfaced rollback errors.
-func ApplyIngestBatchLocked(projectRoot, stateDir string, payload []byte) ([]string, error) {
-	detailed, err := ApplyIngestBatchLockedDetailed(projectRoot, stateDir, payload)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]string, len(detailed))
-	for i, t := range detailed {
-		out[i] = t.AbsPath
-	}
-	return out, nil
-}
-
-// ApplyIngestBatchLockedDetailed acquires project lifecycle.lock, runs ApplyIngestBatchPreLockedDetailed,
-// and returns each written target along with its exact plan-time SHA-256 digest.
-func ApplyIngestBatchLockedDetailed(projectRoot, stateDir string, payload []byte) ([]AppliedIngestTarget, error) {
-	resolvedRoot, err := workspace.ResolveRoot(projectRoot)
-	if err != nil {
-		return nil, fmt.Errorf("resolve project root: %w", err)
-	}
-	if strings.TrimSpace(stateDir) != "" {
-		if err := os.MkdirAll(stateDir, 0o700); err != nil {
-			return nil, fmt.Errorf("create ingest state dir: %w", err)
-		}
-		unlockLife, lerr := workspace.AcquireProjectLifecycleLock(stateDir, resolvedRoot)
-		if lerr != nil {
-			return nil, fmt.Errorf("acquire project lifecycle lock: %w", lerr)
-		}
-		defer unlockLife()
-	}
-	return ApplyIngestBatchPreLockedDetailed(resolvedRoot, stateDir, payload)
-}
-
-// ApplyIngestBatchPreLockedDetailed executes ApplyIngestBatch while the caller already holds
-// project lifecycle.lock (for example, `kn ingest --apply` keeping lifecycle.lock held across
-// both wiki file publication and incremental index verification against concurrent `deinit`).
-func ApplyIngestBatchPreLockedDetailed(projectRoot, stateDir string, payload []byte) ([]AppliedIngestTarget, error) {
-	return ApplyIngestWithReplacement(projectRoot, stateDir, payload, "")
 }
 
 // ApplyIngestWithReplacement requires the same lifecycle lock as

@@ -1678,6 +1678,17 @@ func readGitBlobByOID(ctx context.Context, canonRoot, rel, oid string) ([]byte, 
 	return out, false, nil
 }
 
+// removeTempDir deletes a temporary directory. Windows can refuse for a moment
+// after the last file in it was closed and would leave an empty directory behind.
+func removeTempDir(dir string) {
+	for _, wait := range []time.Duration{0, 10, 25, 50, 100, 200} {
+		time.Sleep(wait * time.Millisecond)
+		if os.RemoveAll(dir) == nil {
+			return
+		}
+	}
+}
+
 // openStagedCheckStore clones index.sqlite3 into a temporary directory via SQLite VACUUM INTO
 // and reconciles every tracked supported non-ignored path in indexSnap directly against its
 // exact stage-0 blob SHA-256 (eliminating any working-tree, .gitattributes, smudge-filter,
@@ -1759,7 +1770,7 @@ func openStagedCheckStore(ctx context.Context, canonRoot, stateDir string, index
 		_ = srcIdx.Close()
 		return nil, nil, nil, err
 	}
-	cleanup := func() { _ = os.RemoveAll(tmpDir) }
+	cleanup := func() { removeTempDir(tmpDir) }
 	tmpDBPath := filepath.Join(tmpDir, "index.sqlite3")
 	escaped := strings.ReplaceAll(filepath.ToSlash(tmpDBPath), "'", "''")
 	_, vacErr := srcIdx.DB().ExecContext(ctx, fmt.Sprintf("VACUUM INTO '%s'", escaped))
@@ -1998,7 +2009,7 @@ func openStagedCheckStore(ctx context.Context, canonRoot, stateDir string, index
 		if len(syncBlobs) == 0 && len(deletes) == 0 {
 			return nil
 		}
-		if err := tmpStore.SyncBlobsWithMatcher(ctx, syncBlobs, deletes, matcher); err != nil {
+		if err := tmpStore.SyncBlobs(ctx, syncBlobs, deletes, matcher); err != nil {
 			return err
 		}
 		clear(syncBlobs)

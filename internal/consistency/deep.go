@@ -72,11 +72,6 @@ func serializedTokens(v any) int {
 	return 0
 }
 
-// PrepareDeepPackage builds an LLM-free bounded JSON package of up to 3 candidate pairs (<= 1500 tokens).
-func PrepareDeepPackage(ctx context.Context, store *index.Store, maxPairs, maxTokens int) (DeepPackage, error) {
-	return PrepareDeepPackageWithOverlay(ctx, store, maxPairs, maxTokens, nil)
-}
-
 // PrepareDeepPackageWithOverlay builds a bounded deep-review package honoring an optional
 // StagedOverlay (stage-0 IgnoreMatcher, stage-0 blobs, and stage-0 deletions) so
 // `kn check --staged --deep --prepare` evaluates pure commit truth rather than working-tree files.
@@ -365,31 +360,6 @@ func PrepareIngestPackage(projectRoot, targetRelPath string, maxTokens int) (Ing
 		pkg.EstimatedTokens = prettySerializedTokens(pkg)
 	}
 	return pkg, nil
-}
-
-// ApplyIngestResult validates evidence + brain/wiki containment + fail-closed sanitization, then writes atomically.
-func ApplyIngestResult(projectRoot string, payload []byte) (string, error) {
-	applied, err := ApplyIngestResultDetailed(projectRoot, payload)
-	if err != nil {
-		return "", err
-	}
-	return applied.AbsPath, nil
-}
-
-// ApplyIngestResultDetailed validates evidence + brain/wiki containment + fail-closed sanitization,
-// writes the wiki file atomically, and returns its exact plan-time written SHA-256.
-func ApplyIngestResultDetailed(projectRoot string, payload []byte) (AppliedIngestTarget, error) {
-	var envelope struct {
-		Items json.RawMessage `json:"items"`
-	}
-	if json.Unmarshal(payload, &envelope) != nil || envelope.Items != nil {
-		return AppliedIngestTarget{}, errors.New("expected a single ingest item")
-	}
-	written, err := ApplyIngestBatchPreLockedDetailed(projectRoot, "", payload)
-	if err != nil {
-		return AppliedIngestTarget{}, err
-	}
-	return written[0], nil
 }
 
 func sameLocalPath(a, b string) bool {

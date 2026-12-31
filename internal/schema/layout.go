@@ -2,7 +2,6 @@ package schema
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -75,16 +74,6 @@ func BrainDecisionsRel(brainDir string) string {
 // BrainSolvedRel returns "<brainDir>/memory/solved".
 func BrainSolvedRel(brainDir string) string {
 	return normalizeBrainDirName(brainDir) + "/memory/solved"
-}
-
-// BrainCacheRel returns "<brainDir>/.cache".
-func BrainCacheRel(brainDir string) string {
-	return normalizeBrainDirName(brainDir) + "/.cache"
-}
-
-// BrainLocalRel returns "<brainDir>/.local".
-func BrainLocalRel(brainDir string) string {
-	return normalizeBrainDirName(brainDir) + "/" + BrainLocalDir
 }
 
 // BrainObsidianRel returns "<brainDir>/.obsidian".
@@ -360,9 +349,4 @@ func probeSafeRegularFile(root, rel string, readBody bool) ([]byte, bool, error)
 		return nil, false, err
 	}
 	return data, true, nil
-}
-
-// BrainDirConfigError formats a consistent error naming the active brain directory.
-func BrainDirConfigError(brainDir string, err error) error {
-	return fmt.Errorf("%s: %w", BrainConfigRel(brainDir), err)
 }

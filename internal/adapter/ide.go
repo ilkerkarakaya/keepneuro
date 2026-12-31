@@ -245,17 +245,6 @@ func parseJSONCBytes(raw []byte) (map[string]any, error) {
 	return obj, nil
 }
 
-func readJSONCObject(abs string) (map[string]any, error) {
-	raw, err := os.ReadFile(abs)
-	if errors.Is(err, os.ErrNotExist) || len(strings.TrimSpace(string(raw))) == 0 {
-		return map[string]any{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return parseJSONCBytes(raw)
-}
-
 func mergeOpenCodeConfigFile(canonRoot, stateDir string, ledger *workspace.OwnershipLedger, rel, marker string, alreadyOwned bool, entryVal map[string]any, expect snapExpect, onWritten func(string)) (string, error) {
 	abs, err := resolveNoSymlink(canonRoot, rel)
 	if err != nil {

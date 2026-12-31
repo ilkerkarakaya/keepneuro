@@ -348,11 +348,6 @@ func truncateRunes(s string, maxRunes int) string {
 	return strings.TrimSpace(string(runes[:maxRunes-3])) + "..."
 }
 
-// ServeMCP runs the single-tool kn_recall MCP server over transport (defaults to stdio).
-func ServeMCP(ctx context.Context, projectRoot string, transport mcp.Transport) error {
-	return ServeMCPWithOpts(ctx, projectRoot, false, transport)
-}
-
 // ServeMCPWithOpts runs the MCP server over transport (defaults to stdio); when allowWrite is true, exposes kn_remember.
 func ServeMCPWithOpts(ctx context.Context, projectRoot string, allowWrite bool, transport mcp.Transport) error {
 	srv, err := NewMCPServerWithOpts(projectRoot, allowWrite)

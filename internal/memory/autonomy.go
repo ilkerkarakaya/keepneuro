@@ -1039,16 +1039,6 @@ func canAbortUnstartedPendingUndo(projectRoot string, target journalEntry) bool 
 	return abortable
 }
 
-func undoAutoRule(projectRoot, absPath string, entry journalEntry) (bool, error) {
-	var removed bool
-	err := withMemoryLock(projectRoot, func() error {
-		var rerr error
-		removed, rerr = removeRuleBlockLocked(absPath, entry.RecordID, entry.IdempotencyKey, entry.ContentSHA256, true)
-		return rerr
-	})
-	return removed, err
-}
-
 var errConcurrentSnapshotEdit = errors.New("superseded snapshot modified concurrently")
 
 // restoreSupersededSnapshot atomically restores snap.RelPath to snap.PreRaw under memory.lock
@@ -1463,28 +1453,6 @@ func wasRegularFileInGitHead(canonRoot, rel string) bool {
 		}
 	}
 	return false
-}
-
-func computeWrittenSHA(projectRoot, rel, kind, recordID, idemKey string) (string, error) {
-	abs, err := safeMemoryPath(projectRoot, rel)
-	if err != nil {
-		return "", err
-	}
-	raw, err := os.ReadFile(abs)
-	if err != nil {
-		return "", err
-	}
-	if kind != "rule" && !schema.IsAnyBrainRulesPath(rel) {
-		return sha256Hex(string(raw)), nil
-	}
-	content := string(raw)
-	blocks := parseRuleBlocks(content)
-	for i := len(blocks) - 1; i >= 0; i-- {
-		if (recordID != "" && blocks[i].rec.ID == recordID) || (idemKey != "" && blocks[i].rec.IdempotencyKey == idemKey) {
-			return sha256Hex(content[blocks[i].start:blocks[i].end]), nil
-		}
-	}
-	return "", fmt.Errorf("written rule block %q not found", recordID)
 }
 
 func inspectADRDecision(projectRoot, ek, sess, relPath string) (*autoCandidate, *SkipReason) {
@@ -2172,10 +2140,6 @@ func readAndVerifyJournalPayload(projectRoot, stateDir string) ([]byte, bool, er
 	return data, true, nil
 }
 
-func loadJournal(stateDir string) (autoJournal, error) {
-	return loadJournalForRoot("", stateDir)
-}
-
 func loadJournalForRoot(projectRoot, stateDir string) (autoJournal, error) {
 	j := autoJournal{SchemaVersion: schema.SchemaVersion, SessionCounts: map[string]int{}, WrittenKeys: map[string]string{}}
 	payload, exists, err := readAndVerifyJournalPayload(projectRoot, stateDir)
@@ -2217,10 +2181,6 @@ func existingJournalRevision(projectRoot, stateDir string) uint64 {
 		return 0
 	}
 	return hdr.Revision
-}
-
-func saveJournal(stateDir string, j autoJournal) error {
-	return saveJournalForRoot("", stateDir, j)
 }
 
 // InspectSignedJournal checks <stateDir>/auto-journal.json for projectRoot.

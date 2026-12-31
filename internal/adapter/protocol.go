@@ -250,14 +250,6 @@ type SyncReport struct {
 	MemoryWritten   []string        `json:"memory_written,omitempty"`
 }
 
-// HandleHook runs a harness hook under a hard 250ms watchdog, failing open (nil, empty stdout)
-// on any error, panic, untrusted repo, cfg.Off, timeout, blocked stdin, or busy lock.
-// Buffer ownership is isolated inside the worker goroutine and delivery commits are coordinated
-// with hookGate so timeouts never record phantom deliveries in usage.sqlite3.
-func HandleHook(ctx context.Context, harness, event, projectRoot string, stdin io.Reader, stdout io.Writer) error {
-	return HandleHookWithRegistration(ctx, harness, event, projectRoot, "", stdin, stdout)
-}
-
 // HandleHookWithRegistration executes a harness hook with explicit registration source
 // ("project", "global", or "plugin"; empty defaults to "project" for v2.4.1 compatibility).
 func HandleHookWithRegistration(ctx context.Context, harness, event, projectRoot, registration string, stdin io.Reader, stdout io.Writer) error {
@@ -1040,33 +1032,6 @@ func appendPendingBatch(stateDir string, batch []pendingWrite, secret, id string
 	return nil
 }
 
-// DrainPendingEvents reads and clears queued events from <stateDir>/pending-events.jsonl.
-func DrainPendingEvents(stateDir string) ([]schema.EventV2, error) {
-	if strings.TrimSpace(stateDir) == "" {
-		return nil, errors.New("stateDir must not be empty")
-	}
-	unlock, err := workspace.AcquireLock(filepath.Join(stateDir, "pending-events.lock"), 2*time.Second)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-	qPath := filepath.Join(stateDir, PendingEventsFile)
-	lines, rerr := readNonEmptyLinesStrict(qPath)
-	if rerr != nil {
-		return nil, fmt.Errorf("read pending queue: %w", rerr)
-	}
-	if len(lines) == 0 {
-		_ = os.Remove(qPath)
-		return nil, nil
-	}
-	events, _, _, _, perr := parseEventLinesAuthenticated(stateDir, lines)
-	if perr != nil {
-		return nil, perr
-	}
-	_ = os.Remove(qPath)
-	return events, nil
-}
-
 // MigratePendingEvents validates legacy external pending-events.jsonl lines and writes them
 // HMAC-signed into dstStateDir. Corrupt/unparseable lines are skipped cleanly.
 func MigratePendingEvents(srcStateDir, dstStateDir, hmacKey, projectID string) error {
@@ -1117,12 +1082,6 @@ type SyncOpts struct {
 	Full        bool
 	Incremental bool // When true (Stop-hook --bg), sync only drained ChangedPaths + MemoryWritten if a recent full sync exists.
 	Paths       []string
-}
-
-// SyncWorkspace updates the Layer 0 index; when full or no explicit paths are provided,
-// it runs Layer 1 autonomy + index sync FIRST and commits queue removal only after both succeed.
-func SyncWorkspace(ctx context.Context, projectRoot string, full bool, paths []string) (SyncReport, error) {
-	return SyncWorkspaceWithOpts(ctx, projectRoot, SyncOpts{Full: full, Paths: paths})
 }
 
 // SyncWorkspaceWithOpts executes Layer 1 autonomy + Layer 0 index sync with optional Stop-hook incremental mode.
@@ -1407,16 +1366,6 @@ func readNonEmptyLinesStrict(p string) ([]string, error) {
 	return lines, nil
 }
 
-func readNonEmptyLines(p string) []string {
-	lines, _ := readNonEmptyLinesStrict(p)
-	return lines
-}
-
-func parseEventLines(lines []string) []schema.EventV2 {
-	events, _, _ := parseEventLinesSplit(lines)
-	return events
-}
-
 func parseEventLinesAuthenticated(stateDir string, lines []string) (events []schema.EventV2, validLines []string, corruptLines []string, droppedUntrusted []string, err error) {
 	hmacKey, projID, hmacRequired, kerr := workspace.ProjectHMACKey(stateDir, "")
 	if hmacRequired && kerr != nil {
@@ -1454,19 +1403,6 @@ func parseEventLinesAuthenticated(stateDir string, lines []string) (events []sch
 		}
 	}
 	return events, validLines, corruptLines, droppedUntrusted, nil
-}
-
-func parseEventLinesSplit(lines []string) (events []schema.EventV2, validLines []string, corruptLines []string) {
-	for _, l := range lines {
-		var ev schema.EventV2
-		if json.Unmarshal([]byte(l), &ev) == nil {
-			events = append(events, ev)
-			validLines = append(validLines, l)
-		} else {
-			corruptLines = append(corruptLines, l)
-		}
-	}
-	return events, validLines, corruptLines
 }
 
 // verifyMainRepoDirectTrustForBootstrap checks that mainRoot holds an active, non-revoked,
@@ -1673,11 +1609,6 @@ func writeHookAdditionalContext(w io.Writer, eventName, text string) error {
 	return err
 }
 
-func extractRootHint(raw []byte) string {
-	hint, _, _, _ := extractRootHintForHarness("", raw)
-	return hint
-}
-
 func extractRootHintForHarness(_ string, raw []byte) (hint, declaredWS string, hasHint, ambiguous bool) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return "", "", false, false
@@ -1780,20 +1711,6 @@ func pathWithinRoot(canonRoot, target string) bool {
 		return false
 	}
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
-}
-
-func resolveEventCwd(canonRoot, rawCwd string) string {
-	if strings.TrimSpace(rawCwd) == "" {
-		return canonRoot
-	}
-	c, err := workspace.ResolveRoot(rawCwd)
-	if err != nil {
-		return canonRoot
-	}
-	if pathWithinRoot(canonRoot, c) {
-		return c
-	}
-	return canonRoot
 }
 
 func firstNonEmpty(vals ...string) string {
@@ -2091,10 +2008,6 @@ func parseExitCodeFromText(s string) (int, bool) {
 	}
 	v, err := strconv.Atoi(m[1])
 	return v, err == nil
-}
-
-func toRelPath(canonRoot, rawPath string) string {
-	return toRelPathFrom(canonRoot, canonRoot, rawPath)
 }
 
 // toRelPathFrom resolves rawPath against baseCwd (when rawPath is relative and baseCwd lies inside canonRoot)

@@ -31,7 +31,6 @@ var (
 	writeRecMu     sync.Mutex
 	storeRegexOnce sync.Once
 	nonSlugRe      *regexp.Regexp
-	ruleBlockRe    *regexp.Regexp
 )
 
 func kindSubdirForBrain(brainDir, kind string) string {
@@ -48,7 +47,6 @@ func kindSubdirForBrain(brainDir, kind string) string {
 func initStoreRegexes() {
 	storeRegexOnce.Do(func() {
 		nonSlugRe = regexp.MustCompile(`[^a-z0-9]+`)
-		ruleBlockRe = regexp.MustCompile(`(?s)<!-- kn-rule:start (\{[^\r\n]*\}) -->\r?\n(.*?)\r?\n<!-- kn-rule:end -->`)
 	})
 }
 
@@ -71,12 +69,6 @@ type ruleBlock struct {
 func WriteRecord(projectRoot string, rec schema.MemoryRecordV2, body string) (string, error) {
 	rel, _, _, err := WriteRecordWithStatus(projectRoot, rec, body)
 	return rel, err
-}
-
-// WriteRecordWithID behaves like WriteRecord and also returns the canonical record ID.
-func WriteRecordWithID(projectRoot string, rec schema.MemoryRecordV2, body string) (string, string, error) {
-	rel, id, _, err := WriteRecordWithStatus(projectRoot, rec, body)
-	return rel, id, err
 }
 
 // WriteRecordWithStatus behaves like WriteRecordWithID and also reports created=true
@@ -232,17 +224,6 @@ func writeFileExclusive(abs string, data []byte, perm os.FileMode) error {
 	} else {
 		return fmt.Errorf("atomic exclusive publish %q: %w", abs, err)
 	}
-}
-
-// AppendRule applies fail-closed sanitization and idempotently appends a structured rule to rules.md.
-func AppendRule(projectRoot, ruleText, scope, autonomy, idempotencyKey string) (string, error) {
-	if strings.TrimSpace(ruleText) == "" {
-		return "", errors.New("rule text must not be empty")
-	}
-	return WriteRecord(projectRoot, schema.MemoryRecordV2{
-		Kind: "rule", Title: strings.TrimSpace(ruleText), Scope: strings.TrimSpace(scope),
-		Autonomy: strings.TrimSpace(autonomy), IdempotencyKey: strings.TrimSpace(idempotencyKey),
-	}, "")
 }
 
 // safeMemoryPath resolves a project-relative file path strictly under brain/memory/ while

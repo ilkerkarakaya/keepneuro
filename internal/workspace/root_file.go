@@ -165,23 +165,6 @@ func flipOneASCIILetter(s string) (string, bool) {
 	return "", false
 }
 
-// ResolveCanonicalRelInRoot validates that rel stays inside canonRoot without traversing any
-// symlink or .git directory using kernel-enforced os.Root step-by-step directory handles,
-// verifies the target is a regular file, and returns its exact relative casing.
-func ResolveCanonicalRelInRoot(canonRoot, rel string) (string, os.FileInfo, error) {
-	root, err := os.OpenRoot(canonRoot)
-	if err != nil {
-		return "", nil, err
-	}
-	defer root.Close()
-	exactRel, f, fi, err := OpenNonIgnoredRegularFile(root, canonRoot, rel, 0, nil)
-	if err != nil {
-		return "", nil, err
-	}
-	_ = f.Close()
-	return exactRel, fi, nil
-}
-
 // OpenNonIgnoredRegularFile walks every parent component via os.Root.OpenRoot (O_NOFOLLOW /
 // relative directory handles preventing parent-directory symlink swaps), enforces active ignore
 // rules against every ancestor directory and both requested and exact on-disk casing, opens the

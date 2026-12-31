@@ -115,16 +115,6 @@ func HashEvidenceBytes(relPath string, data []byte) (canonicalSHA, rawSHA string
 	return c, r, bin
 }
 
-// HashEvidenceFile safely opens relPath under root via step-by-step os.Root directory handles
-// (rejecting parent or leaf symlinks, non-regular files, and oversized files) and computes its
-// canonical LF and raw SHA-256 digests in a single pass.
-func HashEvidenceFile(root *os.Root, relPath string, maxBytes int64) (canonicalSHA, rawSHA string, isBinary bool, err error) {
-	if root == nil {
-		return "", "", false, fmt.Errorf("invalid evidence path %q", relPath)
-	}
-	return HashEvidenceFileWithMatcher(root, root.Name(), relPath, maxBytes, nil)
-}
-
 // HashEvidenceFileWithMatcher opens relPath strictly through root with full FD-bound symlink,
 // ignore, and Windows 8.3 handle-path checks, then computes canonical LF and raw SHA-256 digests.
 func HashEvidenceFileWithMatcher(root *os.Root, canonRoot, relPath string, maxBytes int64, matcher *IgnoreMatcher) (canonicalSHA, rawSHA string, isBinary bool, err error) {
@@ -140,16 +130,6 @@ func HashEvidenceFileWithMatcher(root *os.Root, canonRoot, relPath string, maxBy
 	}
 	defer f.Close()
 	return HashEvidenceReader(exactRel, f, maxBytes)
-}
-
-// VerifyEvidenceFile verifies relPath against expectedSHA, distinguishing unreadable/unsafe files
-// from genuine content drift. For text files, both raw SHA-256 (backward compatible with same-checkout
-// legacy pins) and canonical LF SHA-256 (cross-OS CRLF/LF compatible) are accepted.
-func VerifyEvidenceFile(root *os.Root, relPath, expectedSHA string, maxBytes int64) EvidenceVerifyStatus {
-	if root == nil {
-		return EvidenceUnreadable
-	}
-	return VerifyEvidenceFileWithMatcher(root, root.Name(), relPath, expectedSHA, maxBytes, nil)
 }
 
 // VerifyEvidenceFileWithMatcher verifies relPath against expectedSHA while enforcing active ignore

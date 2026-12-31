@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sort"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/extract"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
@@ -281,62 +279,4 @@ func SupersedeCheckedAt(projectRoot, oldID, newID, now, expectedPreSHA string) (
 		return nil
 	})
 	return writtenSHA, err
-}
-
-// FindSimilarWarnings computes token Jaccard similarity across active brain/memory/ records
-// and returns warnings for pairs at or above threshold (default 0.65). Read-only; never mutates.
-func FindSimilarWarnings(projectRoot string, threshold float64) ([]SimilarityWarning, error) {
-	if threshold <= 0 {
-		threshold = 0.65
-	}
-	recs, err := LoadRecords(projectRoot)
-	if err != nil {
-		return nil, err
-	}
-	var active []StoredRecord
-	var sets []map[string]struct{}
-	for _, r := range recs {
-		if st := strings.ToLower(strings.TrimSpace(r.Record.Status)); st == "" || st == "active" {
-			active = append(active, r)
-			sets = append(sets, tokenizeSet(r.Record.Title+" "+r.Body))
-		}
-	}
-	var out []SimilarityWarning
-	for i := 0; i < len(active); i++ {
-		for j := i + 1; j < len(active); j++ {
-			if sim := jaccard(sets[i], sets[j]); sim >= threshold {
-				out = append(out, SimilarityWarning{active[i].Record.ID, active[i].RelPath, active[j].Record.ID, active[j].RelPath, sim})
-			}
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Similarity != out[j].Similarity {
-			return out[i].Similarity > out[j].Similarity
-		}
-		return out[i].RecordAID+out[i].RecordBID < out[j].RecordAID+out[j].RecordBID
-	})
-	return out, nil
-}
-
-func tokenizeSet(s string) map[string]struct{} {
-	set := map[string]struct{}{}
-	for _, tok := range strings.FieldsFunc(foldRuleText(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
-		if len(tok) >= 2 {
-			set[tok] = struct{}{}
-		}
-	}
-	return set
-}
-
-func jaccard(a, b map[string]struct{}) float64 {
-	if len(a) == 0 || len(b) == 0 {
-		return 0
-	}
-	inter := 0
-	for k := range a {
-		if _, ok := b[k]; ok {
-			inter++
-		}
-	}
-	return float64(inter) / float64(len(a)+len(b)-inter)
 }

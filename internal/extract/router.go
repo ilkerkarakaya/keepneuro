@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"html"
-	"io"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -48,40 +46,6 @@ type FileExtract struct {
 	Symbols               []Symbol
 	Claims                []RawClaim
 	Pages                 []PageText
-}
-
-// ExtractFile opens absPath, verifies it is a regular file within size bounds, reads bounded bytes, and routes by extension.
-func ExtractFile(absPath, relPath string) (FileExtract, error) {
-	if relPath == "" {
-		relPath = absPath
-	}
-	kind, limit, err := kindAndLimit(relPath)
-	if err != nil {
-		return FileExtract{RelPath: relPath, Kind: "unsupported", Status: StatusUnsupported}, err
-	}
-	f, err := os.Open(absPath)
-	if err != nil {
-		return FileExtract{RelPath: relPath, Kind: kind, Status: StatusUnsupported}, fail(StatusUnsupported, fmt.Sprintf("open: %v", err))
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return FileExtract{RelPath: relPath, Kind: kind, Status: StatusUnsupported}, fail(StatusUnsupported, fmt.Sprintf("stat: %v", err))
-	}
-	if !fi.Mode().IsRegular() {
-		return FileExtract{RelPath: relPath, Kind: kind, Status: StatusUnsupported}, fail(StatusUnsupported, "not a regular file")
-	}
-	if fi.Size() > limit {
-		return FileExtract{RelPath: relPath, Kind: kind, Status: StatusLimitExceeded}, fail(StatusLimitExceeded, "file size limit exceeded")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return FileExtract{RelPath: relPath, Kind: kind, Status: StatusUnsupported}, fail(StatusUnsupported, fmt.Sprintf("read: %v", err))
-	}
-	if int64(len(data)) > limit {
-		return FileExtract{RelPath: relPath, Kind: kind, Status: StatusLimitExceeded}, fail(StatusLimitExceeded, "file size limit exceeded")
-	}
-	return ExtractBytes(relPath, data)
 }
 
 // ExtractBytes routes in-memory bytes to the appropriate zero-token extractor by extension.

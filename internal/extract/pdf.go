@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"strings"
 	"time"
 )
@@ -71,22 +70,6 @@ func DocumentStatus(pages []PageText, err error) string {
 		return StatusOK
 	}
 	return StatusNoText
-}
-
-// ExtractPDF stats and reads path (bounded to 64 MiB), then extracts per-page text.
-func ExtractPDF(path string) ([]PageText, error) {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return nil, fail(StatusUnsupported, fmt.Sprintf("stat: %v", err))
-	}
-	if fi.Size() > MaxDecompressedBytes {
-		return nil, fail(StatusLimitExceeded, "PDF file exceeds 64 MiB limit")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fail(StatusUnsupported, fmt.Sprintf("read: %v", err))
-	}
-	return ExtractPDFBytes(data)
 }
 
 // ExtractPDFBytes extracts per-page text from PDF bytes with bounded memory and time.

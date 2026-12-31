@@ -401,7 +401,7 @@ func TestCheckAnchorDriftRedactsTablePasswordAndSecret(t *testing.T) {
 			".brain/wiki/staged.md": true,
 		},
 	}
-	if err := st.SyncBlobs(context.Background(), ov.Blobs, nil); err != nil {
+	if err := st.SyncBlobs(context.Background(), ov.Blobs, nil, nil); err != nil {
 		t.Fatalf("SyncBlobs staged: %v", err)
 	}
 	repStaged, err := Check(context.Background(), st, CheckOpts{

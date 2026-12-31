@@ -119,7 +119,7 @@ func (s *Store) Sync(ctx context.Context, projectRoot string, full bool) (SyncSt
 	// Snapshot auto-journal.json digest BEFORE walking so any concurrent post-snapshot mutation
 	// is caught on the next incremental sync (and never advance auto_journal_sig while an
 	// in-flight pending/pending_undo WAL intent exists).
-	journalSig, journalSigErr, journalChanged, journalPending := s.autoJournalState(ctx)
+	journalSig, journalChanged, journalPending, journalSigErr := s.autoJournalState(ctx)
 
 	matcher, err := workspace.NewIgnoreMatcher(canonRoot)
 	if err != nil {
@@ -368,16 +368,16 @@ func (s *Store) autoJournalSignature() (sig string, hasPending bool, err error) 
 	return sig, isNonNull(hdr.Pending) || isNonNull(hdr.PendingUndo), nil
 }
 
-func (s *Store) autoJournalState(ctx context.Context) (sig string, sigErr error, changed bool, hasPending bool) {
+func (s *Store) autoJournalState(ctx context.Context) (sig string, changed, hasPending bool, sigErr error) {
 	sig, hasPending, sigErr = s.autoJournalSignature()
 	if sigErr != nil {
-		return "", sigErr, true, true
+		return "", true, true, sigErr
 	}
 	var prevSig string
 	if err := s.db.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = 'auto_journal_sig'`).Scan(&prevSig); err != nil {
-		return sig, nil, sig != "" || hasPending, hasPending
+		return sig, sig != "" || hasPending, hasPending, nil
 	}
-	return sig, nil, hasPending || prevSig != sig, hasPending
+	return sig, hasPending || prevSig != sig, hasPending, nil
 }
 
 func (s *Store) listMemorySyncPaths(ctx context.Context, canonRoot string, matcher *workspace.IgnoreMatcher) ([]string, int, error) {
@@ -524,7 +524,7 @@ func (s *Store) syncPaths(ctx context.Context, projectRoot string, relPaths []st
 	// Snapshot auto-journal.json digest BEFORE collecting paths; if autonomous memory or undo
 	// mutated auto-journal.json since the last committed index sync (or left an active pending /
 	// pending_undo WAL intent), sweep all brain/memory/ paths automatically.
-	journalSig, journalSigErr, journalChanged, journalPending := s.autoJournalState(ctx)
+	journalSig, journalChanged, journalPending, journalSigErr := s.autoJournalState(ctx)
 
 	// Normalize & deduplicate requested paths up front so we know whether ignore control files changed.
 	cleanPaths := make([]string, 0, len(relPaths))
@@ -668,13 +668,8 @@ func (s *Store) syncPaths(ctx context.Context, projectRoot string, relPaths []st
 
 // SyncBlobs updates or removes specific repo-relative paths directly from in-memory bytes
 // (for example, Git stage-0 blobs checked against a temporary index copy during `kn check --staged`).
-func (s *Store) SyncBlobs(ctx context.Context, blobs map[string][]byte, deletes []string) error {
-	return s.SyncBlobsWithMatcher(ctx, blobs, deletes, nil)
-}
-
-// SyncBlobsWithMatcher behaves like SyncBlobs using caller-supplied ignore matcher when non-nil
-// (allowing `kn check --staged` to evaluate pure stage-0 ignore rules rather than working-tree edits).
-func (s *Store) SyncBlobsWithMatcher(ctx context.Context, blobs map[string][]byte, deletes []string, matcher *workspace.IgnoreMatcher) error {
+// A nil matcher uses the ignore rules of the working tree.
+func (s *Store) SyncBlobs(ctx context.Context, blobs map[string][]byte, deletes []string, matcher *workspace.IgnoreMatcher) error {
 	var batch syncBatch
 	nowNs := time.Now().UnixNano()
 	removed := map[string]bool{}

@@ -91,10 +91,6 @@ func main() {
 	}
 }
 
-func generateSBOM(binaryPath, releaseVersion string) ([]byte, error) {
-	return generateSBOMWithMeta(binaryPath, releaseVersion, "", "", "")
-}
-
 func generateSBOMWithMeta(binaryPath, releaseVersion, goosOverride, goarchOverride, commitOverride string) ([]byte, error) {
 	bi, err := buildinfo.ReadFile(binaryPath)
 	if err != nil {

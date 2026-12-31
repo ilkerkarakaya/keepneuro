@@ -1710,7 +1710,6 @@ func extractNodeRawLines(n *yaml.Node, rawLines []string, colCur *yamlColCursor)
 			remVal := n.Value[pos:]
 			if strings.HasPrefix(seg, remVal) {
 				out = append(out, remVal)
-				pos = len(n.Value)
 				break
 			}
 			t := strings.TrimRight(seg, " \t\r")
@@ -2294,10 +2293,7 @@ func yamlNodeToSafeValue(key string, n *yaml.Node, rawLines []string, colCur *ya
 }
 
 func splitMDTableRow(line string) []string {
-	s := strings.TrimSpace(line)
-	if strings.HasPrefix(s, "|") {
-		s = s[1:]
-	}
+	s := strings.TrimPrefix(strings.TrimSpace(line), "|")
 	if strings.HasSuffix(s, "|") {
 		bs := 0
 		for i := len(s) - 2; i >= 0 && s[i] == '\\'; i-- {

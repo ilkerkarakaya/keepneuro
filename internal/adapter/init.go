@@ -2595,14 +2595,6 @@ func savePreBackupSnapshot(stateDir string, ledger *workspace.OwnershipLedger, r
 	return preHash, nil
 }
 
-func recordManagedEntry(stateDir string, ledger *workspace.OwnershipLedger, rel, preHash, marker, postHash string) error {
-	var perm uint32
-	if prev, ok := ledger.Entries[rel]; ok && prev.Perm != 0 {
-		perm = prev.Perm
-	}
-	return recordManagedEntryWithPerm(stateDir, ledger, rel, preHash, marker, postHash, perm)
-}
-
 func recordManagedEntryWithPerm(stateDir string, ledger *workspace.OwnershipLedger, rel, preHash, marker, postHash string, perm uint32) error {
 	return recordManagedEntryFull(stateDir, ledger, rel, preHash, marker, postHash, perm, "")
 }
