@@ -219,7 +219,7 @@ func TestSetupObsidianGeneratesGraphConfigAndHubExcludedFromIndex(t *testing.T) 
 		t.Fatalf("ignored evidence folder leaked into .brain/_kn_map.md:\n%s", idxStr)
 	}
 
-	// Idempotent re-run preserves user-edited graph.json and refreshes managed _kn_map.md.
+	// A second run keeps the edited graph.json and has nothing to write.
 	customGraph := []byte("{\"custom\": true}\n")
 	if err := os.WriteFile(filepath.Join(repo, ".brain", ".obsidian", "graph.json"), customGraph, 0o644); err != nil {
 		t.Fatal(err)
@@ -232,7 +232,7 @@ func TestSetupObsidianGeneratesGraphConfigAndHubExcludedFromIndex(t *testing.T) 
 	if string(afterGraph) != string(customGraph) {
 		t.Fatalf("expected existing graph.json to be preserved without --force, got %s", string(afterGraph))
 	}
-	if len(rep2.Preserved) != 4 || len(rep2.Written) != 1 || rep2.Written[0] != ".brain/_kn_map.md" {
+	if len(rep2.Preserved) != 4 || len(rep2.Written) != 0 {
 		t.Fatalf("unexpected second run report: written=%v preserved=%v", rep2.Written, rep2.Preserved)
 	}
 

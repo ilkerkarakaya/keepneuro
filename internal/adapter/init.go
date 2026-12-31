@@ -1597,6 +1597,21 @@ func Deinit(projectRoot string, apply bool) (DeinitReport, error) {
 	if err := deinitProjectSkills(canonRoot, apply, &rep); err != nil {
 		return rep, err
 	}
+	if brainDir, err := schema.ResolveBrainDir(canonRoot); err == nil {
+		removed, kept, err := removeMapCards(canonRoot, brainDir, !apply)
+		if err != nil {
+			return rep, err
+		}
+		if removed > 0 {
+			rep.Planned = append(rep.Planned, fmt.Sprintf("remove %d generated map cards", removed))
+			if apply {
+				rep.Removed = append(rep.Removed, fmt.Sprintf("%s (%d cards)", schema.BrainMapDirRel(brainDir), removed))
+			}
+		}
+		if kept > 0 {
+			rep.Planned = append(rep.Planned, fmt.Sprintf("keep %d edited files in %s", kept, schema.BrainMapDirRel(brainDir)))
+		}
+	}
 	return rep, nil
 }
 

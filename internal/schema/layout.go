@@ -155,10 +155,22 @@ func IsAnyBrainObsidianPath(rel string) bool {
 		low == LegacyBrainDir+"/"+BrainObsidianDir || strings.HasPrefix(low, LegacyBrainDir+"/"+BrainObsidianDir+"/")
 }
 
-// IsAnyBrainObsidianMapPath reports whether rel is .brain/_kn_map.md or brain/_kn_map.md.
+// BrainMapDirRel returns "<brainDir>/_kn_map", the folder of generated map cards.
+func BrainMapDirRel(brainDir string) string {
+	return normalizeBrainDirName(brainDir) + "/_kn_map"
+}
+
+// IsAnyBrainObsidianMapPath reports whether rel is the generated _kn_map.md or
+// a card in the generated _kn_map folder. Neither is ever evidence, because
+// both only repeat what the sources say.
 func IsAnyBrainObsidianMapPath(rel string) bool {
 	low := cleanSlashLower(rel)
-	return low == DefaultBrainDir+"/_kn_map.md" || low == LegacyBrainDir+"/_kn_map.md"
+	for _, dir := range []string{DefaultBrainDir, LegacyBrainDir} {
+		if low == dir+"/_kn_map.md" || low == dir+"/_kn_map" || strings.HasPrefix(low, dir+"/_kn_map/") {
+			return true
+		}
+	}
+	return false
 }
 
 // IsAnyBrainConfigPath reports whether rel is .brain/config.yaml or brain/config.yaml.

@@ -338,7 +338,7 @@ func applyIngest(ctx context.Context, root, file, replace string, asJSON bool, s
 	if serr := syncPathsStrict(ctx, canonRoot, stateDir, syncRels, expectedSHA); serr != nil {
 		return fail(stderr, sub, fmt.Errorf("applied %d file(s) but incremental index sync failed (run 'kn sync'): %w", len(applied), serr))
 	}
-	adapter.RefreshObsidianQuiet(canonRoot)
+	adapter.RefreshMapQuiet(canonRoot)
 	if asJSON {
 		return emitJSON(stdout, stderr, map[string]any{"pages": pages})
 	}

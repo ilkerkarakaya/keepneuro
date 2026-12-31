@@ -107,6 +107,7 @@ Maintenance & advanced:
   ignore      Exclude folders/patterns (or --archives) in .brain/.brain-ignore and re-sync
   supersede   Mark an older memory record as superseded by a newer record ID
   ingest      Preview and read documents for wiki pages, --coverage, --apply FILE, --schema
+  map         Show what refers to a name (explain) or how two things connect (path)
   obsidian    Configure or refresh .brain/.obsidian/ graph colors & .brain/_kn_map.md vault hub
   doctor      Alias for 'status' health diagnostics
   deinit      Preview or cleanly remove KeepNeuro-owned configs and local state
@@ -343,7 +344,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "obsidian":
 		fs := newFS(sub, stderr)
 		root := fs.String("root", ".", "project root directory")
-		force := fs.Bool("force", false, "overwrite existing .obsidian/ settings or custom _kn_map.md")
+		force := fs.Bool("force", false, "overwrite existing .obsidian/ settings and edited map files")
 		dryRun := fs.Bool("dry-run", false, "preview planned Obsidian vault files without writing")
 		asJSON := fs.Bool("json", false, "emit machine-readable JSON")
 		if !parseArgs(fs, rest, "force", "dry-run", "json") {
@@ -353,10 +354,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "usage: kn obsidian [--root DIR] [--force] [--dry-run] [--json]")
 			return 2
 		}
-		rep, err := adapter.SetupObsidian(*root, adapter.ObsidianOpts{
-			Force:  *force,
-			DryRun: *dryRun,
-		})
+		if canonRoot, stateDir, _, err := resolveEnv(*root); err == nil && !*dryRun {
+			if st, err := index.Open(stateDir, canonRoot); err == nil {
+				_, _ = st.Sync(ctx, canonRoot, false) // the cards come from the index
+				_ = st.Close()
+			}
+		}
+		rep, err := adapter.SetupObsidian(*root, adapter.ObsidianOpts{Force: *force, DryRun: *dryRun, Map: true})
 		if err != nil {
 			return fail(stderr, sub, err)
 		}
@@ -370,6 +374,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "obsidian vault ready: %s (wiki=%d decisions=%d solved=%d clusters=%d)\n",
 				rep.VaultPath, rep.WikiPages, rep.DecisionCount, rep.SolvedCount, rep.SharedClusters)
 		}
+		fmt.Fprintf(stdout, "map cards: %d documents, %d shared names, %d code folders (%d written, %d removed)\n",
+			rep.DocumentCards, rep.NameCards, rep.CodeCards, rep.CardsWritten, rep.CardsRemoved)
 		for _, p := range rep.Written {
 			fmt.Fprintf(stdout, "  written: %s\n", p)
 		}
@@ -625,6 +631,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runStatus(ctx, rest, stdout, stderr, false)
 	case "ingest":
 		return runIngest(ctx, rest, stdout, stderr)
+	case "map":
+		return runMap(ctx, rest, stdout, stderr)
 	case "hook":
 		return runHookSafely(ctx, rest, stdin, stdout)
 	case "mcp":

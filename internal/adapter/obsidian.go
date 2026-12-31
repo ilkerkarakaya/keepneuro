@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -32,6 +33,9 @@ const (
 type ObsidianOpts struct {
 	Force  bool
 	DryRun bool
+	// Map also writes a card for each connected document, shared name and code
+	// folder. It reads the whole index, so only explicit commands ask for it.
+	Map bool
 }
 
 // ObsidianReport summarizes the local Obsidian vault setup inside <root>/.brain/.
@@ -47,6 +51,11 @@ type ObsidianReport struct {
 	SolvedCount    int      `json:"solved"`
 	HasRules       bool     `json:"has_rules"`
 	SharedClusters int      `json:"shared_clusters"`
+	DocumentCards  int      `json:"document_cards"`
+	NameCards      int      `json:"name_cards"`
+	CodeCards      int      `json:"code_cards"`
+	CardsWritten   int      `json:"cards_written"`
+	CardsRemoved   int      `json:"cards_removed"`
 	Warnings       []string `json:"warnings,omitempty"`
 }
 
@@ -65,15 +74,23 @@ type obsidianWritePlan struct {
 }
 
 const obsidianGraphJSON = `{
-  "search": "",
+  "search": "-file:_kn_map",
   "showTags": false,
   "showAttachments": false,
   "hideUnresolved": true,
   "showOrphans": true,
   "colorGroups": [
     {
-      "query": "file:_kn_map",
+      "query": "path:_kn_map/parts",
       "color": { "a": 1, "rgb": 16755507 }
+    },
+    {
+      "query": "path:_kn_map/documents",
+      "color": { "a": 1, "rgb": 10395294 }
+    },
+    {
+      "query": "path:_kn_map/code",
+      "color": { "a": 1, "rgb": 10181046 }
     },
     {
       "query": "path:wiki",
@@ -108,6 +125,10 @@ const obsidianGraphJSON = `{
   "close": false
 }
 `
+
+// oldGraphSHA is the graph.json that kn 2.7 and older wrote. An unchanged copy
+// is updated, and a file that Obsidian or a person changed is kept.
+const oldGraphSHA = "9b6128609da7326bc392f8830ac2c1fc6f0ff3c4a77e2b6a549c4702c91b04b5"
 
 const obsidianCorePluginsJSON = `{
   "file-explorer": true,
@@ -241,12 +262,15 @@ func SetupObsidian(root string, opts ObsidianOpts) (ObsidianReport, error) {
 		if _, err := resolveNoSymlink(canonRoot, rel); err != nil {
 			return ObsidianReport{}, fmt.Errorf("obsidian target %s: %w", rel, err)
 		}
-		existed, _, preHash, rerr := readRootRegularFileWithBytes(rootHandle, rel, maxObsidianNoteRead)
+		existed, raw, preHash, rerr := readRootRegularFileWithBytes(rootHandle, rel, maxObsidianNoteRead)
 		if rerr != nil {
 			return ObsidianReport{}, fmt.Errorf("inspect %s: %w", rel, rerr)
 		}
-		if existed && !opts.Force {
+		if existed && !opts.Force && preHash != oldGraphSHA {
 			rep.Preserved = append(rep.Preserved, rel)
+			if opts.Map && strings.HasSuffix(rel, "/graph.json") && !bytes.Contains(raw, []byte("_kn_map/parts")) {
+				rep.Warnings = append(rep.Warnings, "your graph settings were kept, so the new cards have no colors. kn obsidian --force resets the settings and adds them")
+			}
 			continue
 		}
 		plans = append(plans, obsidianWritePlan{rel: rel, body: body, existed: existed, preHash: preHash})
@@ -259,11 +283,11 @@ func SetupObsidian(root string, opts ObsidianOpts) (ObsidianReport, error) {
 	if mapErr != nil {
 		return ObsidianReport{}, fmt.Errorf("inspect %s: %w", mapRel, mapErr)
 	}
-	if mapExisted && !opts.Force && !bytes.Contains(mapBytes, []byte(obsidianIndexMarker)) {
+	if hub := sealMapFile(indexContent); mapExisted && !opts.Force && !isUntouchedMapFile(mapBytes) && !isUntouchedOldHub(mapBytes) {
 		rep.Preserved = append(rep.Preserved, mapRel)
-		rep.Warnings = append(rep.Warnings, fmt.Sprintf("preserved user-authored %s (pass --force to replace with KeepNeuro map)", mapRel))
-	} else {
-		plans = append(plans, obsidianWritePlan{rel: mapRel, body: []byte(indexContent), existed: mapExisted, preHash: mapHash})
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("kept %s because someone edited it. Move your text to another note, then run kn obsidian --force", mapRel))
+	} else if !bytes.Equal(mapBytes, hub) {
+		plans = append(plans, obsidianWritePlan{rel: mapRel, body: hub, existed: mapExisted, preHash: mapHash})
 	}
 
 	// Phase 2: Publish validated targets via handle-bound root atomic writes.
@@ -276,6 +300,16 @@ func SetupObsidian(root string, opts ObsidianOpts) (ObsidianReport, error) {
 		rep.Written = append(rep.Written, p.rel)
 	}
 
+	if opts.Map {
+		cards, err := writeMapCards(context.Background(), canonRoot, brainDir, opts)
+		if err != nil {
+			return rep, fmt.Errorf("map cards: %w", err)
+		}
+		rep.DocumentCards, rep.NameCards, rep.CodeCards = cards.Documents, cards.Parts, cards.Code
+		rep.CardsWritten, rep.CardsRemoved = cards.Written, cards.Removed
+		rep.Preserved = append(rep.Preserved, cards.Preserved...)
+		rep.Warnings = append(rep.Warnings, cards.Limits...)
+	}
 	if rep.WikiPages == 0 && rep.DecisionCount == 0 && rep.SolvedCount == 0 && !rep.HasRules {
 		rep.Warnings = append(rep.Warnings, "no wiki or memory notes found yet; run '/kn ingest' or 'kn remember' then re-run 'kn obsidian' to populate graph links")
 	}
@@ -287,6 +321,19 @@ func SetupObsidian(root string, opts ObsidianOpts) (ObsidianReport, error) {
 // automatically with zero extra commands and zero errors on custom/read-only setups.
 func RefreshObsidianQuiet(root string) {
 	_, _ = SetupObsidian(root, ObsidianOpts{})
+}
+
+// RefreshMapQuiet also updates the cards, but only where someone created them
+// with kn obsidian before.
+func RefreshMapQuiet(root string) {
+	opts := ObsidianOpts{}
+	if canonRoot, err := workspace.ResolveRoot(root); err == nil {
+		if brainDir, err := schema.ResolveBrainDir(canonRoot); err == nil {
+			fi, err := os.Lstat(filepath.Join(canonRoot, filepath.FromSlash(schema.BrainMapDirRel(brainDir))))
+			opts.Map = err == nil && fi.IsDir()
+		}
+	}
+	_, _ = SetupObsidian(root, opts)
 }
 
 // IgnorePathsOpts controls `kn ignore` entries added to <brainDir>/.brain-ignore.
