@@ -58,6 +58,7 @@ Core commands:
   remember    Save a decision, solved-bug, or rule (supports --supersedes)
   check       Run deterministic 5-rule consistency checks (zero LLM calls)
   status      Inspect health, trust, usage stats, --receipts, --tax, or --undo-last
+  benchmark   Test KeepNeuro on this project (--live compares with your assistant alone)
 
 Maintenance & advanced:
   sync        Incrementally or fully sync the project index and queued events
@@ -433,6 +434,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, env)
 		}
 		return 0
+	case "benchmark":
+		return runBenchmark(ctx, rest, stdin, stdout, stderr)
 	case "remember":
 		fs := newFS(sub, stderr)
 		root := fs.String("root", ".", "project root directory")

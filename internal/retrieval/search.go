@@ -241,7 +241,7 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 	unscoped := len(anchors.paths)+len(anchors.errors)+len(anchors.records) == 0
 	preferSource := unscoped && len(anchors.symbols) == 0 && !opts.SolvedOnly && !hasTestIntent(queryTerms)
 	rankScore := func(filePath string, score float64) float64 {
-		if preferSource && isTestPath(filePath) {
+		if preferSource && IsTestPath(filePath) {
 			// Apply only after confirmation, preserving eligibility at the floor.
 			score = max(0, score-0.15)
 			if opts.Strict {
@@ -618,9 +618,9 @@ func hasTestIntent(terms []string) bool {
 	return false
 }
 
-// Match complete directories and filename markers on slash-separated index
+// IsTestPath matches complete directories and filename markers on slash-separated index
 // paths without compiling a regular expression on cold hook invocations.
-func isTestPath(filePath string) bool {
+func IsTestPath(filePath string) bool {
 	p := strings.ToLower(filePath)
 	for {
 		dir, rest, ok := strings.Cut(p, "/")

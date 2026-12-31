@@ -4,6 +4,9 @@ All notable changes to KeepNeuro are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `kn benchmark` tests KeepNeuro on your own project without a model. `kn benchmark --live` asks your own assistant a few questions with and without KeepNeuro and compares tokens, time and opened files.
+
 ### Fixed
 - On Windows, `kn check --staged` could leave an empty folder in the temporary directory.
 

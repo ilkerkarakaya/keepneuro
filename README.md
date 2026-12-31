@@ -142,7 +142,7 @@ Files that Git already tracks stay visible.
 
 ## Daily use
 
-Most of the work happens in the background. These five commands cover the rest. Inside an assistant, use `/kn recall ...`, or `$kn` in Codex.
+Most of the work happens in the background. These commands cover the rest. Inside an assistant, use `/kn recall ...`, or `$kn` in Codex.
 
 | Command | What it does |
 | :--- | :--- |
@@ -151,6 +151,7 @@ Most of the work happens in the background. These five commands cover the rest. 
 | `kn remember "text" --kind decision --evidence file` | Saves a decision, solution or rule with its source |
 | `kn check` | Finds documents that no longer match the code, such as old numbers, renamed symbols or missing settings |
 | `kn status` | Shows version, health and connected assistants |
+| `kn benchmark` | Tests KeepNeuro on your own project |
 
 ```sh
 kn remember "Refunds need a second approval because two of them were paid twice." --kind decision --evidence policy.md
@@ -179,6 +180,24 @@ The text is your own statement. The evidence links it to a file. If a cited sour
 Use `kn check --staged` before a commit and `kn check --strict` in CI. Set `KEEPNEURO_OFF=1` to pause KeepNeuro.
 
 </details>
+
+---
+
+## See the difference in your own project
+
+```sh
+kn benchmark
+```
+
+This takes a few seconds and uses no model. It builds up to 60 questions from your files and shows how often the right file is found, how fast, and how many tokens the extract needs compared with opening the file.
+
+```sh
+kn benchmark --live
+```
+
+This asks your own Claude Code or Codex CLI three questions about your project, with and without KeepNeuro, and compares tokens, time and opened files. It shows the questions and asks before it starts, because it uses your quota. The assistant can read files but not change them. Add `--native` to include its built-in memory, or `--assistant antigravity`, which has no enforced read-only mode.
+
+Three questions give an impression, not a proof. Our larger tests are [below](#benchmarks).
 
 ---
 

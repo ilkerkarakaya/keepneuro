@@ -113,7 +113,7 @@ func TestIsTestPath(t *testing.T) {
 		"test/cli.go", "lib/Tests/tool.cs", "src/__tests__/app.ts", "pkg/spec/requests.rb",
 		"testdata/sample.json", "lib/fixtures/setup.sql",
 	} {
-		if !isTestPath(name) {
+		if !IsTestPath(name) {
 			t.Errorf("missed test path %q", name)
 		}
 	}
@@ -121,7 +121,7 @@ func TestIsTestPath(t *testing.T) {
 		"latest.go", "contest/ledger.go", "test_helpers.go", "lib/attest_ledger.py",
 		"inspector.ts", "app.spec.md", "lib/testimony.ts", "docs/specification.md", "cart.test.ts.bak",
 	} {
-		if isTestPath(name) {
+		if IsTestPath(name) {
 			t.Errorf("misclassified %q as a test", name)
 		}
 	}

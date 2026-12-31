@@ -1,6 +1,6 @@
 # KeepNeuro benchmarks
 
-These pages show what was measured, how, and where KeepNeuro is not better. Negative percentages mean fewer tokens.
+These pages show what was measured, how, and where KeepNeuro is not better. Negative percentages mean fewer tokens. To test your own project, run `kn benchmark`.
 
 - [Live comparison](#live-comparison-270)
 - [A second project that was never used before](#a-second-project-that-was-never-used-before)
