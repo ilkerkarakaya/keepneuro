@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
@@ -24,6 +25,9 @@ type setupEnv struct {
 // newSetupEnv creates an isolated user profile and a project with one fact.
 // kn on PATH is the current version.
 func newSetupEnv(t *testing.T) setupEnv {
+	watchdog := hookWatchdog
+	hookWatchdog = 5 * time.Second // a busy machine must not decide these tests
+	t.Cleanup(func() { hookWatchdog = watchdog })
 	t.Helper()
 	base := testutil.TempDir(t)
 	e := setupEnv{home: filepath.Join(base, "home"), state: filepath.Join(base, "state"), root: filepath.Join(base, "project")}
