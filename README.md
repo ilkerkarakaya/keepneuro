@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950.svg)](LICENSE)
 [![Offline](https://img.shields.io/badge/runtime-100%25_local-3ed6b4.svg)](SECURITY.md)
 
-[Quick start](#quick-start)&ensp;·&ensp;[Supported assistants](#supported-assistants)&ensp;·&ensp;[Daily use](#daily-use)&ensp;·&ensp;[Wiki and Obsidian](#build-a-project-wiki)&ensp;·&ensp;[Benchmarks](#benchmarks)&ensp;·&ensp;[Limits](#privacy-and-limits)
+[Quick start](#quick-start)&ensp;·&ensp;[Supported assistants](#supported-assistants)&ensp;·&ensp;[Daily use](#daily-use)&ensp;·&ensp;[Connections](#see-how-things-connect)&ensp;·&ensp;[Wiki and Obsidian](#build-a-project-wiki)&ensp;·&ensp;[Benchmarks](#benchmarks)&ensp;·&ensp;[Limits](#privacy-and-limits)
 
 </div>
 
@@ -20,6 +20,7 @@
 KeepNeuro gives your coding assistant a memory that lives in your repository. It finds the relevant code, documents and past decisions for each question and passes them to the assistant with file and line references.
 
 - **Answers you can check.** Every result points to `file:line`, or to the page of a PDF. KeepNeuro reads the file again before it answers, so outdated text is dropped.
+- **Reads what your project is made of.** Source code, Markdown, configuration files, Word files and PDFs. Tables in a PDF datasheet are found row by row.
 - **Decisions that last.** Save why something was decided, how a bug was solved, or a project rule. The next session finds it.
 - **Quiet by default.** Weak matches are skipped, so most unrelated prompts are left alone.
 - **One local program.** No Python, Node.js, Docker, API key or background service. `kn` makes no network calls.
@@ -88,6 +89,30 @@ L3: Refunds above 500 EUR need a second approval.
 ```
 
 A line above the result tells the assistant how to use it. Change 500 to 200 in the file and ask again. The answer follows the file.
+
+---
+
+## What it looks like
+
+**A question about a part.** The project has a datasheet and a later correction from the maker. The assistant receives both, so it can see that the table is no longer the last word:
+
+```sh
+kn recall "ZX4410 maximum operating input voltage"
+```
+
+```text
+[docs/ZX4410_datasheet.md:L116-L120]
+L116: ### Recommended Operating Conditions
+L117: | Parameter | Min | Max | Unit |
+L119: | Input voltage | 8 | 55 | V |
+...
+[docs/errata_2026.md:L80-L80]
+L80: Correction for ZX4410 revision B: the maximum operating input voltage is 50 V, not 55 V.
+```
+
+The example is synthetic and shortened. For a PDF the source is the page, such as `[docs/driver.pdf#p5]`. A character that the PDF does not define is shown as `�` with a warning, because a lost decimal point would turn 1.2 into 12.
+
+**A note that went stale.** You saved a decision with `--evidence policy.md`, and someone changed that file. KeepNeuro no longer presents the note as verified, and `kn check` lists documents whose numbers, names or quotes no longer fit.
 
 ---
 
@@ -186,6 +211,28 @@ Use `kn check --staged` before a commit and `kn check --strict` in CI. Set `KEEP
 
 ---
 
+## See how things connect
+
+```sh
+kn map explain SafeJoin
+```
+
+```text
+SafeJoin (code), declared in internal/security/paths.go
+Used in 15 other files:
+- internal/adapter/global_hooks.go L281
+- internal/adapter/init.go L2013
+...
+```
+
+`kn map explain` takes a function, file, document, note, or a name that several documents share, such as a part number. It answers questions like "what breaks if I change this" or "where is this part mentioned". `kn map path A B` shows how two of them connect.
+
+The map is built on your computer without a model. It keeps two kinds of connection apart: what files state themselves (a citation, a link, code that uses other code), and names that merely occur in both texts. The second kind is only used when you add `--names`.
+
+In Go, names are followed by type, so two methods with the same name are not mixed up. Python, JavaScript, TypeScript, C, C++, Java and Kotlin files are connected by their imports.
+
+---
+
 ## See the difference in your own project
 
 ```sh
@@ -228,7 +275,19 @@ Your assistant can turn existing documents into short, cited wiki pages. Start w
 /kn ingest docs/
 ```
 
-The assistant writes the summaries, so this step uses your assistant's quota and sends the text to its provider. You first see the number of documents and the estimated tokens, and nothing is read before you agree. Reading stops at a limit and can continue later.
+The assistant writes the summaries, so this step uses its quota and sends text to its provider. That is why you see the size first:
+
+```text
+Preview only. No source text was handed out.
+Documents: 6
+Goes to claude: about 3036 tokens in 1 package
+One package holds selected lines about one subject: ZX4410
+Reading everything instead (--deep): about 25407 tokens
+Limit: 100000 tokens
+The assistant's own work comes on top: its context is sent again at every step.
+```
+
+Nothing is read before you agree. In a larger project KeepNeuro picks the lines about each subject from all documents, so the assistant compares sources without reading everything. Reading stops at the limit and can continue later. When a new document speaks about a subject, only that subject is offered again.
 
 KeepNeuro checks that every quoted passage exists in the source and warns about measurements that no quote contains. It cannot check that a summary is right, so review new pages. Pages that you edited by hand are not overwritten. The [ingest guide](docs/INGEST.md) covers conflicts and scripted use.
 
@@ -314,7 +373,7 @@ KeepNeuro 2.7.0 was improved after an earlier run on these questions, the other 
 - **Search matches words, not meaning.** A question in one language rarely finds text or code in another unless they share terms.
 - **Verified means current, not correct.** A citation proves that the text is in the file now. It does not prove that a decision or summary is right.
 - **Scanned PDFs are not supported.** There is no OCR. Characters that a PDF does not define are shown as `�`.
-- **The code map covers Go, Python, JavaScript, TypeScript, C, C++, Java and Kotlin.** In Go it follows types. In the other languages it follows imports, so it does not see which function calls which.
+- **The code map works on files.** Outside Go it knows imports, but not which function calls which. Other languages, such as Rust and C#, are searchable but not in the map.
 - **Binaries are not code-signed.** Windows SmartScreen or macOS Gatekeeper may warn you. Releases include checksums, SBOMs and GitHub build attestations that you can [verify](docs/INSTALL.md#verify-sha-256-checksum--extract).
 
 See the [security policy](SECURITY.md) for the threat model and for reporting a vulnerability.

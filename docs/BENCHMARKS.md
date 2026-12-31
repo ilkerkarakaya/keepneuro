@@ -139,6 +139,35 @@ Version 2.7.0 is quieter but not silent. Text it adds to a general request costs
 
 ---
 
+## Documents and code map, without a model
+
+Measured on 31 December 2026 with the development version after 2.7.0. No assistant was involved.
+
+**PDF tables.** From 19 component datasheets we took 80 random table rows with [MuPDF](https://mupdf.com), so that the questions do not depend on our own PDF reader. Each question was the part name and the words of the row. A result counts when all numbers of that row are in the text for the assistant, with a limit of 320 tokens.
+
+| | 2.7.0 | Now |
+| :--- | :---: | :---: |
+| All numbers of the row found | 31 of 80 | **50 of 80** |
+| Right document found | 54 of 80 | **60 of 80** |
+
+We improved the reader on the same datasheets with 24 other questions. On 107 unrelated PDFs from installed programs, the share of words that match MuPDF rose from 86% to 99%, and of numbers from 88% to 95%. Two encrypted files stay unreadable.
+
+**Code links.** The reference for Go is the Go type checker with all dependencies installed, for Python its own parser, and for TypeScript and JavaScript the TypeScript compiler. We compare which files use which files, as the F1 score. [Graphify](https://github.com/Graphify-Labs/graphify) 0.9.137 ran locally without a model on the same files.
+
+| Project | Links | KeepNeuro | Graphify |
+| :--- | :---: | :---: | :---: |
+| KeepNeuro (Go) | 428 | 100 | 93 |
+| MCP Go SDK (Go) | 212 | 100 | 86 |
+| golang.org/x/vuln (Go) | 174 | 100 | 91 |
+| segmentio/encoding (Go) | 159 | 100 | 91 |
+| rich (Python) | 419 | 100 | 99 |
+| zod (TypeScript) | 533 | 99 | 95 |
+| ESLint (JavaScript) | 672 | 100 | 72 |
+
+For Go our program also uses the type checker, but without the dependencies. The score shows that leaving them out loses nothing here. Graphify also links single functions and supports many more languages, which this test does not measure. C, C++, Java and Kotlin were only checked with small examples.
+
+**Reading documents with an assistant.** See [tokens](INGEST.md#tokens) and [selected lines](INGEST.md#selected-lines-or-everything) in the ingest guide.
+
 ## Hook speed
 
 Time for a complete hook process, including program start, 95th percentile over 50 runs.
