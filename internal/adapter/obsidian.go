@@ -314,7 +314,7 @@ func SetupObsidian(root string, opts ObsidianOpts) (ObsidianReport, error) {
 		rep.Warnings = append(rep.Warnings, cards.Limits...)
 	}
 	if rep.WikiPages == 0 && rep.DecisionCount == 0 && rep.SolvedCount == 0 && !rep.HasRules {
-		rep.Warnings = append(rep.Warnings, "no wiki or memory notes found yet; run '/kn ingest' or 'kn remember' then re-run 'kn obsidian' to populate graph links")
+		rep.Warnings = append(rep.Warnings, "no wiki or memory notes found yet; run '/kn ingest --deep' or 'kn remember' then re-run 'kn obsidian' to populate graph links")
 	}
 	return rep, nil
 }

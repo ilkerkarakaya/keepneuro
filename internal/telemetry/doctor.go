@@ -32,6 +32,7 @@ type DoctorReport struct {
 	EvidenceIncomplete bool              `json:"evidence_incomplete"`
 	Version            string            `json:"version,omitempty"`
 	NewerRelease       string            `json:"newer_release,omitempty"`
+	UpdateCheck        string            `json:"update_check,omitempty"` // the only network use of kn
 	Binary             string            `json:"binary,omitempty"`
 	ProjectRoot        string            `json:"project_root"`
 	ProjectID          string            `json:"project_id"`

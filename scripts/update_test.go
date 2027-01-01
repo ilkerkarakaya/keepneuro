@@ -111,6 +111,13 @@ func TestUpdateFindsAndInstallsTheNextRelease(t *testing.T) {
 		t.Fatalf("the switch or the hook: %d questions, %q", questions.Load(), out)
 	}
 
+	if out, _, _ := call("", off, "status", "--json"); !strings.Contains(out, `"update_check": "off, `+release.OffEnv) {
+		t.Errorf("the switch is not visible: %s", out)
+	}
+	if questions.Load() != 0 {
+		t.Errorf("%d questions although it is off", questions.Load())
+	}
+
 	// The background sync finds the release, the next prompt mentions it.
 	call("", nil, "sync", "--bg")
 	call("", nil, "sync", "--bg")

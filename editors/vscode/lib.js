@@ -81,7 +81,7 @@ function explainRows(text, exists) {
     const declared = /^.+ \(code\), declared in (.+)$/.exec(line);
     if (declared) {
       for (const f of declared[1].split(', ')) rows.push({ section: 'Declared in', label: f, ...place(f, exists) });
-    } else if (line.endsWith(':')) section = line.slice(0, -1);
+    } else if (line.endsWith(':')) section = line.slice(0, -1).replace(/ \(quoted source text.*$/, '');
   }
   return rows;
 }

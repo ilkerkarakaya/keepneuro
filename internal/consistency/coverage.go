@@ -132,6 +132,7 @@ type CoverageReport struct {
 	FullyReceived int              `json:"fully_received"`
 	Cited         int              `json:"cited"`
 	Unreadable    int              `json:"unreadable"`
+	Copies        int              `json:"identical_copies"` // their text counts once
 	Sources       []SourceCoverage `json:"sources"`
 	Skipped       map[string]int   `json:"skipped,omitempty"`
 }
@@ -196,6 +197,8 @@ func IngestCoverage(projectRoot, metaDir string, targets []string) (CoverageRepo
 			c.SameAs = first[l.src.SourceSHA]
 			if c.SameAs == "" {
 				first[l.src.SourceSHA] = files[i]
+			} else {
+				rep.Copies++
 			}
 			if p := run.Progress[c.Path]; p.SHA == l.src.SourceSHA && p.Lines == c.Lines {
 				c.ReceivedLines = p.Received

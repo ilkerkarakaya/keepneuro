@@ -515,7 +515,7 @@ func printCoverage(w io.Writer, r consistency.CoverageReport) {
 		}
 		fmt.Fprintf(w, "%s: %s\n", s.Path, state)
 	}
-	fmt.Fprintf(w, "\nDocuments: %d, handed out completely: %d, cited by a note: %d, unreadable: %d\n", r.Documents, r.FullyReceived, r.Cited, r.Unreadable)
+	fmt.Fprintf(w, "\nDocuments: %d, handed out completely: %d, identical copies: %d, cited by a note: %d, unreadable: %d\n", r.Documents, r.FullyReceived, r.Copies, r.Cited, r.Unreadable)
 	fmt.Fprintln(w, "Handed out means that your assistant received the text. It does not mean that every part is in a note.")
 }
 

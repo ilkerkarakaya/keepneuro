@@ -6,18 +6,22 @@ All notable changes to KeepNeuro are documented in this file.
 
 ### Added
 - `kn benchmark` tests KeepNeuro on your own project without a model. `kn benchmark --live` asks your own assistant a few questions with and without KeepNeuro and compares tokens, time and opened files.
-- **`kn` tells you about new versions and installs them.** Your assistant, the terminal or VS Code asks you when there is one, at most once a day. `kn update` installs it after you say yes, with the same checks as the installer. For this, `kn` asks GitHub for the newest version number at most once a day. Before, it never used the network. The request says nothing about you or your project, and `KEEPNEURO_NO_UPDATE_CHECK=1` turns it off.
+- **`kn` tells you about new versions and installs them.** Your assistant, the terminal or VS Code asks you when there is one, at most once a day. `kn update` installs it after you say yes, with the same checks as the installer. For this, `kn` asks GitHub for the newest version number about once a day, and after a failure again after an hour. Before, it never used the network. The request says nothing about you or your project, and `KEEPNEURO_NO_UPDATE_CHECK=1` turns it off. `kn status` shows whether it is on.
 - After an upgrade, `kn update` also moves everything on the machine to the installed version: global hooks, `/kn` skills, and the hooks and MCP entries of every registered project. The installers and Scoop run it for you. If something is left, your assistant or the terminal asks you before updating it.
 - `kn status` and `kn install --status` report hooks and MCP entries that start a missing or an older `kn`, and an older `kn` that comes first on `PATH`.
-- `kn ingest` first shows a preview: number of documents, unreadable pages and estimated tokens. Reading starts only after you approve that plan, stops at the limit (100,000 tokens unless you change it), and continues later where it stopped, also in the middle of a document. `kn ingest --coverage` shows what was read, cited or unreadable.
-- In larger projects ingest works by subject. KeepNeuro selects the lines about each shared name or folder from all documents without a model, points to values that differ between documents, and stays below a fifth of the tokens of a complete reading. `--topic` adds your own subject and `--deep` reads everything. A subject is due again when a new or changed document speaks about it.
-- `kn map explain NAME` shows what refers to a document, note, part name, code file or function. `kn map path A B` shows how two of them connect. Connections that files state themselves are kept apart from names that only occur in both texts.
-- `kn obsidian` writes a card for each connected document, shared name and code folder to `.brain/_kn_map/`. It uses no model. The cards are not searched, are not sent to an assistant on their own and stay out of Git.
-- `kn check` compares the excerpts of wiki pages with their sources again. It also reports measurements that no cited excerpt states, and damage limits that a page presents without saying so.
+- **`kn ingest` distills a project without a model.** It reads all documents on your computer and writes a page for each connected document and shared name to `.brain/_kn_map/`: values, limits and conditions with their lines, links, and places where documents differ. It uses 0 tokens and sends nothing to an assistant.
+- **`kn ingest --deep` lets your assistant write wiki pages.** It first shows a preview: number of documents, unreadable pages and estimated tokens. Reading starts only after you approve that plan, stops at the limit (100,000 tokens unless you change it), and continues later where it stopped, also in the middle of a document. In larger projects KeepNeuro selects the lines about each subject from all documents, which takes at most a fifth of a complete reading. `--topic` adds your own subject and `--all` reads everything. A subject is due again when a new or changed document speaks about it.
+- `kn ingest --coverage` shows what was read, cited or unreadable.
+- `kn map explain NAME` shows what refers to a document, note, part name, code file or function. `kn map path A B` shows how two of them connect. Connections that files state themselves are kept apart from names that only occur in both texts. For documents and part names it also quotes their values and limits.
+- `kn obsidian` refreshes the same pages for Obsidian. The pages are not searched, are not sent to an assistant on their own and stay out of Git.
+- `kn check` compares the excerpts of wiki pages with their sources again. It also reports measurements that no cited excerpt states, damage limits that a page presents without saying so, and pages written from an older version of a source.
 - A VS Code extension in `editors/vscode`: set up a project, search it and open the answer at its line, see what refers to a word or file, and offer the search to Copilot. It keeps the index up to date when files are saved. It is not in the Marketplace yet.
 - A release gate builds every released version, sets up projects with it and upgrades them to the current source.
 
 ### Fixed
+- **A value in a wiki page needs a quote that states it for the same thing.** Before, a page could say "the output is 12 V" with a quote that gives 12 V for the supply, and search called it verified. Unit, sign, part name and minimum or maximum now have to fit too.
+- **Fewer general requests receive project text.** A request needs rarer words in common with the project before text is added. Part numbers and file names count as strong matches.
+- Files with a long path and a function name next to it were left out of search results, because the path looked like a secret key.
 - **PDF tables are read as rows.** Text is placed by its position on the page. Before, "60 V" could be split over three lines, and "145" and "135" could become "145135". Greek letters and signs from Symbol fonts, and text from many Adobe files, are now read correctly.
 - **Unreadable PDF characters are never guessed.** Each one is shown as `�`. Such a page can now be searched, and its results carry a warning. Before, "1.2" with a lost point could be accepted as evidence for "12". Quotes that cross a lost character, cut a number or drop a minus sign are refused.
 - A result from a long PDF page shows the matching rows instead of the top of the page.
@@ -31,7 +35,7 @@ All notable changes to KeepNeuro are documented in this file.
 - On Windows, `kn check --staged` could leave an empty folder in the temporary directory.
 
 ### Changed
-- `kn ingest` without options now shows the preview instead of the usage text. `--prepare` works as before.
+- `kn ingest` without options now writes the map instead of showing the usage text. `--prepare` works as before.
 - Evidence in `kn ingest --apply` may use the first 16 digits of the source hash. The page stores the full hash.
 - Search results mark a measurement in a wiki page when the cited excerpts do not state it, and do not call that page verified.
 - Removed unused code.

@@ -1,30 +1,50 @@
 # Wiki pages from documents (`kn ingest`)
 
-KeepNeuro never calls a model on its own. `kn ingest` hands documents to the assistant you already use, checks what it writes, and stores the result as pages with sources in `.brain/wiki/`.
+There are two ways to distill the documents of a project.
 
-> **Do I need this?** No. `kn init` already makes all documents searchable. Use ingest when you want summaries, comparisons of several sources, or a list of contradictions.
+| | `kn ingest` | `kn ingest --deep` |
+| :--- | :--- | :--- |
+| Who reads | `kn`, on your computer | The assistant you already use |
+| Tokens | 0 | Shown first, and nothing starts before you agree |
+| Result | A map: values, limits and links with their lines, and where documents differ | Wiki pages with sources that explain and compare |
+| Stored in | `.brain/_kn_map/`, generated, not in Git | `.brain/wiki/`, yours to edit and commit |
 
-## In your assistant
+> **Do I need this?** No. `kn init` already makes all documents searchable. Use `kn ingest` for an overview in Obsidian or with `kn map explain`, and `--deep` for a large or difficult set of documents.
 
-```text
-/kn ingest docs/
+## Without a model
+
+```sh
+kn ingest
 ```
 
-In a small folder the assistant reads the documents completely. In a larger project KeepNeuro first selects the lines that matter for each subject from all documents, so the assistant compares sources without reading everything. Subjects are names that several documents share, such as part numbers, and folders. You can also choose them:
+It reads every document of the project completely, also PDF and Word files, and writes one page for each connected document, each name that several documents share, and each code folder. A page holds:
+
+- lines with values, limits and conditions, quoted with their line or page. Lines under titles such as "Absolute Maximum Ratings" are marked.
+- documents that give different values for the same label. Check condition, variant and date before you call it an error.
+- what the document cites, links to and mentions, and which notes cite it. Notes that were written from an older version of a document are listed apart.
+
+Rules choose these lines. They cannot summarize, and plain prose without values gives few lines. Your assistant does not read the map by itself, it finds the documents directly. Run `kn ingest` again after larger changes. Only pages that changed are written.
+
+## With your assistant
 
 ```text
-/kn ingest docs/ --topic "thermal, heat sink"     your own subject, with other words for it
-/kn ingest docs/ --deep                           read every document completely
+/kn ingest --deep                                 selected lines by subject
+/kn ingest --deep docs/ --topic "thermal, heat sink"   your own subject, with other words for it
+/kn ingest --deep --all                           read every document completely
 ```
 
-1. You see how many documents there are, how many tokens they need and how many PDF pages cannot be read. No text has been sent at this point.
+KeepNeuro hands documents to the assistant, checks what it writes, and stores the result as pages with sources. `kn` itself never calls a model.
+
+In a small folder, below about 20,000 tokens, the assistant reads the documents completely. In a larger project KeepNeuro first selects the lines that matter for each subject from all documents, so the assistant compares sources without reading everything. Subjects are names that several documents share, such as part numbers, and folders.
+
+1. You see how many documents there are, how many tokens they need and how many PDF pages cannot be read. No text has been handed out at this point.
 2. You agree, choose a smaller folder, or stop.
 3. The assistant reads the documents in packages and writes pages. Finished pages are saved on the way.
 4. At the limit it stops and asks. The next run continues where this one ended, also in the middle of a document. Documents that did not change are not read twice.
 
 ## Tokens
 
-The preview counts exactly the text that `kn` hands out, at 3.5 bytes per token. The real count depends on the model and the language. The assistant's own work comes on top, because its context is sent again at every step. `kn` cannot see or limit that part, and it is usually the larger one. In a test with six short synthetic documents, reading by subject handed out 3,000 tokens and `--deep` 25,000, while the whole sessions processed 640,000 and 803,000 tokens, most of them cached repeats. Both sessions found the three contradictions that we had planted.
+The preview counts exactly the text that `kn` hands out, at 3.5 bytes per token. The real count depends on the model and the language. The assistant's own work comes on top, because its context is sent again at every step. `kn` cannot see or limit that part, and it is usually the larger one. In a test with six short synthetic documents, reading by subject handed out 3,000 tokens and reading everything 25,000, while the whole sessions processed 640,000 and 803,000 tokens, most of them cached repeats. Both sessions found the three contradictions that we had planted.
 
 Packages are plain text. Text that was already handed out is replaced by a reference, lines that repeat on every page are printed once, and long rows of drawing characters are shortened. On one set of 70 documents this took 337,000 tokens instead of 716,000 in the older JSON format, and every line could be restored.
 
@@ -32,7 +52,7 @@ The limit is 100,000 tokens. Change it with `--budget`.
 
 ### Selected lines or everything
 
-A package about a subject takes up to 4,000 tokens, and all packages together at most a fifth of what a complete reading would need. `kn` prefers lines with values, limits and conditions that are not in the package yet, keeps the header row of tables, and lists places where documents give different values for the same label. This is done by rules, without a model, so it can miss things. The assistant can ask `kn recall` for more.
+A package about a subject takes up to 4,000 tokens. When `kn` chooses the subjects, all packages together take at most a fifth of what a complete reading would need. Your own `--topic` is not limited that way, and when there is nothing to select, `kn` offers the complete reading. `kn` prefers lines with values, limits and conditions that are not in the package yet, keeps the header row of tables, and lists places where documents give different values for the same label. This is done by rules, without a model, so it can miss things. The assistant can ask `kn recall` for more.
 
 We compared the selection with 16 summary pages that a model had written earlier after reading the same 70 documents. Of the measurements in those pages that occur in the documents, the packages contained 55%. The same number of random lines about the subject contained 27%. Subjects whose name is in another language than the documents did worst, so give `--topic` the words that your documents use. The selection was tuned on this project, and other projects can differ.
 
@@ -41,20 +61,22 @@ After a subject was read, it is offered again only when a document about it is n
 ## Commands
 
 ```sh
-kn ingest docs/                      # preview, changes nothing
-kn ingest docs/ --topic "noise"      # preview for your own subject
-kn ingest docs/ --deep               # preview for reading everything
-kn ingest docs/ --start PLAN_ID      # approve exactly this plan
-kn ingest --next                     # first package
-kn ingest --next --received 1        # package 1 arrived, send the next one
-kn ingest docs/ --coverage           # what was read, cited or unreadable
-kn ingest --apply notes.json         # check and write pages
-kn ingest --schema                   # format of notes.json
+kn ingest                                    # map of all documents, without a model
+kn ingest --deep docs/                       # preview, hands out nothing
+kn ingest --deep docs/ --topic "noise"       # preview for your own subject
+kn ingest --deep --all docs/                 # preview for reading everything
+kn ingest --deep docs/ --start PLAN_ID       # approve exactly this plan
+kn ingest --next                             # first package
+kn ingest --next --received 1                # package 1 arrived, send the next one
+kn ingest --coverage                         # what was read, cited or unreadable
+kn ingest --apply notes.json                 # check and write pages
+kn ingest --schema                           # format of notes.json
 ```
 
-- **Approval.** A plan id belongs to one project, one set of files with their content, one assistant and one limit. If any of them changes, the id no longer works and you preview again.
+- **Approval.** A plan id belongs to one project, one set of files with their content, one way of reading with its subjects, one assistant, one limit and the progress so far. If any of them changes, the id no longer works and you preview again.
 - **Lost packages.** Without `--received` the same package is sent again. It counts toward the limit again.
-- **Code.** Source and configuration files are left out, because [`kn map`](#code-and-connections) covers their connections. `--code` adds them. `--restart` reads everything again.
+- **Approving twice.** The same plan can be approved again without harm. The tokens that were used stay counted.
+- **Code.** Source and configuration files are left out, because [`kn map`](#code-and-connections) covers their connections. `--all --code` adds them. `--restart` reads everything again.
 - **File names.** The list of files is printed only when you run the preview yourself. When an assistant runs it, it gets totals per folder.
 - **Exit code 3** means that a person has to decide: no approved plan, a changed source, or the limit.
 
@@ -68,11 +90,12 @@ kn ingest --schema                   # format of notes.json
 | :--- | :--- |
 | Path, hash, page or lines, and quoted text of every evidence entry | The whole batch is refused if one is wrong |
 | Quote that crosses an unreadable character, cuts a number or drops its minus sign | Refused |
-| Measurement in the page that no quote states with that unit | Written with a warning. Search results mark the value |
+| Measurement in the page that no quote states for the same thing, with the same unit and sign | Written with a warning. Search results mark the value and do not call the page verified |
+| A maximum in the page that the quote gives as a minimum, or the other way round | Written with a warning, treated the same way |
 | Value from an "Absolute Maximum Ratings" table that the page does not call a limit | Written with a warning |
 | Page that someone edited by hand | Refused with `target_conflict` |
 
-Units are converted, so a quote with 0.5 A supports 500 mA. Lines that say a value was calculated or estimated are not checked. When a line names a part, only evidence about that part counts. KeepNeuro cannot tell whether a sentence is right, so read new pages before you rely on them. `kn check` repeats these checks for stored pages.
+Units are converted, so a quote with 0.5 A supports 500 mA. A quote that says "supply 12 V, output 5 V" does not support "the output is 12 V". Small differences in wording are accepted, but the check can be too strict. Then quote the line that names the value. Lines that say a value was calculated or estimated are not checked. When a line names a part, only evidence about that part counts. KeepNeuro cannot tell whether a sentence is right, so read new pages before you rely on them. `kn check` repeats these checks for stored pages, and reports pages that were written from an older version of a source.
 
 Limits: 8 MiB and 128 pages per batch, 32 evidence entries per page, 20,000 files per scan. Targets must be `.md` files in `.brain/wiki/`. Symlinks and ignored paths are refused. A crash in the middle of a batch is rolled back or finished by the next run. If pages were written but indexing failed, run `kn sync`.
 
@@ -81,10 +104,10 @@ Limits: 8 MiB and 128 pages per batch, 32 evidence entries per page, 20,000 file
 ```sh
 kn map explain LM5164                # a part name, document, note, file or function
 kn map path docs/spec.md lib/run.go  # how two of them connect
-kn obsidian                          # the same map as pages for Obsidian
+kn ingest                            # the same map as pages, kn obsidian refreshes them
 ```
 
-The map is built locally without a model. `cites`, `links to` and `uses` are stated by the files themselves. `mentions` only means that a name occurs in a text. `kn map path` uses mentions only with `--names` and says so.
+The map is built locally without a model. `cites`, `links to` and `uses` are stated by the files themselves. `mentions` only means that a name occurs in a text. `kn map path` uses mentions only with `--names` and says so. A note whose quote is no longer in the source `cites an older version of` it, and such a link is not used for a path. Every `kn map` command updates the index first.
 
 Go names are resolved by type, so methods with the same name are not mixed up. Python, JavaScript, TypeScript, C, C++, Java and Kotlin files are connected by their imports. Other languages have no code map yet.
 

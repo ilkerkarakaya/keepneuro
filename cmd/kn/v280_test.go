@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,6 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/adapter"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
@@ -36,6 +40,29 @@ func (p cliProject) recall(query string) schema.RecallResultV2 {
 		p.t.Fatal(err)
 	}
 	return r
+}
+
+func (p cliProject) mcpRecall(query string) string {
+	p.t.Helper()
+	server, client := mcp.NewInMemoryTransports()
+	ctx, cancel := context.WithCancel(p.t.Context())
+	done := make(chan error, 1)
+	go func() { done <- adapter.ServeMCPWithOpts(ctx, p.root, false, server) }()
+	defer func() { cancel(); <-done }()
+	s, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, client, nil)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	defer s.Close()
+	res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "kn_recall", Arguments: map[string]any{"query": query}})
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	text, ok := res.Content[0].(*mcp.TextContent)
+	if !ok || res.IsError {
+		p.t.Fatalf("mcp: %+v", res)
+	}
+	return text.Text
 }
 
 // A note can cite a correct quote and draw a wrong value from it. Such a value
@@ -102,6 +129,10 @@ func TestWrongValueFromACorrectQuoteIsNotVerified(t *testing.T) {
 			}
 			if pages == 0 {
 				t.Error("recall does not return the page")
+			}
+			answer := p.mcpRecall(question)
+			if !strings.Contains(answer, "docs/actuator.md") || strings.Contains(answer, `"unsupported_values"`) == tc.right {
+				t.Errorf("mcp: %s", answer)
 			}
 			text := p.hook(question)
 			if strings.Contains(text, claim) != tc.right {

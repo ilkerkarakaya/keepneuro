@@ -174,7 +174,7 @@ Maintenance & advanced:
   sync        Incrementally or fully sync the project index and queued events
   ignore      Exclude folders/patterns (or --archives) in .brain/.brain-ignore and re-sync
   supersede   Mark an older memory record as superseded by a newer record ID
-  ingest      Preview and read documents for wiki pages, --coverage, --apply FILE, --schema
+  ingest      Distill the documents into a map without a model. --deep previews wiki pages by your assistant
   map         Show what refers to a name (explain) or how two things connect (path)
   obsidian    Configure or refresh .brain/.obsidian/ graph colors & .brain/_kn_map.md vault hub
   doctor      Alias for 'status' health diagnostics
@@ -959,7 +959,10 @@ func runStatus(ctx context.Context, rest []string, stdout, stderr io.Writer, inc
 			rep.Issues, rep.Healthy = append(rep.Issues, problems...), false
 		}
 	}
-	rep.NewerRelease = adapter.CheckRelease(2 * time.Second)
+	rep.NewerRelease, rep.UpdateCheck = adapter.CheckRelease(2*time.Second), "on"
+	if off := release.Off(); off != "" {
+		rep.UpdateCheck = "off, " + off
+	}
 	sanitizeStatusField := func(s string) string {
 		if s == "" {
 			return ""
@@ -1158,6 +1161,7 @@ func printStatusVersionBanner(stdout io.Writer, rep telemetry.DoctorReport) {
 	} else {
 		fmt.Fprintf(stdout, "kn %s\n", ver)
 	}
+	fmt.Fprintf(stdout, "update check: %s\n", rep.UpdateCheck)
 }
 
 func truncateCLIString(s string, maxRunes int) string {

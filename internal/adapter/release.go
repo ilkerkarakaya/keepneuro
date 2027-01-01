@@ -60,7 +60,8 @@ func (r *releaseState) remind(now time.Time) bool {
 }
 
 // CheckRelease returns the version of a newer release, or "". It asks GitHub
-// at most once a day and uses the saved answer in between. Hooks never call it.
+// about once a day, or again after an hour when GitHub did not answer, and uses
+// the saved answer in between. Hooks never call it.
 func CheckRelease(limit time.Duration) string {
 	if releaseOff() != "" {
 		return ""

@@ -198,7 +198,8 @@ The text is your own statement. The evidence links it to a file. If a cited sour
 | `kn sync` | Updates the index now |
 | `kn ignore <folder>` | Excludes a folder from the index |
 | `kn supersede` | Replaces an old memory record with a newer one |
-| `kn ingest docs/` | Shows how many documents and tokens a wiki run would need. `--coverage` shows what was read and cited |
+| `kn ingest` | Reads all documents on your computer and writes a map of their values, limits and links. No model, 0 tokens |
+| `kn ingest --deep` | Shows what wiki pages written by your assistant would need, and asks first. `kn ingest --coverage` shows what was read and cited |
 | `kn map explain <name>` | Shows what refers to a document, part, file or function |
 | `kn map path <a> <b>` | Shows how two of them connect |
 | `kn obsidian` | Refreshes the Obsidian map |
@@ -271,33 +272,48 @@ Read more in [Architecture](docs/ARCHITECTURE.md).
 
 ## Build a project wiki
 
-Your assistant can turn existing documents into short, cited wiki pages. Start with one folder:
-
-```text
-/kn ingest docs/
+```sh
+kn ingest
 ```
 
-The assistant writes the summaries, so this step uses its quota and sends text to its provider. That is why you see the size first:
+This reads all documents of the project on your computer. It uses no model and sends nothing to an assistant:
+
+```text
+Read 6 documents on this computer. No model was used, 0 tokens.
+Map: 6 documents, 1 shared names, 0 code folders in .brain/_kn_map (7 written, 0 removed)
+```
+
+Each document and each name that several documents share gets a page with its values, limits and conditions, its links and the line of every value. Places where documents give different values for the same thing are listed. `kn map explain NAME` shows the same for one name. Your assistant finds the documents by itself, so nothing else is needed for daily work.
+
+### Let your assistant write the wiki
+
+Rules can collect values, but they cannot explain or compare. For a large or difficult set of documents your assistant can read them and write short, cited pages:
+
+```text
+/kn ingest --deep
+```
+
+This uses its quota and sends text to its provider. That is why you see the size first:
 
 ```text
 Preview only. No source text was handed out.
 Documents: 6
-Goes to claude: about 3036 tokens in 1 package
+Goes to claude: about 3079 tokens in 1 package, selected lines by subject
 One package holds selected lines about one subject: ZX4410
-Reading everything instead (--deep): about 25407 tokens
+Reading every document instead (--all): about 25407 tokens
 Limit: 100000 tokens
 The assistant's own work comes on top: its context is sent again at every step.
 ```
 
-Nothing is read before you agree. In a larger project KeepNeuro picks the lines about each subject from all documents, so the assistant compares sources without reading everything. Reading stops at the limit and can continue later. When a new document speaks about a subject, only that subject is offered again.
+Nothing is handed out before you agree. In a larger project KeepNeuro picks the lines about each subject from all documents, so the assistant compares sources without reading everything. `--deep --all` reads every document completely and costs the most. Reading stops at the limit and can continue later. When a new document speaks about a subject, only that subject is offered again.
 
-KeepNeuro checks that every quoted passage exists in the source and warns about measurements that no quote contains. It cannot check that a summary is right, so review new pages. Pages that you edited by hand are not overwritten. The [ingest guide](docs/INGEST.md) covers conflicts and scripted use.
+KeepNeuro checks that every quoted passage exists in the source, and warns about measurements that no quote states for the same thing with the same unit and sign. It cannot check that a summary is right, so review new pages. Pages that you edited by hand are not overwritten. The [ingest guide](docs/INGEST.md) covers conflicts and scripted use.
 
 ### Open it in Obsidian
 
 In [Obsidian](https://obsidian.md), choose *Open folder as vault* and select `<your-project>/.brain/`. Press `Ctrl+G` or `Cmd+G` for the graph.
 
-Run `kn obsidian` for the full map. It connects your notes with the documents they cite, names that several documents share, such as part numbers, and the folders of your code. Building it uses no model and sends nothing to an assistant.
+`kn ingest` writes the map for it, and `kn obsidian` refreshes the map later. It connects your notes with the documents they cite, names that several documents share, such as part numbers, and the folders of your code.
 
 <div align="center">
   <img src="docs/assets/keepneuro-neural.gif" alt="Animated Obsidian-style neural visualization of a KeepNeuro index with color-coded zones." width="100%"/>
@@ -368,7 +384,7 @@ KeepNeuro 2.7.0 was improved after an earlier run on these questions, the other 
 
 ## Privacy and limits
 
-**What stays local.** Your files, questions and usage counters never leave your computer through `kn`, and there is no telemetry service. `kn` uses the network for one thing: at most once a day it asks GitHub for the number of the newest version, and it downloads that version when you say yes. The request says nothing about you or your project. Set `KEEPNEURO_NO_UPDATE_CHECK=1` to turn it off. It respects `.gitignore` and skips `.env` files and known secret formats. Usage counters stay on your machine and contain no prompts or file contents. Your assistant still sends its context, including the extracts it receives, to its own provider.
+**What stays local.** Your files, questions and usage counters never leave your computer through `kn`, and there is no telemetry service. `kn` uses the network for one thing: about once a day it asks GitHub for the number of the newest version, and it downloads that version when you say yes. Without a connection it tries again after an hour. The request says nothing about you or your project. Set `KEEPNEURO_NO_UPDATE_CHECK=1` to turn it off. `kn status` shows whether it is on. It respects `.gitignore` and skips `.env` files and known secret formats. Usage counters stay on your machine and contain no prompts or file contents. Your assistant still sends its context, including the extracts it receives, to its own provider.
 
 **What to expect:**
 
