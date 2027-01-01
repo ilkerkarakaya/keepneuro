@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -57,6 +58,7 @@ type queryAnchors struct {
 	ticketed                                  bool
 	phrase                                    string // folded words of the query, for headingInQuery
 	names                                     [][]string
+	parts                                     []string // part numbers such as LM5164
 	foreign                                   map[string]bool
 }
 
@@ -1056,7 +1058,9 @@ func scoreCandidate(r ftsRow, fullWords map[string]bool, terms, nonPathTerms []s
 	}
 
 	matched, distinctive, informative, headHit := 0, 0, 0, false
-	var seekable [][]string // variants of each distinctive term
+	rarity, headMatched := 0.0, 0
+	titleWords := foldWordsSet(r.heading + " " + path.Base(r.filePath)) // a file name is a title too
+	var seekable [][]string                                             // variants of each distinctive term
 	for _, t := range effTerms {
 		isGeneric := strict && (len(t) < 3 || genericCodeWords[t] || isASCIIDigits(t))
 		if !isGeneric {
@@ -1068,6 +1072,10 @@ func scoreCandidate(r ftsRow, fullWords map[string]bool, terms, nonPathTerms []s
 			if !isGeneric {
 				if df := termDF[t]; df > 0 && (totalDocs <= 4 || float64(df)/float64(totalDocs) <= 0.5) {
 					distinctive++
+					rarity += math.Log(float64(totalDocs) / float64(df))
+					if setMatchesAny(titleWords, vs) {
+						headMatched++
+					}
 					seekable = append(seekable, vs)
 				}
 			}
@@ -1095,14 +1103,34 @@ func scoreCandidate(r ftsRow, fullWords map[string]bool, terms, nonPathTerms []s
 			score += b.w
 		}
 	}
-	// A pair of incidental words can match half or less of a longer question.
-	// Require a third independent signal for strict, unanchored matches. Keep
-	// short queries and explicit identifiers usable without extra prose.
+	// A few incidental words can match a question that has nothing to do with the
+	// project. Strict, unanchored matches therefore need more words the longer the
+	// question is, unless two of them stand in the title of the section.
+	// A part number, such as LM5164, ties the question to the project by itself.
+	partHit := slices.ContainsFunc(anchors.parts, func(p string) bool { return strings.Contains(rawFold, p) })
 	need := 2
-	if strict && informative >= 4 {
-		need = 3
+	if strict {
+		switch {
+		case partHit: // the part number is a signal too
+		case informative >= 7:
+			need = 4
+		case informative >= 4:
+			need = 3
+		}
 	}
 	termMatch := distinctive >= need
+	// Together the words must also be rare enough in this project. "Commit",
+	// "current" and "changes" meet somewhere in every repository.
+	if strict && termMatch && !partHit && totalDocs >= minRarityDocs {
+		enough := minRarity
+		switch {
+		case headMatched >= 2:
+			enough = minTitleRarity
+		case informative == 3 && distinctive == 2: // one word of a short question is unknown here
+			enough = minPartRarity
+		}
+		termMatch = rarity/math.Log(float64(totalDocs)) >= enough
+	}
 	// Words of a general question can be scattered over a long passage by
 	// chance. Without a stronger signal they must meet in one place.
 	if strict && termMatch && r.derived == 0 && !headHit && !recPrimaryHit && !ownRecHit && !effPathHit && !symHit && !errHit {
@@ -1118,6 +1146,17 @@ func scoreCandidate(r ftsRow, fullWords map[string]bool, terms, nonPathTerms []s
 		(len(effTerms) == 1 && distinctive >= 1 && len(effTerms[0]) >= 8 && (r.derived == 1 || headHit))
 	return score, confirmed, recPrimaryHit || ownRecHit
 }
+
+// The rarity of a word is log(passages/passages with it)/log(passages): 1 for a
+// word that occurs once and 0 for a word in every passage. The sums below were
+// chosen on one half of a set of general requests and project questions, and
+// checked on the other half.
+const (
+	minRarity      = 1.2
+	minTitleRarity = 0.8
+	minPartRarity  = 1.5
+	minRarityDocs  = 30 // passages. In fewer, one more or less changes too much
+)
 
 // termsMeet reports whether at least need different terms, each given as its
 // spelling variants, occur within meetWindow consecutive words of body.
@@ -1807,6 +1846,17 @@ func extractAnchors(raw string) queryAnchors {
 					a.names = append(a.names, spellings)
 				}
 			}
+		}
+	}
+	for _, w := range partNumbers(raw) {
+		digits := strings.Count(strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return '0'
+			}
+			return r
+		}, w), "0")
+		if extract.IsPartName(w) && len(extractRecordIDs(w)) == 0 && (strings.ToUpper(w[:1]) == w[:1] || digits >= 3) {
+			a.parts = append(a.parts, foldText(w))
 		}
 	}
 	a.paths, a.symbols, a.errors = dedupeStrings(a.paths), dedupeStrings(a.symbols), dedupeStrings(a.errors)

@@ -81,6 +81,20 @@ func TestCLIIngestAsksBeforeReading(t *testing.T) {
 	}
 	t.Setenv("CLAUDECODE", "")
 
+	// Prose without values has no lines to select, so the preview offers all of it.
+	var prose strings.Builder
+	prose.WriteString("# Story\n\n")
+	for i := range 1500 {
+		fmt.Fprintf(&prose, "The %s walks along the quiet river and thinks about the evening with friends.\n", strings.Repeat("old ", i%7)+"baker")
+	}
+	write("story/long.md", prose.String())
+	if got := kn(0, "ingest", "--deep", "story"); !strings.Contains(got, "every document completely") || !strings.Contains(got, "--start") {
+		t.Fatalf("prose:\n%s", got)
+	}
+	if err := os.Remove(filepath.Join(repo, "story", "long.md")); err != nil {
+		t.Fatal(err)
+	}
+
 	// A larger project is read by subject, unless everything is asked for.
 	for d := range 6 {
 		var b strings.Builder

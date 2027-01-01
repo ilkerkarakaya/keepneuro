@@ -217,7 +217,12 @@ func chooseSubjects(ctx context.Context, ps workspace.ProjectState, opts *consis
 	if err != nil {
 		return err
 	}
-	opts.Mode, opts.Subjects = consistency.IngestSubjects, g.Subjects()
+	whole.Mode, whole.Subjects = consistency.IngestSubjects, g.Subjects()
+	p, err := consistency.PreviewIngest(ps.ProjectRoot, ps.MetaDir, whole)
+	if err != nil || p.Packages == 0 { // plain prose without values or limits has no lines to select
+		return err
+	}
+	opts.Mode, opts.Subjects = whole.Mode, whole.Subjects
 	return nil
 }
 
@@ -271,7 +276,7 @@ func distill(ctx context.Context, ps workspace.ProjectState, asJSON bool, stdout
 		Skipped: whole.Skipped, Cards: cards.DocumentCards + cards.NameCards + cards.CodeCards, CardsWritten: cards.CardsWritten, CardsRemoved: cards.CardsRemoved,
 		Folder: cards.CardDir, Different: g.Differences(), OutdatedNotes: g.OutdatedNotes(), Limits: g.Limits,
 		DeepTokens: whole.EstimatedTokens, DeepAllTokens: whole.CompleteTokens}
-	if whole.CompleteTokens < completeBelow {
+	if whole.CompleteTokens < completeBelow || whole.Packages == 0 {
 		rep.DeepTokens = whole.CompleteTokens // few documents are read completely
 	}
 	for _, p := range cards.Preserved {
