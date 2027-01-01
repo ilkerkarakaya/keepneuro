@@ -114,6 +114,7 @@ type SourceCoverage struct {
 	Pages           int    `json:"pages,omitempty"`
 	PartialPages    int    `json:"pages_with_unreadable_characters,omitempty"`
 	UnreadablePages int    `json:"pages_without_readable_text,omitempty"`
+	Withheld        int    `json:"withheld_sections,omitempty"`
 	Lines           int    `json:"lines"`
 	ReceivedLines   int    `json:"lines_received_by_assistant"`
 	Subjects        int    `json:"subjects_with_selected_lines"`
@@ -184,14 +185,16 @@ func IngestCoverage(projectRoot, metaDir string, targets []string) (CoverageRepo
 	}
 	first := map[string]string{}
 	for i, l := range srcs.loadAll(files) {
-		c := SourceCoverage{Path: files[i], Kind: l.src.Kind, Lines: len(l.src.stream()), Subjects: selected[files[i]], CitingNotes: len(citing[files[i]]), CitedPlaces: len(places[files[i]]), OutdatedNotes: len(outdated[files[i]])}
+		c := SourceCoverage{Path: files[i], Kind: l.src.Kind, Withheld: l.src.withheld, Lines: len(l.src.stream()), Subjects: selected[files[i]], CitingNotes: len(citing[files[i]]), CitedPlaces: len(places[files[i]]), OutdatedNotes: len(outdated[files[i]])}
 		c.Pages, c.PartialPages, c.UnreadablePages = l.src.readablePages()
 		if l.reason != "" {
-			c.Problem = map[string]string{"empty": "no readable text", "unreadable": "cannot be read", "oversized": "too large"}[l.reason]
+			c.Problem = map[string]string{"empty": "no readable text", "unreadable": "cannot be read", "oversized": "too large", "withheld": "held back, it looks like a secret or an instruction to an assistant"}[l.reason]
 			if c.Problem == "" {
 				c.Problem = l.reason
 			}
-			c.Next = "add a readable copy, for example a text PDF"
+			if c.Next = "add a readable copy, for example a text PDF"; l.reason == "withheld" {
+				c.Next = "read it yourself"
+			}
 			rep.Unreadable++
 		} else {
 			c.SameAs = first[l.src.SourceSHA]

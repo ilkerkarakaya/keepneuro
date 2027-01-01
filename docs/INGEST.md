@@ -74,6 +74,7 @@ kn ingest --schema                           # format of notes.json
 ```
 
 - **Approval.** A plan id belongs to one project, one set of files with their content, one way of reading with its subjects, one assistant, one limit and the progress so far. If any of them changes, the id no longer works and you preview again.
+- **Held back text.** Sections that look like a secret or an instruction to an assistant are not handed out. The preview counts them and `--coverage` names the documents.
 - **Lost packages.** Without `--received` the same package is sent again. It counts toward the limit again.
 - **Approving twice.** The same plan can be approved again without harm. The tokens that were used stay counted.
 - **Code.** Source and configuration files are left out, because [`kn map`](#code-and-connections) covers their connections. `--all --code` adds them. `--restart` reads everything again.

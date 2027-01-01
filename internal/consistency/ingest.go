@@ -53,7 +53,8 @@ type IngestSource struct {
 	Chunks     []IngestChunk `json:"chunks"`
 	Truncated  bool          `json:"truncated"`
 
-	pages []extract.PageText
+	pages    []extract.PageText
+	withheld int // sections that look like a secret or an instruction to an assistant
 }
 
 // IngestBatchPackage is the token-bounded wire envelope for directory or multi-path `kn ingest --prepare`.
@@ -165,12 +166,19 @@ func (s *ingestSources) load(rel string) (src IngestSource, size int64, reason s
 	src = IngestSource{SourcePath: cleanRel, Kind: fe.Kind, SourceSHA: canonSHA, Chunks: []IngestChunk{}, pages: fe.Pages}
 	for _, p := range fe.Passages {
 		txt, head := p.Text, p.HeadingPath
-		if sanitizeFields(&txt, &head) != nil || strings.TrimSpace(txt) == "" {
+		if sanitizeFields(&txt, &head) != nil {
+			src.withheld++
+			continue
+		}
+		if strings.TrimSpace(txt) == "" {
 			continue
 		}
 		src.Chunks = append(src.Chunks, IngestChunk{
 			Index: len(src.Chunks) + 1, Heading: head, LineStart: p.LineStart, LineEnd: p.LineEnd, Page: p.Page, Text: txt,
 		})
+	}
+	if len(src.Chunks) == 0 && src.withheld > 0 {
+		return src, size, "withheld"
 	}
 	if len(src.Chunks) == 0 {
 		return src, size, "empty"

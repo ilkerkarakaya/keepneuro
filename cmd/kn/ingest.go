@@ -272,6 +272,9 @@ func distill(ctx context.Context, ps workspace.ProjectState, asJSON bool, stdout
 	if err != nil {
 		return fail(stderr, sub, err)
 	}
+	// On this computer these are read too, only an assistant does not get them.
+	whole.Documents += whole.Skipped["withheld"]
+	delete(whole.Skipped, "withheld")
 	rep := distillReport{Documents: whole.Documents, Pages: whole.Pages, PartialPages: whole.PartialPages, UnreadablePages: whole.UnreadablePages,
 		Skipped: whole.Skipped, Cards: cards.DocumentCards + cards.NameCards + cards.CodeCards, CardsWritten: cards.CardsWritten, CardsRemoved: cards.CardsRemoved,
 		Folder: cards.CardDir, Different: g.Differences(), OutdatedNotes: g.OutdatedNotes(), Limits: g.Limits,
@@ -409,6 +412,9 @@ func printIngestPlan(w io.Writer, p consistency.IngestPlan, approve string, show
 	}
 	fmt.Fprintln(w)
 	printReadable(w, p.Pages, p.UnreadablePages, p.PartialPages, p.Skipped)
+	if p.Withheld > 0 {
+		fmt.Fprintf(w, "Held back: %d section(s) that look like a secret or an instruction to an assistant. kn ingest --coverage names the documents.\n", p.Withheld)
+	}
 	if p.CodeFiles > 0 && p.Mode == consistency.IngestComplete {
 		fmt.Fprintf(w, "Not included: %d code and configuration files (--all --code adds them)\n", p.CodeFiles)
 	}
@@ -507,6 +513,9 @@ func printCoverage(w io.Writer, r consistency.CoverageReport) {
 		}
 		if s.UnreadablePages > 0 && s.Problem == "" {
 			state += fmt.Sprintf(", %d of %d pages unreadable", s.UnreadablePages, s.Pages)
+		}
+		if s.Withheld > 0 && s.Problem == "" {
+			state += fmt.Sprintf(", %d section(s) held back, they look like a secret or an instruction to an assistant", s.Withheld)
 		}
 		if s.SameAs != "" {
 			state = "identical copy of " + s.SameAs

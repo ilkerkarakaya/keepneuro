@@ -78,6 +78,7 @@ type IngestPlan struct {
 	Pages           int            `json:"pdf_pages,omitempty"`
 	PartialPages    int            `json:"pdf_pages_with_unreadable_characters,omitempty"`
 	UnreadablePages int            `json:"pdf_pages_without_readable_text,omitempty"`
+	Withheld        int            `json:"withheld_sections,omitempty"`
 	CodeFiles       int            `json:"code_and_config_files_not_included,omitempty"`
 	Skipped         map[string]int `json:"skipped,omitempty"`
 	Folders         map[string]int `json:"tokens_by_folder,omitempty"`
@@ -469,6 +470,7 @@ func planIngest(projectRoot, metaDir string, opts IngestPlanOpts) (*plannedRun, 
 		p.plan.Pages += pages
 		p.plan.PartialPages += partial
 		p.plan.UnreadablePages += bad
+		p.plan.Withheld += s.withheld
 		if r := results[i].reason; r != "" {
 			srcs.skip(r)
 			p.plan.Files = append(p.plan.Files, PlannedFile{rel, 0, "not read: " + r})
