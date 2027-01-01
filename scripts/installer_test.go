@@ -94,8 +94,10 @@ func shaHex(b []byte) string {
 var installerHome string
 
 func isolatedEnv() []string {
+	// With an empty profile, PowerShell would write this cache to the current folder.
+	cache := filepath.Join(installerHome, "ModuleAnalysisCache")
 	return append(os.Environ(), "HOME="+installerHome, "USERPROFILE="+installerHome, "LOCALAPPDATA="+installerHome,
-		"XDG_STATE_HOME="+installerHome, "CODEX_HOME=", "KEEPNEURO_STATE_DIR=")
+		"XDG_STATE_HOME="+installerHome, "CODEX_HOME=", "KEEPNEURO_STATE_DIR=", "PSModuleAnalysisCachePath="+cache)
 }
 
 func runInstaller(t *testing.T, repoRoot, baseURL, version, installDir, expectedSHA string) (string, error) {
