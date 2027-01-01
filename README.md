@@ -298,7 +298,7 @@ This uses its quota and sends text to its provider. That is why you see the size
 ```text
 Preview only. No source text was handed out.
 Documents: 6
-Goes to claude: about 3079 tokens in 1 package, selected lines by subject
+Goes to claude: about 3538 tokens in 1 package, selected lines by subject
 One package holds selected lines about one subject: ZX4410
 Reading every document instead (--all): about 25407 tokens
 Limit: 100000 tokens
@@ -333,7 +333,7 @@ In [Obsidian](https://obsidian.md), choose *Open folder as vault* and select `<y
 
 ## Benchmarks
 
-Each assistant answered 30 project questions and 35 unrelated prompts in three setups: with KeepNeuro 2.7.0, without a memory tool, and with its own built-in memory. That is 585 sessions on two small synthetic repositories.
+Each assistant answered 30 project questions and 35 unrelated prompts in three setups: with KeepNeuro 2.7.0, without a memory tool, and with its own built-in memory. That is 585 sessions on two small synthetic repositories, run in December 2026. Version 2.8.0 has not been measured with assistants yet.
 
 | | | KeepNeuro | No memory tool | Built-in memory |
 | :--- | :--- | :---: | :---: | :---: |
