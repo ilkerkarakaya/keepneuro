@@ -82,3 +82,22 @@ func TestHandleHookUntrustedRepoCreatesZeroStateDirectories(t *testing.T) {
 		t.Fatalf("untrusted hook created empty project state dir(s): %v", entries)
 	}
 }
+
+// A hook that ran out of time is over for the assistant. Its leftover work
+// must not start a process.
+func TestHookStartsNoSyncAfterItsDeadline(t *testing.T) {
+	started := 0
+	triggerBgSyncTestHook = func(string) { started++ }
+	t.Cleanup(func() { triggerBgSyncTestHook = nil })
+	late, inTime := &hookGate{timedOut: true}, &hookGate{}
+	late.startBgSync("p")
+	late.waitBgStart()
+	if started != 0 {
+		t.Fatal("a sync started after the deadline")
+	}
+	inTime.startBgSync("p")
+	inTime.waitBgStart()
+	if started != 1 {
+		t.Fatal("no sync started in time")
+	}
+}
