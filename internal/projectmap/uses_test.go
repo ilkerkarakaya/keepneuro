@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/extract"
 )
 
 func usesOf(files map[string]string) []string {
@@ -103,7 +105,7 @@ func TestPartNames(t *testing.T) {
 		if m := partNames(text); len(m) == 1 {
 			found = text[m[0][0]:m[0][1]]
 		}
-		if got := found == name && isPartName(name); got != want {
+		if got := found == name && extract.IsPartName(name); got != want {
 			t.Errorf("%s: found %q, name=%v, want %v", name, found, got, want)
 		}
 	}

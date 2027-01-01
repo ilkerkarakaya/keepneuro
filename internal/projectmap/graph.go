@@ -355,12 +355,6 @@ var (
 	// Names with a digit, such as LM5164 or SMBJ51A, and names such as
 	// PyroGuard. Ordinary words never match.
 	partRe = lazy.Regexp(`[A-Z][A-Za-z]{0,7}\d[A-Z0-9]*(?:-[A-Z0-9]+)*|[A-Z][a-z]+(?:[A-Z][a-z0-9]+)+`)
-	// R101 on one board is not R101 on another board.
-	designatorRe = lazy.Regexp(`^(?:R|C|L|D|Q|U|J|K|F|X|Y|T|TP|SW|FB|RV|CN|IC|LED|JP|H|M|P|GPIO|PA|PB|PC|PD|PF|ADC|PWM|TIM|CH|USART|SPI|I2C)\d+[A-Z]?$`)
-	// Packages, encodings and buses connect everything and explain nothing.
-	genericRe = lazy.Regexp(`^(?:SOT|SOD|SOIC|SOP|SSOP|TSSOP|MSOP|QFN|DFN|WQFN|VQFN|LQFP|TQFP|BGA|DO|TO|SO|SMA|SMB|SMC|SHA|MD|UTF|ISO|IEC|EN|IP|RFC|RS|USB|HTTP|TLS|SSL|IPV|MP|H|X|ARM|CORTEX|BT|COVID|FR|V|REV|MSL|IPC|JEDEC|JESD|AEC)-?\d`)
-	rangeRe   = lazy.Regexp(`^[A-Z]{1,4}\d+-[A-Z]{0,4}\d+$`)
-	brandRe   = lazy.Regexp(`^(?:GitHub|JavaScript|TypeScript|PowerShell|MacOs|VsCode|YouTube|LinkedIn|OpenAi|ChatGpt)$`)
 )
 
 func partNames(s string) [][2]int {
@@ -376,10 +370,6 @@ func partNames(s string) [][2]int {
 
 func isNameByte(c byte) bool {
 	return c == '_' || c == '/' || c == '-' || c == '.' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
-}
-
-func isPartName(s string) bool {
-	return len(s) >= 5 && len(s) <= 40 && !designatorRe().MatchString(s) && !genericRe().MatchString(strings.ToUpper(s)) && !rangeRe().MatchString(s) && !brandRe().MatchString(s)
 }
 
 // PartID is the node id of a part name.
@@ -434,7 +424,7 @@ func (b *builder) addParts(docs map[string][]passage, notes []consistency.Note) 
 				f.count[d] = 1
 			}
 		}
-		if isPartName(name) && len(f.titles) > 0 && len(f.count) >= 2 {
+		if extract.IsPartName(name) && len(f.titles) > 0 && len(f.count) >= 2 {
 			names = append(names, name)
 		}
 	}

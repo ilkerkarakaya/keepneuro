@@ -1058,7 +1058,7 @@ func ApplyIngestWithReplacement(projectRoot, stateDir string, payload []byte, re
 		}
 		doc := []byte(fmt.Sprintf("---\n%s---\n\n# %s\n\n%s\n", string(fm), strings.TrimSpace(in.Title), strings.TrimSpace(in.Body)))
 		doc = sealWiki(doc)
-		warnings := noteWarnings(in.Body, in.Evidence, func(e schema.EvidenceV2) string {
+		warnings := noteWarnings(in.Title, in.Body, in.Evidence, func(e schema.EvidenceV2) string {
 			s, err := sources.open(e.Path)
 			if err != nil {
 				return ""

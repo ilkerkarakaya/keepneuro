@@ -334,6 +334,17 @@ param(
             }
             if (Test-Path -LiteralPath $oldBin) {
                 Remove-Item -LiteralPath $oldBin -Force -ErrorAction SilentlyContinue
+                if (Test-Path -LiteralPath $oldBin) {
+                    # Still running. The receipt lets the new kn delete exactly this file later.
+                    try {
+                        $sha = [System.Security.Cryptography.SHA256]::Create()
+                        $fs = [System.IO.File]::Open($oldBin, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete)
+                        try { $oldSum = ([BitConverter]::ToString($sha.ComputeHash($fs)) -replace "-", "").ToLowerInvariant() } finally { $fs.Dispose(); $sha.Dispose() }
+                        [System.IO.File]::WriteAllText("$oldBin.replaced", $oldSum)
+                    } catch {
+                        Write-Warning "The previous program is still running and stays at $oldBin. You can delete it later."
+                    }
+                }
             }
 
             Write-Host "Installed $verOut -> $dstBin"

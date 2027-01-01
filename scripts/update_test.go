@@ -140,9 +140,27 @@ func TestUpdateFindsAndInstallsTheNextRelease(t *testing.T) {
 	if out := prompt("new"); !strings.Contains(out, "91 seconds") || strings.Contains(out, "is available") {
 		t.Fatalf("after the update: %q", out)
 	}
-	// Windows keeps the replaced program while it runs. The next sync deletes it.
+	// Windows keeps the replaced program while it runs. The next sync deletes
+	// it, but no file that the installer did not leave.
+	mine := map[string]string{"kn.old.manual.bak": "my backup", "kn.old.0123456789ab.bak": "my other backup", "manual.bak": "mine too",
+		"kn.old.aaaaaaaaaaaa.bak": "changed since", "kn.old.aaaaaaaaaaaa.bak.replaced": strings.Repeat("0", 64)}
+	for f, text := range mine {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(kn), f), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	call("", nil, "sync", "--bg")
-	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(kn), "kn.*.*")); len(left) > 0 {
-		t.Errorf("left behind: %v", left)
+	left, err := os.ReadDir(filepath.Dir(kn))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range left {
+		if _, ok := mine[f.Name()]; !ok && f.Name() != name && f.Name() != "licenses" {
+			t.Errorf("left behind: %s", f.Name())
+		}
+		delete(mine, f.Name())
+	}
+	if len(mine) > 0 {
+		t.Errorf("deleted files of the user: %v", mine)
 	}
 }

@@ -549,7 +549,13 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 		var unsupported []string
 		if r.evidHashes != "" && schema.IsAnyBrainWikiPath(r.filePath) {
 			if _, raw, err := workspace.ReadNonIgnoredRegularFile(rootHandle, store.CanonicalRoot(), r.filePath, maxLiveFallbackBytes, ignoreMatcher); err == nil {
-				unsupported = consistency.UnsupportedNoteValues(raw, cleanBody)
+				unsupported = consistency.UnsupportedNoteValues(ctx, store.DB(), func(rel string) []string {
+					_, src, err := workspace.ReadNonIgnoredRegularFile(rootHandle, store.CanonicalRoot(), rel, maxLiveFallbackBytes, ignoreMatcher)
+					if err != nil {
+						return nil
+					}
+					return strings.Split(strings.ReplaceAll(string(src), "\r\n", "\n"), "\n")
+				}, raw, cleanHead, cleanBody)
 			}
 		}
 		verifiedCands = append(verifiedCands, schema.RecallHitV2{

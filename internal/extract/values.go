@@ -30,7 +30,6 @@ var (
 	quantityRe   *regexp.Regexp
 	numberRe     *regexp.Regexp
 	measureUnits map[string]measureUnit
-	derivedRe    *regexp.Regexp
 	partNameRe   *regexp.Regexp
 )
 
@@ -67,7 +66,6 @@ func initQuantities() {
 		numberRe = regexp.MustCompile(num)
 		quantityRe = regexp.MustCompile(`(` + num + `) ?(` + strings.Join(names, "|") + `)`)
 		partNameRe = regexp.MustCompile(`\b[A-Z][A-Z0-9-]*\d[A-Z0-9-]*\b`)
-		derivedRe = regexp.MustCompile(`(?i)\b(calculat|comput|estimat|deriv|approx|assum|hesap|tahmin|yaklaşık|varsay)`)
 	})
 }
 
@@ -114,23 +112,47 @@ func Quantities(text string) []Quantity {
 	initQuantities()
 	text = unitText.Replace(text)
 	var out []Quantity
-	for _, m := range quantityRe.FindAllStringSubmatchIndex(text, -1) {
-		if !wholeQuantity(text, m[0], m[1]) {
-			continue
-		}
-		num := text[m[2]:m[3]]
-		if m[0] > 0 && num[0] == '-' {
-			// "5-60 V" is a range, not a negative number.
-			if r, _ := utf8.DecodeLastRuneInString(text[:m[0]]); !unicode.IsSpace(r) && r != '(' && r != '|' && r != '=' && r != ':' {
-				num = num[1:]
-			}
-		}
-		u := measureUnits[text[m[4]:m[5]]]
+	for _, m := range quantitySpans(text) {
+		num, unit := text[m.from:m.numEnd], text[m.unit:m.to]
 		if v := parseNumber(num); len(v) > 0 {
-			out = append(out, Quantity{Raw: num + " " + text[m[4]:m[5]], Value: v[0] * u.factor, Base: u.base, num: v[0], unit: text[m[4]:m[5]]})
+			u := measureUnits[unit]
+			out = append(out, Quantity{Raw: num + " " + unit, Value: v[0] * u.factor, Base: u.base, num: v[0], unit: unit})
 		}
 	}
 	return out
+}
+
+type quantitySpan struct{ from, numEnd, unit, to int }
+
+// quantitySpans finds the numbers with a unit in folded text.
+func quantitySpans(text string) []quantitySpan {
+	var out []quantitySpan
+	for _, m := range quantityRe.FindAllStringSubmatchIndex(text, -1) {
+		s := quantitySpan{m[2], m[3], m[4], m[5]}
+		if s.from > 0 && text[s.from] == '-' {
+			// "5-60 V" is a range, not a negative number.
+			if r, _ := utf8.DecodeLastRuneInString(text[:s.from]); !unicode.IsSpace(r) && !strings.ContainsRune("(|=:<>≤≥±~[", r) {
+				s.from++
+				if unicode.IsDigit(r) || unicode.IsLetter(r) && !insideName(text[:s.from-1]) {
+					if wholeQuantity(" "+text[s.from:], 1, 1+s.to-s.from) {
+						out = append(out, s)
+					}
+					continue
+				}
+			}
+		}
+		if wholeQuantity(text, s.from, s.to) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// insideName reports whether the word at the end of a text has letters and
+// digits, as in "LM5164-3V". After a unit, as in "5V-60V", a range goes on.
+func insideName(before string) bool {
+	word := before[strings.LastIndexAny(before, " \t(|=:,;/")+1:]
+	return len(Quantities(word)) == 0
 }
 
 // wholeQuantity rejects matches inside identifiers and longer words, such as
@@ -165,120 +187,4 @@ func endsInUnitSlash(rest string) bool {
 
 func sameValue(a, b float64) bool {
 	return a == b || math.Abs(a-b) <= math.Max(math.Abs(a), math.Abs(b))*1e-6
-}
-
-// CitedSource is one piece of evidence of a note.
-type CitedSource struct {
-	Path, Excerpt string
-}
-
-type sourceValues struct {
-	text    string // folded path and excerpt, to find part names
-	values  []Quantity
-	numbers []float64
-	units   map[string]bool // unit symbols that occur anywhere in the excerpt
-}
-
-func readSource(c CitedSource) sourceValues {
-	text := unitText.Replace(c.Excerpt)
-	s := sourceValues{text: strings.ToLower(c.Path + " " + text), values: Quantities(text), units: map[string]bool{}}
-	for _, n := range numberRe.FindAllString(text, -1) {
-		s.numbers = append(s.numbers, parseNumber(n)...)
-	}
-	for _, q := range s.values {
-		s.units[q.unit] = true
-	}
-	for _, w := range strings.FieldsFunc(text, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("()[]|,;", r) }) {
-		if _, ok := measureUnits[w]; ok {
-			s.units[w] = true
-		}
-	}
-	return s
-}
-
-// supports reports whether the source states the quantity. In a table row the
-// unit often has its own column, as in "Input voltage 5 60 V".
-func (s sourceValues) supports(q Quantity) bool {
-	same := func(a, b float64) bool {
-		// Text about P-channel parts often drops the sign of voltages and
-		// currents. For a temperature the sign is the value.
-		return sameValue(a, b) || (q.Base == "V" || q.Base == "A") && sameValue(math.Abs(a), math.Abs(b))
-	}
-	for _, v := range s.values {
-		if v.Base == q.Base && same(v.Value, q.Value) {
-			return true
-		}
-	}
-	if s.units[q.unit] {
-		for _, n := range s.numbers {
-			if same(n, q.num) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// UnsupportedValues returns the quantities of a note that its cited excerpts do
-// not state with the same unit. Units are converted, so 0.5 A supports 500 mA.
-// When a line names a part and some evidence is about that part, only that
-// evidence counts. Code blocks and lines that say the value was calculated or
-// estimated are skipped. The check cannot tell whether the sentence is right.
-func UnsupportedValues(body string, cited []CitedSource) []string {
-	initQuantities()
-	var sources []sourceValues
-	var out []string
-	seen := map[string]bool{}
-	fenced := false
-	for _, line := range strings.Split(body, "\n") {
-		if t := strings.TrimSpace(line); strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
-			fenced = !fenced
-			continue
-		}
-		if fenced {
-			continue
-		}
-		qs := Quantities(line)
-		if len(qs) == 0 || derivedRe.MatchString(line) {
-			continue
-		}
-		if sources == nil {
-			for _, c := range cited {
-				sources = append(sources, readSource(c))
-			}
-		}
-		about := aboutPart(sources, line)
-		for _, q := range qs {
-			if seen[q.Raw] {
-				continue
-			}
-			supported := false
-			for _, s := range about {
-				supported = supported || s.supports(q)
-			}
-			if !supported {
-				seen[q.Raw] = true
-				out = append(out, q.Raw)
-			}
-		}
-	}
-	return out
-}
-
-// aboutPart returns the sources that mention a part named in the line, or all
-// sources when none does.
-func aboutPart(sources []sourceValues, line string) []sourceValues {
-	var about []sourceValues
-	for _, s := range sources {
-		for _, w := range partNameRe.FindAllString(line, -1) {
-			if len(w) >= 5 && strings.Contains(s.text, strings.ToLower(w)) {
-				about = append(about, s)
-				break
-			}
-		}
-	}
-	if about == nil {
-		return sources
-	}
-	return about
 }

@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -105,7 +107,6 @@ func lostInside(src, want string) bool {
 var (
 	absoluteMaxRe = lazy.Regexp(`(?i)absolute\s+maximum|mutlak\s+(maksimum|azami)`)
 	operatingRe   = lazy.Regexp(`(?i)recommended\s+operating|electrical\s+characteristics|operating\s+conditions|çalışma\s+koşul|elektriksel\s+özellik`)
-	limitWordsRe  = lazy.Regexp(`(?i)absolute|maximum\s+rating|abs\.?\s*max|mutlak|dayanım|hasar|damage|stress`)
 )
 
 // absoluteMaximumOnly reports whether the excerpt stands below an "Absolute
@@ -181,40 +182,74 @@ func splitNote(raw []byte) (n citedNote, body string, bodyLine int) {
 }
 
 // UnsupportedNoteValues returns the quantities in part of a wiki note that its
-// cited excerpts do not state. Notes without excerpts return nothing, because
-// there is nothing to compare with.
-func UnsupportedNoteValues(raw []byte, passage string) []string {
+// evidence does not state. Notes without quoted or located evidence return
+// nothing, because there is nothing to compare with. lines reads a source
+// as it is now, db holds the text of PDF pages.
+func UnsupportedNoteValues(ctx context.Context, db *sql.DB, lines func(rel string) []string, raw []byte, heading, passage string) []string {
+	if len(extract.Quantities(passage)) == 0 {
+		return nil
+	}
 	ev, _, _ := readCitedNote(raw)
-	return extract.UnsupportedValues(passage, citedSources(ev))
+	span := func(e schema.EvidenceV2) (text, above string) {
+		if isPDFPath(e.Path) {
+			if db.QueryRowContext(ctx, `SELECT body FROM extract_pages WHERE file_path = ? AND page_num = ?`, cleanSlash(e.Path), e.Page).Scan(&text) != nil {
+				return "", ""
+			}
+			return text, text
+		}
+		all := lines(cleanSlash(e.Path))
+		if e.LineStart < 1 || e.LineEnd < e.LineStart || e.LineEnd > len(all) {
+			return "", ""
+		}
+		return strings.Join(all[e.LineStart-1:e.LineEnd], "\n"), strings.Join(all[max(0, e.LineStart-81):e.LineEnd], "\n")
+	}
+	for i := range ev {
+		if strings.TrimSpace(ev[i].Excerpt) == "" {
+			if text, _ := span(ev[i]); len(text) <= maxSpanAsExcerpt {
+				ev[i].Excerpt = text
+			}
+		}
+	}
+	cited := citedSources(ev, func(e schema.EvidenceV2) string { _, above := span(e); return above })
+	return extract.UnsupportedValues("# "+heading+"\n"+passage, cited)
 }
 
-func citedSources(ev []schema.EvidenceV2) []extract.CitedSource {
+// maxSpanAsExcerpt is the size up to which the cited lines stand in for a
+// missing quote. A whole document states nearly every number somewhere.
+const maxSpanAsExcerpt = 4000
+
+// citedSources pairs each quote with a check of the title above it in the
+// source. sourceText can be nil.
+func citedSources(ev []schema.EvidenceV2, sourceText func(schema.EvidenceV2) string) []extract.CitedSource {
 	var out []extract.CitedSource
 	for _, e := range ev {
-		if strings.TrimSpace(e.Excerpt) != "" {
-			out = append(out, extract.CitedSource{Path: e.Path, Excerpt: e.Excerpt})
+		if strings.TrimSpace(e.Excerpt) == "" {
+			continue
 		}
+		c := extract.CitedSource{Path: e.Path, Excerpt: e.Excerpt}
+		if sourceText != nil {
+			c.BelowLimits = sync.OnceValue(func() bool { return absoluteMaximumOnly(sourceText(e), e.Excerpt) })
+		}
+		out = append(out, c)
 	}
 	return out
 }
 
 // noteWarnings checks what a note claims against its evidence. It does not
 // judge the wording, and it never blocks a write.
-func noteWarnings(body string, ev []schema.EvidenceV2, sourceText func(schema.EvidenceV2) string) []string {
-	var out []string
-	cited := citedSources(ev)
-	if len(cited) == 0 {
+func noteWarnings(title, body string, ev []schema.EvidenceV2, sourceText func(schema.EvidenceV2) string) []string {
+	if len(citedSources(ev, nil)) == 0 {
 		return nil
 	}
-	if v := extract.UnsupportedValues(body, cited); len(v) > 0 {
-		out = append(out, fmt.Sprintf("not stated with this unit in the cited excerpts: %s", strings.Join(v, ", ")))
+	text := "# " + title + "\n" + body
+	missing := extract.UnsupportedValues(text, citedSources(ev, nil))
+	limits := slices.DeleteFunc(extract.UnsupportedValues(text, citedSources(ev, sourceText)), func(v string) bool { return slices.Contains(missing, v) })
+	var out []string
+	if len(missing) > 0 {
+		out = append(out, "the cited excerpts do not state this for the same thing, unit, sign and limit: "+strings.Join(missing, ", "))
 	}
-	if !limitWordsRe().MatchString(body) {
-		for _, e := range ev {
-			if len(extract.Quantities(e.Excerpt)) > 0 && absoluteMaximumOnly(sourceText(e), e.Excerpt) {
-				out = append(out, fmt.Sprintf("%q is under Absolute Maximum Ratings in %s, but the note does not say so", trimExcerpt(e.Excerpt, 60), evidenceLocation(e)))
-			}
-		}
+	if len(limits) > 0 {
+		out = append(out, "these stand under Absolute Maximum Ratings in the source, but the line does not say so: "+strings.Join(limits, ", "))
 	}
 	return out
 }
@@ -256,16 +291,28 @@ func checkNoteEvidence(ctx context.Context, db *sql.DB, pol *checkPolicy) ([]Fin
 		if err != nil {
 			continue
 		}
-		ev, body, bodyLine := readCitedNote([]byte(strings.Join(lines, "\n") + "\n"))
+		raw := []byte(strings.Join(lines, "\n") + "\n")
+		ev, body, bodyLine := readCitedNote(raw)
+		meta, _, _ := splitNote(raw)
 		var current []schema.EvidenceV2
 		spans := map[schema.EvidenceV2]string{}
+		var older []string // sources that changed after they were cited
 		for _, e := range ev {
-			if strings.TrimSpace(e.Excerpt) == "" || pol.isExcludedEvidence(e.Path) || !pol.affectsChanged(note, e.Path) {
+			if pol.isExcludedEvidence(e.Path) || !pol.affectsChanged(note, e.Path) {
 				continue
 			}
 			span, above, ok := storedSpan(ctx, db, pol, docs, e)
 			if !ok {
-				continue // changed or missing sources are reported as stale elsewhere
+				if rel := cleanSlash(e.Path); strings.TrimSpace(e.SHA256) != "" && !slices.Contains(older, rel) && !pol.isFileSHAValid(rel, e.SHA256) {
+					older = append(older, rel)
+				}
+				continue
+			}
+			if strings.TrimSpace(e.Excerpt) == "" {
+				if len(span) > maxSpanAsExcerpt {
+					continue
+				}
+				e.Excerpt = span
 			}
 			merr := matchExcerpt(span, e.Excerpt)
 			if errors.Is(merr, errExcerptMissing) && sameLetters(span, e.Excerpt) {
@@ -287,7 +334,11 @@ func checkNoteEvidence(ctx context.Context, db *sql.DB, pol *checkPolicy) ([]Fin
 			spans[e] = above
 			current = append(current, e)
 		}
-		for _, w := range noteWarnings(body, current, func(e schema.EvidenceV2) string { return spans[e] }) {
+		if len(older) > 0 {
+			out = append(out, Finding{"evidence", "warning", note, "", "written from an older version of: " + strings.Join(older, ", ") + ". Compare the page with the source and update it",
+				EvidenceRef{note, bodyLine, bodyLine, ""}, EvidenceRef{older[0], 1, 1, ""}})
+		}
+		for _, w := range noteWarnings(meta.Title, body, current, func(e schema.EvidenceV2) string { return spans[e] }) {
 			out = append(out, Finding{"evidence", "warning", note, "", w, EvidenceRef{note, bodyLine, bodyLine, ""}, EvidenceRef{note, 1, 1, ""}})
 		}
 	}

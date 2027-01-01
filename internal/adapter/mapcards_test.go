@@ -115,11 +115,14 @@ func TestMapCardsNeverOverwriteEdits(t *testing.T) {
 
 func TestOldHubIsUpdatedOnlyWhenUntouched(t *testing.T) {
 	old := obsidianIndexMarker + "\n# Project Brain Map\n\nOpen this `.brain/` folder as an Obsidian vault and press **Ctrl+G** / **Cmd+G** to explore the live knowledge graph.\nRefresh this map anytime with `kn obsidian` (zero LLM calls; excluded from KeepNeuro hook retrieval).\n\n## Wiki Pages\n\n- [[wiki/a|A]]\n\n## Shared-Source Clusters\n\n- `docs/`: [[wiki/a|A]] · [[wiki/b|B]]\n\n"
-	if !isUntouchedOldHub([]byte(old)) || !isUntouchedOldHub([]byte(strings.ReplaceAll(old, "\n", "\r\n"))) {
+	hub := strings.Replace(old, "- [[wiki/a|A]]\n", "- [[wiki/a|A]]\n- [[wiki/b|B]]\n", 1) // a page was added since
+	hub = strings.Replace(hub, "[[wiki/b|B]]\n\n", "[[wiki/b|B]] · [[wiki/c|C]]\n\n", 1)
+	if !isUntouchedOldHub([]byte(old), hub) || !isUntouchedOldHub([]byte(strings.ReplaceAll(old, "\n", "\r\n")), hub) {
 		t.Error("the hub of kn 2.7 was not recognized")
 	}
-	for _, edit := range []string{old + "my note\n", strings.Replace(old, "- [[wiki/a|A]]\n", "- [[wiki/a|A]] important\n", 1), "# Mine\n"} {
-		if isUntouchedOldHub([]byte(edit)) {
+	for _, edit := range []string{old + "my note\n", strings.Replace(old, "- [[wiki/a|A]]\n", "- [[wiki/a|A]] important\n", 1), "# Mine\n",
+		strings.Replace(old, "- [[wiki/a|A]]\n", "- [[wiki/a|A]]\n- [[wiki/PersonalAddition]]\n", 1), strings.Replace(old, "[[wiki/a|A]]\n", "[[wiki/a|My name for A]]\n", 1)} {
+		if isUntouchedOldHub([]byte(edit), hub) {
 			t.Errorf("an edited hub would be replaced:\n%s", edit)
 		}
 	}

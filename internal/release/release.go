@@ -5,6 +5,8 @@ package release
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -149,10 +151,28 @@ func cleanEnv(env []string) []string {
 }
 
 // RemoveLeftovers deletes old programs that Windows kept, because they were
-// still running while they were replaced.
+// still running while they were replaced. The installer writes a receipt with
+// the checksum of such a file when the installation is complete. Without a
+// receipt that fits, a file belongs to someone else or may still be needed.
 func RemoveLeftovers(exe string) {
-	old, _ := filepath.Glob(filepath.Join(filepath.Dir(exe), "kn.old.*.bak"))
-	for _, f := range old {
-		_ = os.Remove(f)
+	receipts, _ := filepath.Glob(filepath.Join(filepath.Dir(exe), "kn.old.*.bak.replaced"))
+	for _, r := range receipts {
+		want, err := os.ReadFile(r)
+		if err != nil {
+			continue
+		}
+		old := strings.TrimSuffix(r, ".replaced")
+		raw, err := os.ReadFile(old)
+		if err == nil {
+			if sum := sha256.Sum256(raw); !strings.EqualFold(strings.TrimSpace(string(want)), hex.EncodeToString(sum[:])) {
+				continue
+			}
+			err = os.Remove(old)
+		} else if errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+		if err == nil {
+			_ = os.Remove(r)
+		}
 	}
 }

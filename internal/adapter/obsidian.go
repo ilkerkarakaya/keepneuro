@@ -286,9 +286,9 @@ func SetupObsidian(root string, opts ObsidianOpts) (ObsidianReport, error) {
 	if mapErr != nil {
 		return ObsidianReport{}, fmt.Errorf("inspect %s: %w", mapRel, mapErr)
 	}
-	if hub := sealMapFile(indexContent); mapExisted && !opts.Force && !isUntouchedMapFile(mapBytes) && !isUntouchedOldHub(mapBytes) {
+	if hub := sealMapFile(indexContent); mapExisted && !opts.Force && !isUntouchedMapFile(mapBytes) && !isUntouchedOldHub(mapBytes, indexContent) {
 		rep.Preserved = append(rep.Preserved, mapRel)
-		rep.Warnings = append(rep.Warnings, fmt.Sprintf("kept %s because someone edited it. Move your text to another note, then run kn obsidian --force", mapRel))
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("kept %s because it has text or links that kn did not write or can no longer explain. Move what you need to another note, then run kn obsidian --force", mapRel))
 	} else if !bytes.Equal(mapBytes, hub) {
 		plans = append(plans, obsidianWritePlan{rel: mapRel, body: hub, existed: mapExisted, preHash: mapHash})
 	}

@@ -135,7 +135,7 @@ func ProcessSessionEvents(projectRoot, stateDir string, events []schema.EventV2,
 	if maxAuto == 0 {
 		return ProcessResult{}, nil
 	}
-	unlock, err := workspace.AcquireLock(filepath.Join(stateDir, "memory-auto.lock"), 2*time.Second)
+	unlock, err := workspace.AcquireLock(filepath.Join(stateDir, "memory-auto.lock"), 10*time.Second)
 	if err != nil {
 		return ProcessResult{}, err
 	}
