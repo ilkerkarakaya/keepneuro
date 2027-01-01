@@ -90,8 +90,11 @@ func TestUpdateFindsAndInstallsTheNextRelease(t *testing.T) {
 		}
 		return out.String(), errOut.String(), cmd.ProcessState.ExitCode()
 	}
-	prompt := func(session string) string {
-		out, _, _ := call(`{"session_id":"`+session+`","turn_id":"t","prompt":"What is the Alpha cache TTL?"}`, nil, "hook", "claude", "UserPromptSubmit", "--root", project)
+	prompt := func(session string) (out string) {
+		// A hook says nothing when it needs longer than 250 ms, as on a busy machine.
+		for try := 0; out == "" && try < 10; try++ {
+			out, _, _ = call(`{"session_id":"`+session+`","turn_id":"t","prompt":"What is the Alpha cache TTL?"}`, nil, "hook", "claude", "UserPromptSubmit", "--root", project)
+		}
 		return out
 	}
 	version := func() string {

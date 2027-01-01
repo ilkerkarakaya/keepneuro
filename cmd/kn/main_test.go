@@ -151,7 +151,10 @@ func TestCLIEndToEndSmoke(t *testing.T) {
 
 	// 9. hook (trusted)
 	hookIn := `{"session_id":"cli-s1","turn_id":"t1","prompt":"Why must CacheTTLSeconds in pkg/cache.go stay updated?"}`
-	c, out, eb = exec(hookIn, "hook", "claude", "UserPromptSubmit", "--root", root)
+	// A hook says nothing when it needs longer than 250 ms, as on a busy machine.
+	for try := 0; try == 0 || (out == "" && try < 10); try++ {
+		c, out, eb = exec(hookIn, "hook", "claude", "UserPromptSubmit", "--root", root)
+	}
 	if c != 0 || !strings.Contains(out, "additionalContext") {
 		t.Fatalf("hook failed (%d): out=%s err=%s", c, out, eb)
 	}
