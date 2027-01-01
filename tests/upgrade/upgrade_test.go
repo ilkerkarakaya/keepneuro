@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	kn "github.com/ilkerkarakaya/keepneuro/internal/release"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
@@ -205,7 +206,7 @@ func (m *machine) command(program string, args ...string) *exec.Cmd {
 		cmd.Env = append(cmd.Env, kv)
 	}
 	cmd.Env = append(cmd.Env, "HOME="+m.home, "USERPROFILE="+m.home, "LOCALAPPDATA="+m.home, "XDG_STATE_HOME="+m.home,
-		"KEEPNEURO_STATE_DIR="+m.state, "PATH="+filepath.Dir(m.onPath)+string(os.PathListSeparator)+os.Getenv("PATH"))
+		"KEEPNEURO_STATE_DIR="+m.state, kn.OffEnv+"=1", "PATH="+filepath.Dir(m.onPath)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return cmd
 }
 

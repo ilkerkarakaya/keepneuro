@@ -7,7 +7,7 @@
    - [docs/INSTALL.md](docs/INSTALL.md) — Verified installers, checksum/OIDC verification, `.brain/config.yaml`, and environment overrides
    - [docs/ADAPTERS.md](docs/ADAPTERS.md) — Claude Code plugin/hooks, Codex CLI `/hooks`, Antigravity (`agy`), and IDE MCP configs
    - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Storage surfaces, verification rules, and `kn check`
-2. Run local diagnostics inside your repository (zero outbound network calls):
+2. Run local diagnostics inside your repository (nothing about your project is sent):
    ```sh
    kn version
    kn status

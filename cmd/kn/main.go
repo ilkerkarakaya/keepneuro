@@ -26,6 +26,7 @@ import (
 	"github.com/ilkerkarakaya/keepneuro/internal/extract"
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/memory"
+	"github.com/ilkerkarakaya/keepneuro/internal/release"
 	"github.com/ilkerkarakaya/keepneuro/internal/retrieval"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/security"
@@ -47,20 +48,90 @@ func main() {
 	args := os.Args[1:]
 	code := run(args, os.Stdin, os.Stdout, os.Stderr)
 	if code == 0 && offersUpdate(args) {
-		if n := adapter.CheckSetup(""); n > 0 {
-			offerUpdate(context.Background(), n, isTerminal(os.Stdin) && isTerminal(os.Stderr), os.Stdin, os.Stderr)
+		interactive := isTerminal(os.Stdin) && isTerminal(os.Stderr)
+		if checksRelease(args[0]) {
+			adapter.CheckRelease(2 * time.Second)
+		}
+		// A program that reads JSON finds the release in "kn status --json".
+		version, ask := "", false
+		if !slices.ContainsFunc(args, func(a string) bool { return strings.TrimLeft(a, "-") == "json" }) {
+			version, ask = adapter.KnownRelease()
+		}
+		if version != "" && (ask || interactive) {
+			code = offerRelease(context.Background(), version, ask && interactive, os.Stdin, os.Stderr)
+		} else if n := adapter.CheckSetup(""); n > 0 {
+			offerUpdate(context.Background(), n, interactive, os.Stdin, os.Stderr)
 		}
 	}
 	os.Exit(code)
 }
 
+// checksRelease names the commands that may ask GitHub for the newest version.
+// The others are used while working and only repeat the last answer.
+func checksRelease(command string) bool {
+	return slices.Contains([]string{"install", "init", "status", "doctor"}, command)
+}
+
+// offerRelease tells about a newer release. A person at a terminal is asked
+// once a day, assistants get a line that tells them to ask.
+func offerRelease(ctx context.Context, version string, ask bool, stdin io.Reader, out io.Writer) int {
+	fmt.Fprintf(out, "\nkn %s is available, this computer has %s.\n", version, appVersion())
+	if c := packageManager(); c != "" {
+		fmt.Fprintf(out, "Run '%s' to install it. Assistants: ask the user first.\n", c)
+		return 0
+	}
+	if !ask {
+		fmt.Fprintf(out, "Run 'kn update' to install it. Assistants: ask the user first, then run '%s'.\n", adapter.UpgradeCommand())
+		return 0
+	}
+	if !confirm(stdin, out, "Install it now? Notes, settings and usage data are kept.") {
+		fmt.Fprintln(out, "Nothing changed. Run 'kn update' when you are ready.")
+		return 0
+	}
+	return installRelease(ctx, version, "", out, out)
+}
+
+// installRelease replaces this program. The installer then runs "update" of
+// the new program for the assistants and projects.
+func installRelease(ctx context.Context, version, dir string, stdout, stderr io.Writer) int {
+	exe, err := release.Program()
+	if err == nil {
+		err = release.Install(ctx, version, exe, dir, stdout)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "update: kn %s was not installed: %v\n", version, err)
+		fmt.Fprintln(stderr, "You can also run the installer yourself: https://github.com/ilkerkarakaya/keepneuro#1-install")
+		return 1
+	}
+	return 0
+}
+
+// packageManager returns the upgrade command of Homebrew or Scoop, if one of
+// them installed this program. Only they may replace it.
+func packageManager() string {
+	exe, err := release.Program()
+	if err != nil {
+		return ""
+	}
+	return release.PackageManagerCommand(exe)
+}
+
+func confirm(stdin io.Reader, out io.Writer, question string) bool {
+	fmt.Fprint(out, question+" [Y/n] ")
+	line, err := bufio.NewReader(stdin).ReadString('\n')
+	ans := strings.ToLower(strings.TrimSpace(line))
+	return err == nil && (ans == "" || ans == "y" || ans == "yes")
+}
+
 // offersUpdate limits the offer to the commands people and assistants run by
 // hand. Hooks, the MCP server and background syncs never ask.
 func offersUpdate(args []string) bool {
-	if len(args) == 0 || slices.ContainsFunc(args, func(a string) bool { return strings.TrimLeft(a, "-") == "bg" || a == "--help" || a == "-h" }) {
+	if len(args) == 0 || slices.ContainsFunc(args, func(a string) bool {
+		return slices.Contains([]string{"bg", "uninstall"}, strings.TrimLeft(a, "-")) || a == "--help" || a == "-h"
+	}) {
 		return false
 	}
-	return slices.Contains([]string{"init", "recall", "remember", "check", "sync", "status", "ignore", "ingest", "benchmark"}, args[0])
+	return slices.Contains([]string{"init", "install", "recall", "remember", "check", "sync", "status", "doctor", "ignore", "ingest", "map", "benchmark"}, args[0])
 }
 
 func isTerminal(f *os.File) bool {
@@ -76,14 +147,11 @@ func offerUpdate(ctx context.Context, problems int, interactive bool, stdin io.R
 		fmt.Fprintln(out, "Run 'kn update' to update them. Assistants: ask the user first. Notes, settings and usage data are kept.")
 		return
 	}
-	fmt.Fprint(out, "Update them now? Notes, settings and usage data are kept. [Y/n] ")
-	line, err := bufio.NewReader(stdin).ReadString('\n')
-	switch ans := strings.ToLower(strings.TrimSpace(line)); {
-	case err == nil && (ans == "" || ans == "y" || ans == "yes"):
-		runUpdate(ctx, "", false, out, out)
-	default:
+	if !confirm(stdin, out, "Update them now? Notes, settings and usage data are kept.") {
 		fmt.Fprintln(out, "Nothing changed. Run 'kn update' when you are ready.")
+		return
 	}
+	updateSettings(ctx, "", false, out, out)
 }
 
 func printUsage(w io.Writer) {
@@ -95,7 +163,7 @@ Usage:
 Core commands:
   init        Initialize .brain/ scaffold, auto-detected harness hooks, and index
   install     Register global hooks and /kn assistant skills (Claude, Codex, Antigravity, Cursor, ...)
-  update      After installing a newer kn: update hooks, skills and all projects to it
+  update      Install the newest kn and move hooks, skills and all projects to it
   recall      Search verified project evidence and memory with line citations
   remember    Save a decision, solved-bug, or rule (supports --supersedes)
   check       Run deterministic 5-rule consistency checks (zero LLM calls)
@@ -269,15 +337,19 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "update":
 		fs := newFS(sub, stderr)
 		root := fs.String("root", ".", "also update this project if it is not registered yet")
-		asJSON := fs.Bool("json", false, "emit machine-readable JSON")
-		if !parseArgs(fs, rest, "json") {
+		yes := fs.Bool("yes", false, "install a newer release without asking")
+		asJSON := fs.Bool("json", false, "emit machine-readable JSON (updates settings only)")
+		if !parseArgs(fs, rest, "yes", "json") {
 			return 2
 		}
-		if fs.NArg() > 0 {
-			fmt.Fprintln(stderr, "usage: kn update [--root DIR] [--json]")
+		if fs.NArg() > 0 || (*yes && *asJSON) {
+			fmt.Fprintln(stderr, "usage: kn update [--yes] [--root DIR] | kn update --json [--root DIR]")
 			return 2
 		}
-		return runUpdate(ctx, *root, *asJSON, stdout, stderr)
+		if *asJSON {
+			return updateSettings(ctx, *root, true, stdout, stderr)
+		}
+		return runUpdate(ctx, *root, *yes, stdin, stdout, stderr)
 	case "init":
 		fs := newFS(sub, stderr)
 		root := fs.String("root", ".", "project root directory")
@@ -438,6 +510,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		})
 		if *bg {
 			adapter.CheckSetup(*root)
+			adapter.CheckRelease(10 * time.Second)
+			if exe, err := release.Program(); err == nil {
+				release.RemoveLeftovers(exe)
+			}
 			return 0
 		}
 		if err != nil {
@@ -715,7 +791,33 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
-func runUpdate(ctx context.Context, root string, asJSON bool, stdout, stderr io.Writer) int {
+// runUpdate installs a newer release if the user wants it. Without one it
+// moves the assistants and projects to this version.
+func runUpdate(ctx context.Context, root string, yes bool, stdin io.Reader, stdout, stderr io.Writer) int {
+	if off := release.Off(); off != "" {
+		fmt.Fprintf(stdout, "Did not look for a newer version: %s.\n", off)
+		return updateSettings(ctx, root, false, stdout, stderr)
+	}
+	version, err := adapter.FindRelease(15 * time.Second)
+	switch {
+	case err != nil:
+		fmt.Fprintf(stderr, "update: could not look for a newer version: %v\n", err)
+	case version == "":
+		fmt.Fprintf(stdout, "kn %s is the newest version.\n", appVersion())
+	default:
+		fmt.Fprintf(stdout, "kn %s is available, this computer has %s.\n", version, appVersion())
+		in, inOK := stdin.(*os.File)
+		out, outOK := stdout.(*os.File)
+		interactive := inOK && outOK && isTerminal(in) && isTerminal(out)
+		if packageManager() == "" && (yes || interactive && confirm(stdin, stdout, "Install it now? Notes, settings and usage data are kept.")) {
+			return installRelease(ctx, version, root, stdout, stderr)
+		}
+		fmt.Fprintf(stdout, "To install it, run '%s'. Assistants: ask the user first.\n", adapter.UpgradeCommand())
+	}
+	return updateSettings(ctx, root, false, stdout, stderr)
+}
+
+func updateSettings(ctx context.Context, root string, asJSON bool, stdout, stderr io.Writer) int {
 	rep, err := adapter.Update(ctx, root)
 	if err != nil {
 		return fail(stderr, "update", err)
@@ -857,6 +959,7 @@ func runStatus(ctx context.Context, rest []string, stdout, stderr io.Writer, inc
 			rep.Issues, rep.Healthy = append(rep.Issues, problems...), false
 		}
 	}
+	rep.NewerRelease = adapter.CheckRelease(2 * time.Second)
 	sanitizeStatusField := func(s string) string {
 		if s == "" {
 			return ""

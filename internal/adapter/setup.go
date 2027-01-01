@@ -561,6 +561,8 @@ type setupState struct {
 	Command    string `json:"command,omitempty"`
 	Reminders  int    `json:"reminders,omitempty"`
 	RemindedOn string `json:"reminded_on,omitempty"`
+
+	releaseState
 }
 
 func setupStatePath() string {
@@ -617,7 +619,7 @@ func countRepairable(problems []string) int {
 
 func recordSetup(st setupState, problems []string) int {
 	if st.Version != schema.AppVersion {
-		st = setupState{Version: schema.AppVersion}
+		st = setupState{Version: schema.AppVersion, releaseState: st.releaseState}
 	}
 	st.Problems = countRepairable(problems)
 	st.Command = "kn update"
@@ -643,7 +645,10 @@ func setupReminder(h hookCtx) string {
 	} else if c > 0 {
 		return ""
 	}
-	if st.Problems == 0 || st.Reminders >= maxSetupReminders {
+	if st.Problems == 0 {
+		return releaseReminder(st)
+	}
+	if st.Reminders >= maxSetupReminders {
 		return ""
 	}
 	// UTC, because reading the local time zone takes 40 ms on Windows.

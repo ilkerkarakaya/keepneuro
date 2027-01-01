@@ -20,6 +20,9 @@ var AppVersion = func() string {
 	return strings.TrimSuffix(v, ";")
 }()
 
+// IsRelease reports whether this is an official release build.
+func IsRelease() bool { return strings.HasPrefix(versionStamp, stampPrefixes[0]) }
+
 const (
 	modulePath       = "github.com/ilkerkarakaya/keepneuro"
 	maxProgramBytes  = 256 << 20

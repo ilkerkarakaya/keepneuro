@@ -177,6 +177,10 @@ func (g *hookGate) startBgSync(projectRoot string) {
 	}
 	started := make(chan struct{})
 	g.mu.Lock()
+	if g.timedOut { // the hook is over, nothing may start after it
+		g.mu.Unlock()
+		return
+	}
 	g.bgStart = started
 	g.mu.Unlock()
 	go func() {

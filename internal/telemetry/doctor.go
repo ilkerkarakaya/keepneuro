@@ -31,6 +31,7 @@ type DoctorReport struct {
 	UnreadableRecords  int               `json:"unreadable_records"`
 	EvidenceIncomplete bool              `json:"evidence_incomplete"`
 	Version            string            `json:"version,omitempty"`
+	NewerRelease       string            `json:"newer_release,omitempty"`
 	Binary             string            `json:"binary,omitempty"`
 	ProjectRoot        string            `json:"project_root"`
 	ProjectID          string            `json:"project_id"`

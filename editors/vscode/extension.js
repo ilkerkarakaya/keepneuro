@@ -13,6 +13,7 @@ const MOST_PATHS = 50; // more changed files than this are handled by one full p
 
 let kn = '';
 let version = '';
+let newer = ''; // a newer release of kn, if kn knows one
 let status; // the status bar entry
 let mcpChanged; // tells VS Code to ask for the MCP servers again
 const ready = new Map(); // folder path -> true when the project is set up on this computer
@@ -35,6 +36,7 @@ async function activate(context) {
   on(vscode.workspace.onDidRenameFiles((e) => changed(e.files.flatMap((f) => [f.oldUri, f.newUri]), false)));
   on(vscode.workspace.onDidChangeWorkspaceFolders(refresh));
   on(vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('keepneuro') && refresh()));
+  on(vscode.tasks.onDidEndTask((e) => e.execution.task.source === 'KeepNeuro' && refresh()));
   on({ dispose: () => pending.forEach((p) => clearTimeout(p.timer)) });
   if (vscode.lm && vscode.lm.registerMcpServerDefinitionProvider) {
     on(vscode.lm.registerMcpServerDefinitionProvider('keepneuro', {
@@ -44,7 +46,19 @@ async function activate(context) {
   }
   await refresh();
   for (const f of folders()) if (ready.get(f.uri.fsPath)) sync(f.uri.fsPath, []);
-  return { mcpServers };
+  offerRelease(context.globalState);
+  return { mcpServers, offerRelease: (known) => ((newer = known), offerRelease(context.globalState)) };
+}
+
+// offerRelease tells once about each newer release of kn.
+async function offerRelease(memory) {
+  if (!newer || memory.get('offered') === newer) return;
+  await memory.update('offered', newer);
+  const yes = 'Update';
+  if ((await vscode.window.showInformationMessage(`kn ${newer} is available, this computer has ${version}.`, yes)) !== yes) return;
+  // A task keeps its terminal open, so the result stays readable.
+  const run = new vscode.ProcessExecution(kn, ['update', '--yes']);
+  await vscode.tasks.executeTask(new vscode.Task({ type: 'process' }, vscode.TaskScope.Workspace, 'Update kn', 'KeepNeuro', run));
 }
 
 const folders = () => (vscode.workspace.workspaceFolders || []).filter((f) => f.uri.scheme === 'file');
@@ -54,7 +68,7 @@ const folders = () => (vscode.workspace.workspaceFolders || []).filter((f) => f.
 // set it up here.
 async function refresh() {
   kn = findKn(vscode.workspace.getConfiguration('keepneuro').get('path'));
-  version = '';
+  version = newer = '';
   const state = new Map();
   if (kn) {
     const [v] = await Promise.all([
@@ -63,6 +77,7 @@ async function refresh() {
         const root = f.uri.fsPath;
         if (!fs.existsSync(path.join(root, '.brain'))) return;
         const s = await json(['status', '--json', '--root', root], root);
+        newer = (s.value && s.value.newer_release) || newer;
         state.set(root, Boolean(s.value && s.value.trusted && s.value.index_present));
       }),
     ]);

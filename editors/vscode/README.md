@@ -2,7 +2,7 @@
 
 Search your project's documents, notes and code, and open the answer at the right line. Copilot gets the same search as a tool.
 
-The extension runs the [`kn`](https://github.com/ilkerkarakaya/keepneuro) program on your computer. The extension makes no network calls and collects no usage data. When Copilot uses the search tool, the passages it finds become part of your Copilot chat.
+The extension runs the [`kn`](https://github.com/ilkerkarakaya/keepneuro) program on your computer. The extension makes no network calls and collects no usage data. `kn` asks GitHub at most once a day whether a newer version exists, and the extension then offers the update. When Copilot uses the search tool, the passages it finds become part of your Copilot chat.
 
 ## Start
 

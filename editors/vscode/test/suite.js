@@ -9,7 +9,11 @@ const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
 const seen = { info: [], error: [], pick: [], title: [] };
 let answer = {}; // what the person would type or choose next
 
-vscode.window.showInformationMessage = async (text) => void seen.info.push(text);
+vscode.window.showInformationMessage = async (text, ...buttons) => {
+  seen.info.push(text);
+  return buttons.find((b) => b === answer.button);
+};
+vscode.tasks.executeTask = async (task) => void (seen.task = task);
 vscode.window.showErrorMessage = async (text) => void seen.error.push(text);
 vscode.window.showWarningMessage = async (text) => void seen.info.push(text);
 vscode.window.showInputBox = async () => answer.input;
@@ -111,6 +115,18 @@ const tests = {
     assert.ok(await vscode.workspace.applyEdit(edit));
     await until('renamed folder', async () => (await find('gasket hardness')).some((i) => i.row.file === 'papers/test.md'));
     assert.ok(!seen.pick.some((i) => i.row.file.startsWith('docs/')));
+  },
+  async 'a new release is offered once'() {
+    const messages = seen.info.length;
+    answer = { button: 'Update' };
+    await api.offerRelease('99.1.0');
+    assert.match(last(seen.info), /^kn 99\.1\.0 is available/);
+    assert.deepEqual(seen.task.execution.args, ['update', '--yes']);
+    answer = {};
+    await api.offerRelease('99.1.0');
+    assert.equal(seen.info.length, messages + 1);
+    await api.offerRelease('99.2.0');
+    assert.equal(seen.info.length, messages + 2);
   },
   async 'the MCP server answers'() {
     const [server] = api.mcpServers();

@@ -1,7 +1,7 @@
 {
   "name": "keepneuro",
   "version": "2.8.0",
-  "description": "Local, SHA-256-verified project memory and deterministic consistency checking for Claude Code — single pure-Go static binary with no startup memory dump and zero outbound network calls.",
+  "description": "Local, SHA-256-verified project memory and deterministic consistency checking for Claude Code — single pure-Go static binary with no startup memory dump. Your project data never leaves the computer through it.",
   "author": {
     "name": "ilkerkarakaya",
     "url": "https://github.com/ilkerkarakaya"

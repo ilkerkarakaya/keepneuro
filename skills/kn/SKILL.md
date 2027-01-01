@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # KeepNeuro (`/kn`)
 
-Route the user's `/kn` (or `$kn`) invocation to the matching local `kn` CLI workflow. KeepNeuro makes zero outbound calls; never paste secrets into memory records.
+Route the user's `/kn` (or `$kn`) invocation to the matching local `kn` CLI workflow. KeepNeuro sends no project data anywhere; never paste secrets into memory records.
 
 ## Subcommands
 
@@ -49,14 +49,13 @@ Parse the first token after `/kn`:
 
 ## Verified Upgrade Workflow (`/kn update`)
 
-KeepNeuro's `kn` binary makes zero outbound network calls; upgrades run via your package manager or the official checksum-verified installer:
+1. **Look.** Run `kn update`. It looks for a newer release on GitHub and moves global hooks, `/kn` skills, and the hooks and MCP entries of every registered project to the installed version. It keeps notes, settings, usage data and hand edits.
+2. **Install.** If it reports a newer version, ask the user a yes/no question. On yes, run the command it prints: `kn update --yes`, or the command of Homebrew or Scoop followed by `kn update`. `kn update --yes` checks the SHA-256 and the version before it replaces the program, and keeps the old one if anything fails.
+3. **Report.** Report each `attention:` line with its command. If it mentions Codex, tell the user to approve the hooks once via `/hooks`.
+4. **Verify.** Run `kn version`, `kn install --status` and `kn status`. No `problem:` line and `healthy=true` mean that nothing uses an older version.
 
-1. **Inspect current installation:** Run `kn version` and `kn install --status`.
-2. **Upgrade the global binary:**
-   - **Homebrew (macOS/Linux):** If `kn` is managed by Homebrew, run `brew upgrade keepneuro`.
-   - **Scoop (Windows):** If `kn` is managed by Scoop, run `scoop update keepneuro`.
-   - **Official installer (default):** Download `scripts/install.ps1` (Windows) or `scripts/install.sh` (macOS/Linux) from `https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/main/scripts/` into a fresh temp directory, run it (enforces `SHA256SUMS.txt` and atomic rollback; also verify the release archive with `gh attestation verify` when `gh` is available), and remove the temp directory.
-3. **Move everything to the new binary:** Run `kn update`. It updates global hooks, `/kn` skills, and the hooks and MCP entries of every registered project. It keeps notes, settings, usage data and hand edits. Report each `attention:` line with its command. If it mentions Codex, tell the user to approve the hooks once via `/hooks`.
-4. **Verify:** Run `kn version`, `kn install --status` and `kn status`. No `problem:` line and `healthy=true` mean that nothing uses an older version.
+If `kn version` is 2.7.0 or older, `kn` cannot upgrade itself. Then use the official installer once: `scripts/install.ps1` (Windows) or `scripts/install.sh` (macOS/Linux) from `https://raw.githubusercontent.com/ilkerkarakaya/keepneuro/main/scripts/`.
 
-If a KeepNeuro setup notice says that settings still use an older version, ask the user a yes/no question first. On yes, run step 3 and 4. On no, give the user the command and do not ask again in this session. If a sandbox blocks `kn update`, ask the user to approve it or to run it in a terminal. Never edit the hook files by hand.
+If a KeepNeuro update notice names a new version, ask the user a yes/no question first. On yes, run the command in the notice and step 3 and 4. On no, give the user the command and do not ask again in this session.
+
+If a KeepNeuro setup notice says that settings still use an older version, ask the user a yes/no question first. On yes, run `kn update` and step 4. On no, give the user the command and do not ask again in this session. If a sandbox blocks `kn update`, ask the user to approve it or to run it in a terminal. Never edit the hook files by hand.

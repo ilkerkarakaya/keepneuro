@@ -50,9 +50,11 @@ Invoke-WebRequest -Uri https://raw.githubusercontent.com/ilkerkarakaya/keepneuro
   scoop install keepneuro
   ```
 
-Upgrade with `brew upgrade keepneuro` or `scoop update keepneuro`, then run `kn update`. The installer scripts and Scoop run it for you.
+Upgrade with `kn update`. It looks for a newer release, asks you, checks the download like the installer does and replaces the program. If something fails, the old program stays. In scripts use `kn update --yes`. A `kn` from Homebrew or Scoop is left to them: run `brew upgrade keepneuro` or `scoop update keepneuro`, then `kn update`. Version 2.7.0 and older cannot upgrade themselves, so run the installer once.
 
-`kn update` does not download anything. It moves everything on the machine that still depends on an older version to the installed one: global hooks, `/kn` skills, and the hooks and MCP entries of every registered project. It keeps notes, settings, usage data and entries that you edited by hand, and it adds no new integration. Run by hand or from an assistant, other `kn` commands offer it when it is needed. The prompt hook asks through your assistant at most once a day and three times per release (about 90 tokens each). Codex may ask you to approve the command, because its sandbox protects `.codex/` and `.agents/`.
+You do not have to look yourself. Your assistant or the terminal asks you about a new release, at most once a day and three times per release, and VS Code asks once. In a terminal a short line stays until you update. `KEEPNEURO_NO_UPDATE_CHECK=1` turns this off.
+
+After that, or when you already have the newest version, `kn update` moves everything on the machine that still depends on an older version to the installed one: global hooks, `/kn` skills, and the hooks and MCP entries of every registered project. It keeps notes, settings, usage data and entries that you edited by hand, and it adds no new integration. Run by hand or from an assistant, other `kn` commands offer it when it is needed. The prompt hook asks through your assistant at most once a day and three times per release (about 90 tokens each). Codex may ask you to approve the command, because its sandbox protects `.codex/` and `.agents/`.
 
 Two things need no command at all. When project hooks are missing, or start a deleted or older `kn`, working global hooks take over that project. When a newer `kn` first syncs a project, it reads every file again, so improved extractors reach old projects.
 
@@ -212,6 +214,7 @@ Exactly **5** `KEEPNEURO_*` environment variables override `.brain/config.yaml`:
 | Variable | Values | Effect |
 | :--- | :--- | :--- |
 | `KEEPNEURO_OFF` | `1`, `true`, `yes` / `0`, `false`, `no` | Master kill switch; hooks emit 0 bytes silently and MCP tool calls return a clean disabled error while keeping the stdio server alive |
+| `KEEPNEURO_NO_UPDATE_CHECK` | `1` / `0` | Never ask GitHub for a newer version, also not with `kn update` |
 | `KEEPNEURO_STATE_DIR` | Path outside project root | Base dir for out-of-repo `<base>/projects/<project_id>/` state |
 | `KEEPNEURO_TOKEN_BUDGET` | `TURN` or `TURN:SESSION` (e.g. `240:800`) | Overrides `token_budget_turn` (and optionally `token_budget_session`) |
 | `KEEPNEURO_AUTONOMY` | `auto`, `manual`, `off` | Controls Layer 1 autonomous memory persistence |

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/release"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
 )
@@ -97,7 +98,7 @@ func isolatedEnv() []string {
 	// With an empty profile, PowerShell would write this cache to the current folder.
 	cache := filepath.Join(installerHome, "ModuleAnalysisCache")
 	return append(os.Environ(), "HOME="+installerHome, "USERPROFILE="+installerHome, "LOCALAPPDATA="+installerHome,
-		"XDG_STATE_HOME="+installerHome, "CODEX_HOME=", "KEEPNEURO_STATE_DIR=", "PSModuleAnalysisCachePath="+cache)
+		"XDG_STATE_HOME="+installerHome, "CODEX_HOME=", "KEEPNEURO_STATE_DIR=", "PSModuleAnalysisCachePath="+cache, release.OffEnv+"=1")
 }
 
 func runInstaller(t *testing.T, repoRoot, baseURL, version, installDir, expectedSHA string) (string, error) {

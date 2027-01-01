@@ -28,6 +28,7 @@ param(
 
     Set-StrictMode -Version Latest
     $ErrorActionPreference = "Stop"
+    $ProgressPreference = "SilentlyContinue" # the progress bar makes downloads in PowerShell 5.1 many times slower
     $origSecProto = [Net.ServicePointManager]::SecurityProtocol
     try {
         [Net.ServicePointManager]::SecurityProtocol = $origSecProto -bor [Net.SecurityProtocolType]::Tls12

@@ -5,7 +5,7 @@
 ## Invariants Checklist
 
 - [ ] Static pure-Go build stays green (`CGO_ENABLED=0`) with zero new runtime dependencies.
-- [ ] Zero outbound network calls and zero raw prompts/secrets in telemetry or logs.
+- [ ] No network use outside `internal/release` and zero raw prompts/secrets in telemetry or logs.
 - [ ] Fail-closed privacy/freshness/ignore/symlink invariants preserved.
 - [ ] Documentation (`README.md`, `docs/`, `CHANGELOG.md`) updated if defaults, flags, or contracts changed.
 - [ ] No personal paths, local benchmark dumps, or real credentials included.

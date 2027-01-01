@@ -19,6 +19,7 @@ KeepNeuro (`kn`) is a single static Go binary (`CGO_ENABLED=0`) providing verifi
 - `internal/extract/` — polyglot code, Markdown, YAML/JSON/TOML, DOCX, and pure-Go PDF extractors
 - `internal/index/` — SQLite FTS5 (BM25F contentless index), B-tree anchors, incremental & parallel chunked sync
 - `internal/memory/` — `.brain/memory/` Markdown record writer, supersede, crash-safe autonomous journal
+- `internal/release/` — finds and installs newer releases; the only package with network access
 - `internal/retrieval/` — strict abstention, read-time SHA-256 freshness + active ignore verification, line-numbered fair-share packing
 - `internal/schema/` — single version constant (`AppVersion`), config defaults (`320` turn / `900` session), wire types
 - `internal/security/` — path traversal / symlink guards (`SafeJoin`), secret & prompt-injection sanitizer
@@ -32,5 +33,6 @@ KeepNeuro (`kn`) is a single static Go binary (`CGO_ENABLED=0`) providing verifi
 ## Invariants
 
 - Keep `CGO_ENABLED=0` static builds green on Linux, macOS, and Windows.
-- Never make outbound network calls or store raw prompts/snippets in telemetry DBs.
+- Only `internal/release` may use the network: it asks GitHub for the newest version number at most once a day (never from a hook, off with `KEEPNEURO_NO_UPDATE_CHECK=1`) and installs a release after the user says yes. `scripts/network_test.go` guards this. Requests carry no data about the user or project.
+- Never store raw prompts/snippets in telemetry DBs.
 - Run `CGO_ENABLED=0 go vet ./...`, `CGO_ENABLED=0 go test -count=1 ./cmd/... ./internal/... ./scripts/...`, `CGO_ENABLED=0 go test -count=1 ./tests/upgrade/...` (needs the release tags), and `CGO_ENABLED=0 go test -count=1 -p 1 -v ./tests/tier1/...` before finalizing any change.

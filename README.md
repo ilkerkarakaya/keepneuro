@@ -23,7 +23,7 @@ KeepNeuro gives your coding assistant a memory that lives in your repository. It
 - **Reads what your project is made of.** Source code, Markdown, configuration files, Word files and PDFs. Tables in a PDF datasheet are found row by row.
 - **Decisions that last.** Save why something was decided, how a bug was solved, or a project rule. The next session finds it.
 - **Quiet by default.** Weak matches are skipped, so most unrelated prompts are left alone.
-- **One local program.** No Python, Node.js, Docker, API key or background service. `kn` makes no network calls.
+- **One local program.** No Python, Node.js, Docker, API key or background service. It works without a connection.
 
 Your notes are plain Markdown in one `.brain/` folder. They work across assistants, open in Obsidian and can be committed with your code.
 
@@ -368,7 +368,7 @@ KeepNeuro 2.7.0 was improved after an earlier run on these questions, the other 
 
 ## Privacy and limits
 
-**What stays local.** `kn` makes no network calls and has no telemetry service. It respects `.gitignore` and skips `.env` files and known secret formats. Usage counters stay on your machine and contain no prompts or file contents. Your assistant still sends its context, including the extracts it receives, to its own provider.
+**What stays local.** Your files, questions and usage counters never leave your computer through `kn`, and there is no telemetry service. `kn` uses the network for one thing: at most once a day it asks GitHub for the number of the newest version, and it downloads that version when you say yes. The request says nothing about you or your project. Set `KEEPNEURO_NO_UPDATE_CHECK=1` to turn it off. It respects `.gitignore` and skips `.env` files and known secret formats. Usage counters stay on your machine and contain no prompts or file contents. Your assistant still sends its context, including the extracts it receives, to its own provider.
 
 **What to expect:**
 
@@ -387,15 +387,13 @@ See the [security policy](SECURITY.md) for the threat model and for reporting a 
 <details>
 <summary><b>How do I upgrade?</b></summary>
 
-Run `brew upgrade keepneuro`, `scoop update keepneuro` or the installer again. The installer and Scoop then update your assistants and projects by themselves.
-
-If something still uses an older version, your assistant asks you once whether to update it. Answer yes, or run this yourself:
-
 ```sh
 kn update
 ```
 
-It updates hooks, skills and every project on your computer. Your notes, settings and usage data are kept. Codex asks you to approve changed hooks once with `/hooks`.
+It looks for a newer version, asks you, checks the download and installs it. Then it updates hooks, skills and every project on your computer. With Homebrew or Scoop, `kn update` shows their command instead, for example `brew upgrade keepneuro`.
+
+You do not have to look for new versions. Your assistant or the terminal asks you when there is one, at most once a day. Version 2.7.0 and older cannot do this yet, so run the [installer](#1-install) once to get there. Your notes, settings and usage data are kept. Codex asks you to approve changed hooks once with `/hooks`.
 
 Coming from 2.6? Read the [2.7.0 upgrade note](CHANGELOG.md#270---2026-12-30).
 </details>
