@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -18,34 +19,75 @@ const (
 	sharedWindow   = 3 // lines that must agree before text counts as shared
 	minWindowBytes = 60
 	maxLineGap     = 3
+	maxSameTitle   = 3
+	runningLines   = 4  // at the top and the bottom of a page
 	shortSHA       = 16 // hash digits in a package, enough to detect a change
 )
 
 // streamLine is one line of a source with its place in the original.
 type streamLine struct {
-	text string
-	no   int    // line number, or the line within a page
-	page string // "p4", or "" for numbered lines
-	in   string // heading path, or a line range for text without line numbers
-	low  string // text in lower case, to find names in it
-	key  bool   // below a title such as "Absolute Maximum Ratings"
+	text    string
+	no      int    // line number, or the line within a page
+	page    string // "p4", or "" for numbered lines
+	in      string // heading path, or a line range for text without line numbers
+	low     string // text in lower case, to find names in it
+	key     bool   // below a title such as "Absolute Maximum Ratings"
+	title   bool   // is such a title
+	top     bool   // below a title of absolute limits or operating conditions
+	running bool   // a page header or footer
 }
 
 // stream turns the passages of a source into one sequence of lines.
 func (s IngestSource) stream() []streamLine {
 	out := s.streamText()
-	key := false
+	markRunning(out)
+	// A title at the top of every page names a chapter, not one table.
+	titles := map[string]int{}
 	for i := range out {
 		l := &out[i]
-		l.low = foldLine(l.text)
-		if len(l.text) < 90 && keySectionRe().MatchString(l.low) {
-			key = true
-		} else if key && (strings.HasPrefix(l.text, "#") || l.page != "" && pdfTitleRe().MatchString(l.text)) {
-			key = false
+		if l.low = foldLine(l.text); len(l.text) < 90 && keySectionRe().MatchString(l.low) && !contentsRe().MatchString(l.text) {
+			titles[l.low]++
 		}
-		l.key = key
+	}
+	key, top := false, false
+	for i := range out {
+		l := &out[i]
+		if n := titles[l.low]; n > 0 && n <= maxSameTitle {
+			key, l.title = true, true
+			top = topSectionRe().MatchString(l.low)
+		} else if key && (strings.HasPrefix(l.text, "#") || l.page != "" && pdfTitleRe().MatchString(l.text)) {
+			key, top = false, false
+		}
+		l.key, l.top = key, top
 	}
 	return out
+}
+
+// markRunning finds page headers and footers. They repeat on many pages, often
+// with another page number.
+func markRunning(lines []streamLine) {
+	seen := map[string][]int{}
+	for i, l := range lines {
+		first := i < runningLines || lines[i-runningLines].page != l.page
+		last := i+runningLines >= len(lines) || lines[i+runningLines].page != l.page
+		if strings.HasPrefix(l.page, "p") && (first || last) && len(l.text) < 120 {
+			k := strings.Map(func(r rune) rune {
+				if unicode.IsDigit(r) {
+					return '0'
+				}
+				return r
+			}, l.text)
+			k = strings.ReplaceAll(strings.ReplaceAll(k, "00", "0"), "00", "0")
+			seen[k] = append(seen[k], i)
+		}
+	}
+	for _, at := range seen {
+		if len(at) > maxSameTitle {
+			for _, i := range at {
+				lines[i].running = true
+			}
+		}
+	}
 }
 
 func (s IngestSource) streamText() []streamLine {

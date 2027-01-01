@@ -7,17 +7,25 @@ import (
 	"unicode/utf8"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/consistency"
+	"github.com/ilkerkarakaya/keepneuro/internal/lazy"
 )
 
 // The digest adds the values and limits of the sources to the map. All lines
 // are quotes with their place. No model is involved.
 
 const (
-	partDigestTokens     = 1500
-	documentDigestTokens = 700
+	// Nobody pays for these: the pages are for people and are never sent.
+	partDigestTokens     = 3000
+	documentDigestTokens = 2500
 	explainDigestTokens  = 750
-	maxQuoteBytes        = 220
+	explainQuoteBytes    = 220
+	cardQuoteBytes       = 500
 )
+
+var listMarkRe = lazy.Regexp(`^\s*(?:(?:[-*+>]|#{1,6})\s+)*`)
+
+// The frames of drawn tables and diagrams.
+var drawnRe = lazy.Regexp(`[\s…]*[│┃┤├┬┴┼─━═║╔╗╚╝┌┐└┘╠╣╦╩╬]+[\s…│┃┤├┬┴┼─━═║╔╗╚╝┌┐└┘╠╣╦╩╬]*`)
 
 func (g *Graph) terms(id string) []string {
 	terms := []string{g.Nodes[id].Title}
@@ -75,20 +83,22 @@ func (g *Graph) OutdatedNotes() []string {
 
 // quoteLine writes a source line so that Markdown does not change it. The
 // cells of a table row are separated by semicolons.
-func quoteLine(s string) string {
+func quoteLine(s string, limit int) string {
 	if strings.Count(s, "|") >= 2 {
 		cells := strings.Split(strings.Trim(strings.TrimSpace(s), "|"), "|")
 		kept := cells[:0]
 		for _, c := range cells {
-			if c = strings.TrimSpace(c); c != "" {
-				kept = append(kept, c)
+			if c = strings.TrimSpace(c); c == "" {
+				c = "–" // otherwise a maximum would move below "Min"
 			}
+			kept = append(kept, c)
 		}
 		s = strings.Join(kept, " ; ")
 	}
-	s = strings.NewReplacer("[", "(", "]", ")", "`", "'", "<", "‹", ">", "›", "\n", " ").Replace(strings.TrimLeft(s, "#-*> "))
-	if len(s) > maxQuoteBytes {
-		s = s[:maxQuoteBytes]
+	s = strings.Trim(drawnRe().ReplaceAllString(s, " ; "), " ;")
+	s = strings.NewReplacer("[", "(", "]", ")", "`", "'", "<", "‹", ">", "›", "\n", " ").Replace(listMarkRe().ReplaceAllString(s, ""))
+	if len(s) > limit {
+		s = s[:limit]
 		for !utf8.ValidString(s) {
 			s = s[:len(s)-1]
 		}
@@ -102,19 +112,30 @@ func (c *cardWriter) keyLines(b *strings.Builder, id string, limit int) {
 	if len(notes) > 0 {
 		b.WriteString("\n## Different values\n\nDifferent conditions can explain them.\n\n")
 		for _, n := range notes {
-			b.WriteString("- " + quoteLine(n) + "\n")
+			b.WriteString("- " + quoteLine(n, cardQuoteBytes) + "\n")
 		}
 	}
 	if len(lines) == 0 {
 		return
 	}
-	b.WriteString("\n## Values and limits\n\n")
-	last := ""
+	b.WriteString("\n## Values and limits\n")
+	doc, section := id, "\x00" // not the title of any line
 	for _, l := range lines {
-		if c.g.Nodes[id].Kind != Document && l.Path != last {
-			fmt.Fprintf(b, "\n%s\n\n", c.ref(l.Path))
-			last = l.Path
+		if l.Path != doc {
+			fmt.Fprintf(b, "\n### %s\n", c.ref(l.Path))
+			doc, section = l.Path, "\x00"
 		}
-		fmt.Fprintf(b, "- %s: %s\n", l.Place, quoteLine(l.Text))
+		if quoteLine(l.Section, cardQuoteBytes) == quoteLine(l.Text, cardQuoteBytes) {
+			continue
+		}
+		if l.Section != section {
+			section = l.Section
+			if title := quoteLine(section, cardQuoteBytes); title != "" {
+				fmt.Fprintf(b, "\n**%s**\n\n", strings.ReplaceAll(title, "*", ""))
+			} else {
+				b.WriteString("\n")
+			}
+		}
+		fmt.Fprintf(b, "- %s: %s\n", l.Place, quoteLine(l.Text, cardQuoteBytes))
 	}
 }

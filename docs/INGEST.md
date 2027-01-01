@@ -19,11 +19,11 @@ kn ingest
 
 It reads every document of the project completely, also PDF and Word files, and writes one page for each connected document, each name that several documents share, and each code folder. A page holds:
 
-- lines with values, limits and conditions, quoted with their line or page. Lines under titles such as "Absolute Maximum Ratings" are marked.
+- lines with values, limits and conditions, quoted with their line or page and sorted under the title they stand below. Limits and operating conditions come before typical values. A page quotes about a quarter of its document, at most about 2,500 tokens. Nobody pays for them, because the pages are not sent to an assistant.
 - documents that give different values for the same label. Check condition, variant and date before you call it an error.
 - what the document cites, links to and mentions, and which notes cite it. Notes that were written from an older version of a document are listed apart.
 
-Rules choose these lines. They cannot summarize, and plain prose without values gives few lines. Your assistant does not read the map by itself, it finds the documents directly. Run `kn ingest` again after larger changes. Only pages that changed are written.
+Rules choose these lines. They cannot summarize, and plain prose without values gives few lines. In a [test](BENCHMARKS.md#documents-and-code-map-without-a-model) the pages held 78% of the measurements that a model had picked from the same documents. Your assistant does not read the map by itself, it finds the documents directly. Run `kn ingest` again after larger changes. Only pages that changed are written.
 
 ## With your assistant
 
@@ -54,7 +54,7 @@ The limit is 100,000 tokens. Change it with `--budget`.
 
 A package about a subject takes up to 4,000 tokens. When `kn` chooses the subjects, all packages together take at most a fifth of what a complete reading would need. Your own `--topic` is not limited that way, and when there is nothing to select, `kn` offers the complete reading. `kn` prefers lines with values, limits and conditions that are not in the package yet, keeps the header row of tables, and lists places where documents give different values for the same label. This is done by rules, without a model, so it can miss things. The assistant can ask `kn recall` for more.
 
-We compared the selection with 16 summary pages that a model had written earlier after reading the same 70 documents. Of the measurements in those pages that occur in the documents, the packages contained 55%. The same number of random lines about the subject contained 27%. Subjects whose name is in another language than the documents did worst, so give `--topic` the words that your documents use. The selection was tuned on this project, and other projects can differ.
+We compared the selection with 16 summary pages that a model had written earlier after reading the same 70 documents. Of the measurements in those pages that occur in the documents, the packages contained 53%. The same number of random lines about the subject contained 27%. Subjects whose name is in another language than the documents did worst, so give `--topic` the words that your documents use. The selection was tuned on this project, and other projects can differ.
 
 After a subject was read, it is offered again only when a document about it is new, changed or removed, also when all older documents stayed the same. The preview then names the wiki pages to review.
 

@@ -126,7 +126,7 @@ func TestCardsLinkOnlyToExistingPages(t *testing.T) {
 			t.Errorf("broken link %s", m[1])
 		}
 	}
-	for _, want := range []string{"parts/LM5164.md", "documents/LM5164.md.md", "code/lib.md", "[[wiki/power|Power supply]]: L3", "`Run` in 1 files", "## Values and limits\n\n- L3: The SMBJ51A clamps at 82.4 V."} {
+	for _, want := range []string{"parts/LM5164.md", "documents/LM5164.md.md", "code/lib.md", "[[wiki/power|Power supply]]: L3", "`Run` in 1 files", "- L3: The SMBJ51A clamps at 82.4 V."} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no %q in the cards:\n%s", want, all)
 		}

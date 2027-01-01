@@ -19,7 +19,8 @@ type Digest struct {
 // DigestLine is one quoted line of a document.
 type DigestLine struct {
 	Path, Place, Text string
-	Limit             bool // below a title such as "Absolute Maximum Ratings"
+	Section           string // title above the line
+	Limit             bool   // below a title such as "Absolute Maximum Ratings"
 }
 
 // NewDigest takes the extracted passages of each document.
@@ -58,7 +59,7 @@ func (d *Digest) Subject(s Subject, limit int) ([]DigestLine, []string) {
 	if main < 0 {
 		return d.choose(s, d.sources, d.lines, limit), d.Differences(s)
 	}
-	out := d.Document(d.sources[main].Path, limit*2/3)
+	out := d.document(main, s.Terms, limit*2/3)
 	slices.SortStableFunc(out, func(a, b DigestLine) int { return cmp.Compare(rank(a), rank(b)) })
 	others, lines := slices.Clone(d.sources), d.lines
 	others[main].SameAs = others[main].Path // left out below
@@ -81,15 +82,41 @@ func (d *Digest) Differences(s Subject) []string {
 	return disagreements(terms, d.sources, d.lines)
 }
 
-// Document returns the chosen lines of one document.
+// Document returns the chosen lines of one document: about a quarter of it, up
+// to limit tokens.
 func (d *Digest) Document(rel string, limit int) []DigestLine {
 	i, ok := d.byPath[rel]
 	if !ok {
 		return nil
 	}
+	size := 0
+	for _, l := range d.lines[i] {
+		size += len(l.text) + 1
+	}
+	return d.document(i, nil, min(limit, max(minDocumentDigest, textTokens(size)/4)))
+}
+
+const minDocumentDigest = 500
+
+func (d *Digest) document(i int, terms []string, limit int) []DigestLine {
 	rs := d.sources[i]
 	rs.SameAs = ""
-	return d.choose(Subject{Name: rel, Docs: []string{rel}}, []runSource{rs}, d.lines[i:i+1], limit)
+	return d.choose(Subject{Name: rs.Path, Terms: terms, Docs: []string{rs.Path}}, []runSource{rs}, d.lines[i:i+1], limit)
+}
+
+// sectionAbove finds the title that a line stands below.
+func sectionAbove(lines []streamLine, n int) string {
+	if in := lines[n].in; in != "" || lines[n].page == "" {
+		parts := strings.Split(in, " > ")
+		return trimExcerpt(strings.TrimSpace(parts[len(parts)-1]), 80)
+	}
+	for i := n; i >= 0 && n-i < 400; i-- {
+		t := lines[i].text
+		if len(t) < 90 && !strings.HasSuffix(t, ".") && (pdfTitleRe().MatchString(t) || tableTitleRe().MatchString(t) || lines[i].title) {
+			return strings.TrimSpace(t)
+		}
+	}
+	return ""
 }
 
 func (d *Digest) choose(s Subject, sources []runSource, lines [][]streamLine, limit int) []DigestLine {
@@ -101,7 +128,7 @@ func (d *Digest) choose(s Subject, sources []runSource, lines [][]streamLine, li
 			if text == "" || strings.Trim(text, "|-: =═─") == "" {
 				continue
 			}
-			out = append(out, DigestLine{sources[sp.Source].Path, place(lines[sp.Source], n, n+1), text, lines[sp.Source][n].key})
+			out = append(out, DigestLine{sources[sp.Source].Path, place(lines[sp.Source], n, n+1), text, sectionAbove(lines[sp.Source], n), lines[sp.Source][n].key})
 		}
 	}
 	return out

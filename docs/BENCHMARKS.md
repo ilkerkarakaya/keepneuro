@@ -141,16 +141,33 @@ Version 2.7.0 is quieter but not silent. Text it adds to a general request costs
 
 ## Documents and code map, without a model
 
-Measured on 31 December 2026 with a development version of 2.8.0. No assistant was involved.
+Measured on 31 December 2026 and 1 January 2027 with development versions of 2.8.0. No assistant was involved.
 
 **PDF tables.** From 19 component datasheets we took 80 random table rows with [MuPDF](https://mupdf.com), so that the questions do not depend on our own PDF reader. Each question was the part name and the words of the row. A result counts when all numbers of that row are in the text for the assistant, with a limit of 320 tokens.
 
 | | 2.7.0 | 2.8.0 (development) |
 | :--- | :---: | :---: |
-| All numbers of the row found | 31 of 80 | **50 of 80** |
-| Right document found | 54 of 80 | **60 of 80** |
+| All numbers of the row found | 31 of 80 | **52 of 80** |
+| Right document found | 54 of 80 | **61 of 80** |
 
 We improved the reader on the same datasheets with 24 other questions. On 107 unrelated PDFs from installed programs, the share of words that match MuPDF rose from 86% to 99%, and of numbers from 88% to 95%. Two encrypted files stay unreadable.
+
+**General requests.** 60 requests that have nothing to do with the projects, such as renaming a branch or writing a greeting, went to four projects: this repository and three private ones. The rule was tuned on 60 other requests.
+
+| | 2.7.0 | 2.8.0 (development) |
+| :--- | :---: | :---: |
+| Requests that received project text | 29 of 240 | **9 of 240** |
+| 60 questions about three small repositories, right file found | 49 | 49 |
+| 190 short questions with two words from a title, right file found | 101 | 100 |
+
+**Pages of `kn ingest`.** A model had read 50 documents of one private project one by one and written a page about each. We took the measurements in those pages that occur in the document, and counted how many of them are also in the page that `kn ingest` writes without a model. The rules were tuned on 25 documents.
+
+| | `kn ingest` | Random lines, same length |
+| :--- | :---: | :---: |
+| 25 documents that were used for tuning | 77% | 29% |
+| 25 other documents | **78%** | 27% |
+
+Measurements are only one part of a good page. The pages quote and sort lines, they do not explain them. Other kinds of documents can give other results.
 
 **Code links.** The reference for Go is the Go type checker with all dependencies installed, for Python its own parser, and for TypeScript and JavaScript the TypeScript compiler. We compare which files use which files, as the F1 score. [Graphify](https://github.com/Graphify-Labs/graphify) 0.9.137 ran locally without a model on the same files.
 

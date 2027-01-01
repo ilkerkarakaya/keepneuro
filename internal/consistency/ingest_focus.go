@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/extract"
 	"github.com/ilkerkarakaya/keepneuro/internal/lazy"
@@ -49,8 +50,14 @@ var (
 	numberSeqRe = lazy.Regexp(`\d+(?:[.,]\d+)?`)
 	// Sections of a datasheet that hold the limits. A new numbered title ends them.
 	keySectionRe = lazy.Regexp(`absolute\s+maximum|recommended\s+operating|operating\s+conditions|electrical\s+characteristics|mutlak\s+(?:maksimum|azami)|çalışma\s+koşul|elektriksel\s+özellik`)
+	topSectionRe = lazy.Regexp(`absolute\s+maximum|operating\s+conditions|mutlak|çalışma\s+koşul`)
 	pdfTitleRe   = lazy.Regexp(`^\d{1,2}(?:\.\d{1,2}){0,3}\.?\s+\p{Lu}[^.]{2,70}$`)
-	drawnRe      = lazy.Regexp(`[│┃┤├┬┴┼─━═║╔╗╚╝┌┐└┘▼▲►◄]`)
+	// Numbers that count nothing: of a title, a list entry, a footnote or a figure.
+	labelNumberRe = lazy.Regexp(`(?i)^\s*\(?\d{1,2}[.)]\s|^\s*\d{1,2}(?:\.\d{1,2}){1,3}\.?\s+\p{L}{3}|\(\d{1,2}\)|\b(?:table|figure|fig\.?|section|note|page|rev\.?|tablo|şekil|bölüm|sayfa)\s*\d+(?:\.\d+)*`)
+	numberRe      = lazy.Regexp(`(?:^|[^\p{L}\d_.,-])[-+±]?\d+(?:[.,]\d+)?`)
+	contentsRe    = lazy.Regexp(`(?:\.\s?){3,}\s*\d+\s*$`) // a line of a table of contents
+	tableTitleRe  = lazy.Regexp(`^(?:Table|TABLE|Tablo)\s+\d+(?:[-.]\d+)*[.:]?\s+\p{Lu}`)
+	drawnRe       = lazy.Regexp(`[│┃┤├┬┴┼─━═║╔╗╚╝┌┐└┘▼▲►◄]`)
 )
 
 // saysSomething rejects lines that are no use without their surroundings, such
@@ -65,6 +72,24 @@ func saysSomething(text string) bool {
 		}
 	}
 	return false
+}
+
+// numbersIn counts the numbers of a line that can be values.
+func numbersIn(text string) int {
+	if !strings.ContainsAny(text, "0123456789") {
+		return 0
+	}
+	return len(numberRe().FindAllString(labelNumberRe().ReplaceAllString(text, " "), -1))
+}
+
+// onlyNumbers recognizes a cell that stands alone, or a tick of a chart axis.
+func onlyNumbers(text string) bool {
+	return !strings.ContainsFunc(text, unicode.IsLetter) && strings.ContainsAny(text, "0123456789")
+}
+
+func startsWithPart(text string) bool {
+	w, _, _ := strings.Cut(strings.TrimLeft(text, "|*_ "), " ")
+	return strings.ContainsAny(w, "0123456789") && extract.IsPartName(w) && numbersIn(text) > 0
 }
 
 func foldLine(s string) string { return strings.ToLower(s) }
@@ -96,6 +121,8 @@ type focusLine struct {
 	source, at int
 	score      float64
 	values     []string
+	named      bool // the line states a number and names the subject or stands in a key section
+	hit        bool
 	used       bool
 }
 
@@ -111,8 +138,9 @@ const (
 // yet, limits and conditions, and the name itself. The order is stable, so the
 // same documents always give the same package.
 //
-// limits raises the weight of lines below titles such as "Absolute Maximum
-// Ratings". A short digest needs them more than a package that is compared.
+// limits raises the weight of numbers below titles such as "Absolute Maximum
+// Ratings" or next to the name. A digest needs them more than a package that
+// is compared.
 func focusSubject(sub Subject, sources []runSource, lines [][]streamLine, limit int, limits float64) runSubject {
 	out := runSubject{Name: sub.Name, Docs: map[string]string{}}
 	terms := make([]string, 0, len(sub.Terms))
@@ -121,6 +149,7 @@ func focusSubject(sub Subject, sources []runSource, lines [][]streamLine, limit 
 			terms = append(terms, t)
 		}
 	}
+	digest := limits > 1
 	out.Notes = disagreements(terms, sources, lines)
 	limit -= textTokens(len(strings.Join(out.Notes, "\n- "))+160) + len(sub.Name)/3 // the head of the package
 	chosen := map[string]bool{}
@@ -159,10 +188,14 @@ func focusSubject(sub Subject, sources []runSource, lines [][]streamLine, limit 
 			if hit || title {
 				about.WriteString(l.text + "\n")
 			}
-			if len(l.text) < 4 || count[l.text] > 2 || strings.HasPrefix(l.text, "#") || strings.Trim(l.text, "|-: =") == "" || !saysSomething(l.text) {
+			if !hit && len(terms) > 0 && startsWithPart(l.text) && len(extract.Quantities(l.text)) == 0 {
+				continue // a row about another part of the family
+			}
+			if len(l.text) < 4 || l.running || contentsRe().MatchString(l.text) || count[l.text] > 2 || strings.HasPrefix(l.text, "#") || strings.Trim(l.text, "|-: =") == "" || !saysSomething(l.text) {
 				continue
 			}
-			f := &focusLine{source: i, at: n}
+			numbers := numbersIn(l.text)
+			f := &focusLine{source: i, at: n, hit: hit, named: numbers > 0 && (hit || l.key)}
 			for _, q := range extract.Quantities(l.text) {
 				v := fmt.Sprintf("%g %s", q.Value, q.Base)
 				f.values = append(f.values, v)
@@ -178,11 +211,14 @@ func focusSubject(sub Subject, sources []runSource, lines [][]streamLine, limit 
 			if title {
 				f.score += 0.5
 			}
-			if len(f.values) == 0 && isTableRow(l.text) && numberSeqRe().MatchString(l.text) {
-				f.score += 0.5
+			if len(f.values) == 0 && (isTableRow(l.text) && numbers > 0 || digest && l.page != "" && numbers > 2) {
+				f.score += 0.5 // a row whose unit stands elsewhere
 			}
-			if l.key && numberSeqRe().MatchString(l.text) {
+			if l.key && numbers > 0 {
 				f.score++
+				if digest && l.top {
+					f.score++
+				}
 			}
 			if f.score > 0 || len(f.values) > 0 {
 				found = append(found, f)
@@ -210,15 +246,20 @@ func focusSubject(sub Subject, sources []runSource, lines [][]streamLine, limit 
 	own, side = own[:min(len(own), maxOwnDocs, most)], side[:min(len(side), maxSideDocs, most)]
 
 	taken, seenText, seenValue, open := map[[2]int]bool{}, map[string]bool{}, map[string]int{}, map[int]bool{}
-	used := 0
+	used, plain := 0, 0
 	gain := func(f *focusLine) float64 {
 		g := f.score
 		for _, v := range f.values {
 			// A second source for a value is worth something, a third is not.
 			g += []float64{1.5, 0.4, 0}[min(seenValue[v], 2)] * (1 + 0.25*float64(min(inDocs[v]-1, 3)))
 		}
-		if lines[f.source][f.at].key && numberSeqRe().MatchString(lines[f.source][f.at].text) {
+		if f.named {
 			g *= limits
+		}
+		if digest && f.named && lines[f.source][f.at].top {
+			g *= 3
+		} else if len(f.values) == 0 && !f.hit {
+			g /= 1 + float64(plain)/8 // rows of a long table without units
 		}
 		return g / float64(len(lines[f.source][f.at].text)+60)
 	}
@@ -235,7 +276,15 @@ func focusSubject(sub Subject, sources []runSource, lines [][]streamLine, limit 
 				want = append(want, first)
 			}
 		} else if f.at+1 < len(ls) && ls[f.at+1].follows(ls[f.at]) && len(f.values) == 0 && len(ls[f.at].text) < 60 {
-			want = append(want, f.at+1) // a short label often has its value below
+			// A short label often has its value below.
+			if next := strings.TrimSpace(ls[f.at+1].text); numbersIn(ls[f.at].text) > 0 && extract.IsUnit(next) ||
+				numbersIn(ls[f.at].text) == 0 && !onlyNumbers(next) {
+				want = append(want, f.at+1)
+			} else if f.hit {
+				for n := f.at + 1; n < len(ls) && n < f.at+4 && ls[n].follows(ls[n-1]) && onlyNumbers(ls[n].text); n++ {
+					want = append(want, n)
+				}
+			}
 		}
 		cost := 0
 		for _, n := range want {
@@ -286,6 +335,9 @@ func focusSubject(sub Subject, sources []runSource, lines [][]streamLine, limit 
 				return true
 			}
 			seenText[key] = true
+			if len(best.values) == 0 {
+				plain++
+			}
 			for _, v := range best.values {
 				seenValue[v]++
 			}
