@@ -26,12 +26,13 @@ func TestDigestOfADataSheet(t *testing.T) {
 		page(2, "5.2 Absolute maximum ratings\nTable 18. Voltage characteristics\nSymbol Ratings Min Max Unit\nVDD External supply voltage - 0.3 4.0\nV\nVBAT External supply voltage on VBAT pin - 0.3 4.0\nVREF"),
 		page(3, "Table 19. Order codes\nJTF8530 56.70 69.30 1.0 5.0 51.0\nJTF8540 JTF8540C\n56.70\n62.70 1.0 5.0 52.0\nJTF8550 60.00 73.30 1.0 5.0 54.0"),
 		page(4, "6 Characteristics\nFIG 5\n100\n200\nRise time 12 ns"), page(5, filler),
+		page(6, "Rated flow 12 m"), page(7, "Rated flow 14 m"), page(8, "Rated flow 16 m"), page(9, "Rated flow 18 m"),
 	}}
 	d := NewDigest([]IngestSource{src})
 	doc := quoted(d.Document(src.SourcePath, 2500))
 	part, _ := d.Subject(Subject{Name: "JTF8540", Terms: []string{"JTF8540"}}, 2500)
 	about := quoted(part)
-	for _, want := range []string{"| Table 18. Voltage characteristics | VDD External supply voltage - 0.3 4.0\n", "| Table 18. Voltage characteristics | V\n", "VBAT External", "| 6 Characteristics | Rise time 12 ns"} {
+	for _, want := range []string{"| Table 18. Voltage characteristics | VDD External supply voltage - 0.3 4.0\n", "| Table 18. Voltage characteristics | V\n", "VBAT External", "| 6 Characteristics | Rise time 12 ns", "Rated flow 14 m"} {
 		if !strings.Contains(doc, want) || !strings.Contains(about, want) {
 			t.Errorf("no %q in the document:\n%s\nor in the part:\n%s", want, doc, about)
 		}

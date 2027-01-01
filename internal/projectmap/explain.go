@@ -47,8 +47,7 @@ type listed struct {
 }
 
 type report struct {
-	b    strings.Builder
-	left int
+	b strings.Builder
 }
 
 func (r *report) section(title string, items []listed, most int) {

@@ -477,6 +477,3 @@ func (g *Graph) finish() {
 		g.near[l.To] = append(g.near[l.To], l)
 	}
 }
-
-// Around returns all links of a node.
-func (g *Graph) Around(id string) []*Link { return g.near[id] }

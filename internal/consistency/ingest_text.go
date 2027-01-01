@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/ilkerkarakaya/keepneuro/internal/extract"
 )
 
 // The text of an ingest package is plain, because JSON around every passage
@@ -64,13 +66,13 @@ func (s IngestSource) stream() []streamLine {
 }
 
 // markRunning finds page headers and footers. They repeat on many pages, often
-// with another page number.
+// with another page number. A line with a unit is a value and no header.
 func markRunning(lines []streamLine) {
 	seen := map[string][]int{}
 	for i, l := range lines {
 		first := i < runningLines || lines[i-runningLines].page != l.page
 		last := i+runningLines >= len(lines) || lines[i+runningLines].page != l.page
-		if strings.HasPrefix(l.page, "p") && (first || last) && len(l.text) < 120 {
+		if strings.HasPrefix(l.page, "p") && (first || last) && len(l.text) < 120 && len(extract.Quantities(l.text)) == 0 {
 			k := strings.Map(func(r rune) rune {
 				if unicode.IsDigit(r) {
 					return '0'
