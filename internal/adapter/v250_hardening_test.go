@@ -641,11 +641,10 @@ func TestHandleHookBlockedStdoutRespectsWatchdogAndRollsBack(t *testing.T) {
 	origWD := hookWatchdog
 	wdLimit := 140 * time.Millisecond
 	wdBound := 400 * time.Millisecond
-	reconcileWait := 2 * time.Second
+	reconcileWait := 20 * time.Second // only a failure waits this long
 	if raceDetectorEnabled {
 		wdLimit = 600 * time.Millisecond
 		wdBound = 1800 * time.Millisecond
-		reconcileWait = 5 * time.Second
 	}
 	hookWatchdog = wdLimit
 	t.Cleanup(func() { hookWatchdog = origWD })

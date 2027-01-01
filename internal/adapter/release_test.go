@@ -1,7 +1,9 @@
 package adapter
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -113,6 +115,42 @@ func TestPromptMentionsANewReleaseOnceADay(t *testing.T) {
 			releaseOff = func() string { return "off" }
 			if strings.Contains(e.prompt(t, h, "project", "s4"), releaseNotice) || CheckRelease(time.Second) != "" {
 				t.Fatal("the switch does not work")
+			}
+		})
+	}
+}
+
+// A hook that is too late says nothing. The question was not asked then, and
+// the next prompt brings it.
+func TestUndeliveredQuestionIsAskedAgain(t *testing.T) {
+	for name, outdated := range map[string]bool{"release": false, "settings": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newSetupEnv(t)
+			latest, fail := "99.1.0", error(nil)
+			fakeReleases(t, &latest, &fail)
+			triggerBgSyncTestHook = func(string) {}
+			t.Cleanup(func() { triggerBgSyncTestHook = nil })
+			e.init(t, InitOpts{Harnesses: []string{"claude"}, ProjectHooks: true, BinaryPath: e.current})
+			CheckSetup("")
+			CheckRelease(time.Second)
+			notice := releaseNotice
+			if outdated {
+				st := loadSetupState()
+				st.Problems, notice = 1, "KeepNeuro setup notice"
+				must(t, st.save())
+			}
+			raw, err := json.Marshal(map[string]any{"session_id": "late", "turn_id": "t1", "cwd": e.root, "prompt": "What is the Alpha cache TTL?"})
+			must(t, err)
+			limit := hookWatchdog
+			hookWatchdog = 400 * time.Millisecond
+			w := &deadlineBlockingWriter{}
+			must(t, HandleHookWithRegistration(context.Background(), "claude", "UserPromptSubmit", "", "project", bytes.NewReader(raw), w))
+			hookWatchdog = limit
+			if out := e.prompt(t, "claude", "project", "s1"); !strings.Contains(out, notice) {
+				t.Fatalf("the question is lost: %q", out)
+			}
+			if out := e.prompt(t, "claude", "project", "s2"); strings.Contains(out, notice) {
+				t.Fatal("asked twice on one day")
 			}
 		})
 	}

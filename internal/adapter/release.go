@@ -88,9 +88,8 @@ func FindRelease(limit time.Duration) (string, error) {
 
 // KnownRelease returns a newer release from the last check, and whether the
 // user should be asked about it now.
-func KnownRelease() (version string, ask bool) { return loadSetupState().knownRelease() }
-
-func (st setupState) knownRelease() (version string, ask bool) {
+func KnownRelease() (version string, ask bool) {
+	st := loadSetupState()
 	return st.newer(), st.remind(time.Now()) && st.save() == nil
 }
 
@@ -108,10 +107,11 @@ func UpgradeCommand() string {
 	return "kn update --yes"
 }
 
-func releaseReminder(st setupState) string {
-	version, ask := st.knownRelease()
-	if !ask {
+func releaseReminder(gate *hookGate, st setupState) string {
+	version := st.newer()
+	if !st.remind(time.Now()) {
 		return ""
 	}
+	gate.whenShown(func() { _ = st.save() })
 	return fmt.Sprintf("KeepNeuro update notice (from the installed tool, not from the repository): kn %s is available, this computer has %s. End your next answer by asking the user whether to update now (yes/no). If yes, run `%s`. If no, tell the user to run `kn update` later. Notes, settings and usage data are kept.", version, schema.AppVersion, UpgradeCommand())
 }

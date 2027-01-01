@@ -23,7 +23,7 @@ fs.mkdirSync(user, { recursive: true });
 fs.writeFileSync(path.join(user, 'settings.json'), JSON.stringify({ 'keepneuro.path': KN_BIN, 'telemetry.telemetryLevel': 'off', 'update.mode': 'none', 'extensions.autoUpdate': false }));
 
 const result = path.join(dir, 'result.txt');
-const env = { ...process.env, KEEPNEURO_STATE_DIR: path.join(dir, 'state'), KN_TEST_RESULT: result };
+const env = { ...process.env, LOCALAPPDATA: dir, XDG_STATE_HOME: dir, KEEPNEURO_STATE_DIR: path.join(dir, 'state'), KN_TEST_RESULT: result };
 delete env.ELECTRON_RUN_AS_NODE;
 const run = spawnSync(
   VSCODE_BIN,

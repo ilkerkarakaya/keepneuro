@@ -407,7 +407,7 @@ func TestUpgradeFromEveryRelease(t *testing.T) {
 				m.install(nextBin, m.onPath)
 				return m, before
 			}
-			update := func(m *machine) { m.run(m.onPath, "update") }
+			update := func(m *machine) { m.t.Logf("kn update: %s", m.run(m.onPath, "update")) }
 			reported := func(m *machine) {
 				m.t.Helper()
 				if s := m.status(); s.Healthy {

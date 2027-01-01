@@ -31,6 +31,7 @@ All notable changes to KeepNeuro are documented in this file.
 - An index built by an older version is now rebuilt once, so improved extractors also reach files that did not change.
 - `kn init` and `kn install` no longer write an older `kn` from `PATH` into hooks, and they reject a `--binary` path that does not exist.
 - `kn init` removes leftover project hooks when a project uses global hooks.
+- `kn update` waits when a background sync is still working on a project, instead of leaving its old setup in place.
 - On Windows, a background sync no longer opens console windows for Git.
 - On Windows, `kn check --staged` could leave an empty folder in the temporary directory.
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/testutil"
+	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
 )
 
 const modulePathInBinary = "github.com/ilkerkarakaya/keepneuro"
@@ -418,4 +419,23 @@ func copyFile(t *testing.T, from, to string) {
 	raw, err := os.ReadFile(from)
 	must(t, err)
 	must(t, os.WriteFile(to, raw, 0o755))
+}
+
+// A background sync can hold a lock of the project while it rebuilds the index
+// after an upgrade. The update waits for it instead of leaving the old setup.
+func TestUpdateWaitsForARunningSync(t *testing.T) {
+	e := newSetupEnv(t)
+	e.init(t, InitOpts{Harnesses: []string{"claude"}, ProjectHooks: true, BinaryPath: e.old})
+	busy := 2
+	updateInitFn = func(ctx context.Context, root string, o InitOpts) (InitReport, error) {
+		if busy--; busy >= 0 {
+			return InitReport{}, workspace.ErrLockTimeout
+		}
+		return Init(ctx, root, o)
+	}
+	t.Cleanup(func() { updateInitFn = Init })
+	rep, err := Update(context.Background(), e.root)
+	if err != nil || len(rep.Updated) == 0 || len(rep.Remaining) != 0 {
+		t.Fatalf("update: %+v, %v", rep, err)
+	}
 }

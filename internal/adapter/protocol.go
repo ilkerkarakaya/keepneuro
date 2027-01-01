@@ -167,6 +167,19 @@ type hookGate struct {
 	pending  *hookPendingCommit
 	deadline time.Time
 	bgStart  chan struct{} // closed once the background sync process was created
+	shown    func()        // runs once the output reached the assistant
+}
+
+// whenShown runs f after the output was delivered. A hook that is too late says
+// nothing, and then a question to the user must not count as asked.
+func (g *hookGate) whenShown(f func()) {
+	if g == nil {
+		f()
+		return
+	}
+	g.mu.Lock()
+	g.shown = f
+	g.mu.Unlock()
 }
 
 // startBgSync starts the detached sync without using up the hook deadline.
@@ -339,6 +352,12 @@ func HandleHookWithRegistration(ctx context.Context, harness, event, projectRoot
 						if cerr := pending.commit(wctx); cerr != nil {
 							fmt.Fprintf(os.Stderr, "[kn warn] hook delivery commit failed: %v\n", cerr)
 						}
+					}
+					gate.mu.Lock()
+					shown := gate.shown
+					gate.mu.Unlock()
+					if shown != nil {
+						shown()
 					}
 				}
 			}

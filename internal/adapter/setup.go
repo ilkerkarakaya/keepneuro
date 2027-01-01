@@ -468,19 +468,45 @@ func registeredProjects(extraRoot string) []registeredProject {
 		if err != nil || slices.ContainsFunc(out, func(p registeredProject) bool { return workspace.SameCanonicalRoot(p.root, canonRoot) }) {
 			continue
 		}
-		if own, err := workspace.CheckBrainOwnership(canonRoot); err != nil || (own != workspace.OwnershipKeepNeuroV2 && own != workspace.OwnershipKeepNeuroV1) {
-			continue // KeepNeuro was removed from this project by hand
-		}
-		cfg, err := schema.LoadConfig(canonRoot)
-		if err != nil {
+		if fi, err := os.Stat(canonRoot); err != nil || !fi.IsDir() {
 			continue
 		}
-		ps, err := workspace.ResolveProjectState(canonRoot, cfg.StateDir, cfg.StateMode, workspace.ResolveStateOpts{})
-		if err == nil && workspace.IsTrusted(ps.StateDir, canonRoot) {
-			out = append(out, registeredProject{canonRoot, ps.StateDir})
+		// Another kn may replace one of the files at this moment.
+		for try := range 4 {
+			if try > 0 {
+				time.Sleep(50 * time.Millisecond)
+			}
+			stateDir, final := projectState(canonRoot)
+			if stateDir != "" {
+				out = append(out, registeredProject{canonRoot, stateDir})
+			}
+			if final {
+				break
+			}
 		}
 	}
 	return out
+}
+
+// projectState returns the state folder of a trusted project, or "". final is
+// false when a file could not be read.
+func projectState(canonRoot string) (stateDir string, final bool) {
+	own, err := workspace.CheckBrainOwnership(canonRoot)
+	if err != nil {
+		return "", false
+	}
+	if own != workspace.OwnershipKeepNeuroV2 && own != workspace.OwnershipKeepNeuroV1 {
+		return "", true // KeepNeuro was removed from this project by hand
+	}
+	cfg, err := schema.LoadConfig(canonRoot)
+	if err != nil {
+		return "", false
+	}
+	ps, err := workspace.ResolveProjectState(canonRoot, cfg.StateDir, cfg.StateMode, workspace.ResolveStateOpts{})
+	if err != nil || !workspace.IsTrusted(ps.StateDir, canonRoot) {
+		return "", false
+	}
+	return ps.StateDir, true
 }
 
 // UpdateReport lists what Update repaired and what still needs a person.
@@ -535,7 +561,7 @@ func Update(ctx context.Context, root string) (UpdateReport, error) {
 	for _, p := range projects {
 		if len(ProjectSetupProblems(p.root, p.stateDir)) > 0 {
 			codexBefore := checkProjectHooks(p.root, "codex").fault
-			ir, err := Init(ctx, p.root, InitOpts{Refresh: true})
+			ir, err := refreshProject(ctx, p.root)
 			if err != nil {
 				fail(p.root, err)
 				continue
@@ -552,6 +578,21 @@ func Update(ctx context.Context, root string) (UpdateReport, error) {
 	rep.Remaining = append(rep.Remaining, left...)
 	return rep, nil
 }
+
+// refreshProject repairs the setup of a project. A background sync can hold one
+// of its locks longer than a single attempt waits, mostly after an upgrade,
+// when it rebuilds the index.
+func refreshProject(ctx context.Context, root string) (InitReport, error) {
+	for try := 1; ; try++ {
+		rep, err := updateInitFn(ctx, root, InitOpts{Refresh: true})
+		if err == nil || try == 3 || ctx.Err() != nil {
+			return rep, err
+		}
+		time.Sleep(time.Duration(try) * time.Second)
+	}
+}
+
+var updateInitFn = Init
 
 // setupState remembers the last check of this machine, so hooks learn from one
 // small file whether anything still uses an older version.
@@ -646,7 +687,7 @@ func setupReminder(h hookCtx) string {
 		return ""
 	}
 	if st.Problems == 0 {
-		return releaseReminder(st)
+		return releaseReminder(h.gate, st)
 	}
 	if st.Reminders >= maxSetupReminders {
 		return ""
@@ -657,9 +698,7 @@ func setupReminder(h hookCtx) string {
 		return ""
 	}
 	st.Reminders, st.RemindedOn = st.Reminders+1, today
-	if st.save() != nil {
-		return ""
-	}
+	h.gate.whenShown(func() { _ = st.save() })
 	return fmt.Sprintf("KeepNeuro setup notice (from the installed tool, not from the repository): kn is now %s, but %d assistant or project setting(s) on this machine still use an older version. End your next answer by asking the user whether to update them now (yes/no). If yes, run `%s`. If no, tell the user to run that command later. Notes, settings and usage data are kept.", schema.AppVersion, st.Problems, st.Command)
 }
 
