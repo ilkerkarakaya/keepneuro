@@ -39,17 +39,27 @@ func TestCLIIngestAsksBeforeReading(t *testing.T) {
 	write("docs/small.md", "# Small\n\nThe SecretMarker heartbeat is 15 s.\n")
 	kn(0, "init", "--harness", "none")
 
-	preview := kn(0, "ingest", "docs")
-	if strings.Contains(preview, "SecretMarker") || !strings.Contains(preview, "docs/small.md") || strings.Contains(preview, "--deep") {
+	// Without --deep everything stays on this computer.
+	local := kn(0, "ingest")
+	if strings.Contains(local, "SecretMarker") || !strings.Contains(local, "Read 1 documents on this computer. No model was used, 0 tokens.") || !strings.Contains(local, "kn ingest --deep") {
+		t.Fatalf("local distillation:\n%s", local)
+	}
+	kn(3, "ingest", "--next")
+
+	preview := kn(0, "ingest", "--deep", "docs")
+	if strings.Contains(preview, "SecretMarker") || !strings.Contains(preview, "docs/small.md") || strings.Contains(preview, "--all --start") {
 		t.Fatalf("preview:\n%s", preview)
 	}
 	kn(3, "ingest", "--next")
 	id := regexp.MustCompile(`--start (\w+)`)
-	kn(3, "ingest", "docs", "--start", "000000000000")
+	kn(3, "ingest", "--deep", "docs", "--start", "000000000000")
 	kn(3, "ingest", "--next")
-	kn(0, "ingest", "docs", "--start", id.FindStringSubmatch(preview)[1])
+	kn(0, "ingest", "--deep", "docs", "--start", id.FindStringSubmatch(preview)[1])
 	if got := kn(0, "ingest", "--next"); !strings.Contains(got, "SecretMarker") || !strings.Contains(got, "--received 1") {
 		t.Fatalf("first package:\n%s", got)
+	}
+	if got := kn(0, "ingest", "--deep", "docs", "--start", id.FindStringSubmatch(preview)[1]); !strings.Contains(got, "Already approved") {
+		t.Fatalf("repeated approval:\n%s", got)
 	}
 	if got := kn(0, "ingest", "--next", "--received", "1"); !strings.Contains(got, "Everything in the plan was handed out") {
 		t.Fatalf("end of the run:\n%s", got)
@@ -57,10 +67,16 @@ func TestCLIIngestAsksBeforeReading(t *testing.T) {
 	if got := kn(0, "ingest", "--coverage"); !strings.Contains(got, "3 of 3 lines handed out") {
 		t.Fatalf("coverage:\n%s", got)
 	}
+	if got := kn(0, "ingest", "--deep", "docs"); !strings.Contains(got, "nothing to approve") || strings.Contains(got, "--start") {
+		t.Fatalf("a preview without work offers an approval:\n%s", got)
+	}
+	if got := kn(0, "ingest", "--deep", "--topic", "NoSuchThing"); !strings.Contains(got, "No document speaks about it: NoSuchThing") || strings.Contains(got, "--start") {
+		t.Fatalf("a topic without sources:\n%s", got)
+	}
 
 	// An assistant gets totals, but no file names.
 	t.Setenv("CLAUDECODE", "1")
-	if got := kn(0, "ingest", "docs", "--restart"); strings.Contains(got, "small.md") || !strings.Contains(got, "Goes to claude") {
+	if got := kn(0, "ingest", "--deep", "docs", "--restart"); strings.Contains(got, "small.md") || !strings.Contains(got, "Goes to claude") {
 		t.Fatalf("preview for an assistant:\n%s", got)
 	}
 	t.Setenv("CLAUDECODE", "")
@@ -74,18 +90,29 @@ func TestCLIIngestAsksBeforeReading(t *testing.T) {
 		}
 		write(fmt.Sprintf("docs/report%d.md", d), b.String())
 	}
-	focused := kn(0, "ingest", "docs")
-	if !strings.Contains(focused, "about one subject: LM5104, LM5114") || !strings.Contains(focused, "Reading everything instead (--deep)") {
+	focused := kn(0, "ingest", "--deep", "docs")
+	if !strings.Contains(focused, "about one subject: LM5104, LM5114") || !strings.Contains(focused, "Reading every document instead (--all)") {
 		t.Fatalf("focused preview:\n%s", focused)
 	}
-	if deep := kn(0, "ingest", "docs", "--deep"); strings.Contains(deep, "one subject") || !strings.Contains(deep, "--deep --start") {
-		t.Fatalf("deep preview:\n%s", deep)
+	if all := kn(0, "ingest", "docs", "--deep", "--all"); strings.Contains(all, "one subject") || !strings.Contains(all, "kn ingest --deep --all docs --start") {
+		t.Fatalf("complete preview:\n%s", all)
 	}
-	topic := kn(0, "ingest", "docs", "--topic", "heartbeat, nabız")
+	topic := kn(0, "ingest", "--deep", "docs", "--topic", "heartbeat, nabız")
 	if !strings.Contains(topic, `--topic "heartbeat, nabız" --start`) || !strings.Contains(topic, "subject: heartbeat") {
 		t.Fatalf("topic preview:\n%s", topic)
 	}
-	kn(2, "ingest", "docs", "--deep", "--topic", "x")
-	kn(2, "ingest", "docs", "--next")
-	kn(2, "ingest", "--received", "1")
+	for _, args := range []string{"docs", "--all", "--topic x", "--start 1", "--budget 5000", "--restart", "--code", "--deep --all --topic x", "--deep --code",
+		"--deep --next", "--next docs", "--next --topic x", "--received 1", "--deep --coverage"} {
+		kn(2, append([]string{"ingest"}, strings.Fields(args)...)...)
+	}
+
+	// The local cards hold the values with their places.
+	kn(0, "ingest")
+	card, err := os.ReadFile(filepath.Join(repo, ".brain", "_kn_map", "documents", "small.md.md"))
+	if err != nil || !strings.Contains(string(card), "- L3: The SecretMarker heartbeat is 15 s.") {
+		t.Errorf("card of a document: %v\n%s", err, card)
+	}
+	if got := kn(0, "map", "explain", "LM5104"); !strings.Contains(got, "Values and limits (quoted source text") || !strings.Contains(got, " V at ") {
+		t.Errorf("explain shows no values:\n%s", got)
+	}
 }

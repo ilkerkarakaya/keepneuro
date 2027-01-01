@@ -15,7 +15,21 @@ import (
 // Note is a wiki page or memory record with the evidence that it cites.
 type Note struct {
 	Path, Title, Kind, Status, Body string
-	Evidence                        []schema.EvidenceV2
+	Evidence                        []NoteEvidence
+}
+
+// States of a citation. A note can cite a document that has changed since.
+const (
+	EvidenceCurrent  = ""         // the document still has the cited content
+	EvidenceChanged  = "changed"  // the document is different now
+	EvidenceMissing  = "missing"  // it was removed, or the ignore rules exclude it
+	EvidenceUnpinned = "unpinned" // the note names no hash to compare with
+)
+
+// NoteEvidence is a citation and whether its source is still the same.
+type NoteEvidence struct {
+	schema.EvidenceV2
+	State string
 }
 
 const maxNotes = 5000
@@ -32,6 +46,7 @@ func ReadNotes(projectRoot string) ([]Note, error) {
 		return nil, err
 	}
 	var out []Note
+	now := map[string]string{} // path to current hash
 	for _, dir := range []string{brain + "/wiki", brain + "/memory"} {
 		err := fs.WalkDir(srcs.root.FS(), dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -54,7 +69,10 @@ func ReadNotes(projectRoot string) ([]Note, error) {
 			note := Note{Path: exact, Title: strings.TrimSpace(n.Title), Kind: n.Kind, Status: n.Status, Body: body}
 			for _, e := range n.Evidence {
 				e.Path = cleanSlash(e.Path)
-				note.Evidence = append(note.Evidence, schema.EvidenceV2(e))
+				if e.SHA256 == "" {
+					e.SHA256 = n.hash(e.Path)
+				}
+				note.Evidence = append(note.Evidence, NoteEvidence{schema.EvidenceV2(e), srcs.evidenceState(now, e.Path, e.SHA256)})
 			}
 			out = append(out, note)
 			return nil
@@ -64,6 +82,27 @@ func ReadNotes(projectRoot string) ([]Note, error) {
 		}
 	}
 	return out, nil
+}
+
+// evidenceState compares a citation with the file as it is now, under the
+// ignore rules as they are now.
+func (s *ingestSources) evidenceState(now map[string]string, rel, sha string) string {
+	current, seen := now[rel]
+	if !seen {
+		if _, raw, err := workspace.ReadNonIgnoredRegularFile(s.root, s.canonRoot, rel, extract.MaxDecompressedBytes, s.matcher); err == nil {
+			current, _, _ = workspace.HashEvidenceBytes(rel, raw)
+		}
+		now[rel] = current
+	}
+	switch {
+	case current == "":
+		return EvidenceMissing
+	case strings.TrimSpace(sha) == "":
+		return EvidenceUnpinned
+	case !strings.EqualFold(strings.TrimSpace(sha), current):
+		return EvidenceChanged
+	}
+	return EvidenceCurrent
 }
 
 // SourceCoverage says what happened to one document. The columns are separate
@@ -79,6 +118,7 @@ type SourceCoverage struct {
 	ReceivedLines   int    `json:"lines_received_by_assistant"`
 	Subjects        int    `json:"subjects_with_selected_lines"`
 	CitingNotes     int    `json:"citing_notes"`
+	OutdatedNotes   int    `json:"notes_citing_an_older_version,omitempty"`
 	CitedPlaces     int    `json:"cited_places"`
 	SameAs          string `json:"identical_copy_of,omitempty"`
 	Problem         string `json:"problem,omitempty"`
@@ -112,14 +152,21 @@ func IngestCoverage(projectRoot, metaDir string, targets []string) (CoverageRepo
 	if err != nil {
 		return rep, err
 	}
-	citing, places := map[string]map[string]bool{}, map[string]map[string]bool{}
+	citing, places, outdated := map[string]map[string]bool{}, map[string]map[string]bool{}, map[string]map[string]bool{}
 	for _, n := range notes {
 		for _, e := range n.Evidence {
+			if e.State == EvidenceChanged || e.State == EvidenceMissing {
+				if outdated[e.Path] == nil {
+					outdated[e.Path] = map[string]bool{}
+				}
+				outdated[e.Path][n.Path] = true
+				continue
+			}
 			if citing[e.Path] == nil {
 				citing[e.Path], places[e.Path] = map[string]bool{}, map[string]bool{}
 			}
 			citing[e.Path][n.Path] = true
-			places[e.Path][evidenceLocation(e)] = true
+			places[e.Path][evidenceLocation(e.EvidenceV2)] = true
 		}
 	}
 	var files []string
@@ -136,7 +183,7 @@ func IngestCoverage(projectRoot, metaDir string, targets []string) (CoverageRepo
 	}
 	first := map[string]string{}
 	for i, l := range srcs.loadAll(files) {
-		c := SourceCoverage{Path: files[i], Kind: l.src.Kind, Lines: len(l.src.stream()), Subjects: selected[files[i]], CitingNotes: len(citing[files[i]]), CitedPlaces: len(places[files[i]])}
+		c := SourceCoverage{Path: files[i], Kind: l.src.Kind, Lines: len(l.src.stream()), Subjects: selected[files[i]], CitingNotes: len(citing[files[i]]), CitedPlaces: len(places[files[i]]), OutdatedNotes: len(outdated[files[i]])}
 		c.Pages, c.PartialPages, c.UnreadablePages = l.src.readablePages()
 		if l.reason != "" {
 			c.Problem = map[string]string{"empty": "no readable text", "unreadable": "cannot be read", "oversized": "too large"}[l.reason]
@@ -156,8 +203,10 @@ func IngestCoverage(projectRoot, metaDir string, targets []string) (CoverageRepo
 			switch {
 			case c.SameAs != "":
 				c.Next = "covered by its copy"
+			case c.OutdatedNotes > 0:
+				c.Next = "it changed after a note cited it, review that note"
 			case c.ReceivedLines > 0 && c.ReceivedLines < c.Lines:
-				c.Next = "kn ingest continues it"
+				c.Next = "kn ingest --deep --all continues it"
 			case c.ReceivedLines == 0 && c.Subjects == 0 && c.CitingNotes == 0:
 				c.Next = "not read yet"
 			}

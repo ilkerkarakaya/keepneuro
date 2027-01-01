@@ -17,7 +17,7 @@ func focusFixture(t *testing.T) (root, meta string, opts IngestPlanOpts) {
 		"docs/board.md":  "# Board\n\n" + filler + "The LM5164 input voltage is 48 V here.\nOrder code LM5164DDAR.\n" + filler,
 		"docs/office.md": "# Office\n\n" + handbook.String(),
 	})
-	return root, meta, IngestPlanOpts{Targets: []string{"."}, Subjects: []Subject{{Name: "LM5164", Terms: []string{"LM5164"}}}}
+	return root, meta, IngestPlanOpts{Mode: IngestSubjects, Targets: []string{"."}, Subjects: []Subject{{Name: "LM5164", Terms: []string{"LM5164"}}}}
 }
 
 func TestFocusedRunSelectsAcrossDocuments(t *testing.T) {
@@ -102,15 +102,62 @@ func TestFocusedRunStaysInItsShare(t *testing.T) {
 		}
 	}
 	root, meta := ingestFixture(t, files)
-	p, err := PreviewIngest(root, meta, IngestPlanOpts{Targets: []string{"."}, Subjects: subjects})
+	p, err := PreviewIngest(root, meta, IngestPlanOpts{Mode: IngestSubjects, Targets: []string{"."}, Subjects: subjects})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.EstimatedTokens > p.CompleteTokens/4 || len(p.Subjects)+len(p.NotCovered) != 12 || len(p.Subjects) < 3 {
 		t.Errorf("focused %d of %d tokens, subjects %d, left out %d", p.EstimatedTokens, p.CompleteTokens, len(p.Subjects), len(p.NotCovered))
 	}
-	small, err := PreviewIngest(root, meta, IngestPlanOpts{Targets: []string{"."}, Subjects: subjects, Budget: 9000})
+	small, err := PreviewIngest(root, meta, IngestPlanOpts{Mode: IngestSubjects, Targets: []string{"."}, Subjects: subjects, Budget: 9000})
 	if err != nil || small.EstimatedTokens > 9000 || len(small.NotCovered) <= len(p.NotCovered) {
 		t.Errorf("limit 9000: %+v %v", small, err)
+	}
+}
+
+func TestLostSubjectIsReported(t *testing.T) {
+	root, meta, opts := focusFixture(t)
+	approve(t, root, meta, opts)
+	readAll(t, root, meta, subjectTokens)
+	writeSource(t, root, "docs/LM5164.md", "# Revised\n\nNo part is named here.\n")
+	writeSource(t, root, "docs/board.md", "# Revised\n\nNo part is named here.\n")
+	for name, o := range map[string]IngestPlanOpts{
+		"named by the user":  {Mode: IngestTopics, Targets: []string{"."}, Subjects: opts.Subjects},
+		"no longer proposed": {Mode: IngestSubjects, Targets: []string{"."}},
+	} {
+		if name == "no longer proposed" {
+			writeSource(t, root, ".brain/wiki/lm5164.md", "---\ntitle: Converter\n---\n\nThe LM5164 accepts 100 V.\n")
+		}
+		p, err := PreviewIngest(root, meta, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Packages != 0 || len(p.Lost) != 1 {
+			t.Errorf("%s: %+v", name, p)
+		}
+	}
+}
+
+func TestDigestPutsLimitsOfTheOwnDocumentFirst(t *testing.T) {
+	d := NewDigest([]IngestSource{
+		{SourcePath: "board.md", SourceSHA: "1", Chunks: []IngestChunk{{Heading: "Board", LineStart: 1, LineEnd: 3, Text: "# Board\n\nThe LM5164 supply voltage is 48 V here."}}},
+		{SourcePath: "LM5164.md", SourceSHA: "2", Chunks: []IngestChunk{{Heading: "LM5164", LineStart: 1, LineEnd: 9,
+			Text: "# LM5164\n\nMeasured at 24 V, 12 V, 5 V, 3 A, 2 A and 1 A.\n\n## Absolute Maximum Ratings\n| Pin | Value | Unit |\n| --- | --- | --- |\n| VIN | 100 | V |\n│ LM5164 │"}}},
+		{SourcePath: "errata.md", SourceSHA: "3", Chunks: []IngestChunk{{Heading: "Errata", LineStart: 1, LineEnd: 3, Text: "# Errata\n\nThe LM5164 supply voltage is 80 V at most."}}},
+	})
+	lines, different := d.Subject(Subject{Name: "LM5164", Terms: []string{"LM5164"}}, 700)
+	var got []string
+	for _, l := range lines {
+		got = append(got, l.Path+" "+l.Place+": "+l.Text)
+	}
+	all := strings.Join(got, "\n")
+	if limit, other := strings.Index(all, "LM5164.md L8: | VIN | 100 | V |"), strings.Index(all, "board.md L3:"); limit < 0 || other < limit {
+		t.Errorf("the limits of the own document are not first:\n%s", all)
+	}
+	if strings.Contains(all, "│") {
+		t.Errorf("a drawn box is no fact:\n%s", all)
+	}
+	if len(different) != 1 || different[0] != "supply voltage: 48 V in board.md L3, 80 V in errata.md L3" {
+		t.Errorf("different values: %q", different)
 	}
 }

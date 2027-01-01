@@ -19,6 +19,8 @@ func buildGraph(t *testing.T, files map[string]string) *Graph {
 		t.Fatal(err)
 	}
 	for rel, text := range files {
+		sha, _, _ := workspace.HashEvidenceBytes("docs/LM5164.md", []byte(files["docs/LM5164.md"]))
+		text = strings.ReplaceAll(text, "LM5164-SHA", sha)
 		p := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -52,7 +54,7 @@ var sampleProject = map[string]string{
 	"go.mod":               "module example.com/x\n",
 	"cmd/main.go":          "package main\n\nimport \"example.com/x/lib\"\n\nfunc main() { lib.Run() }\n",
 	"lib/lib.go":           "package lib\n\nfunc Run() {}\n",
-	".brain/wiki/power.md": "---\ntitle: Power supply\nevidence:\n    - path: docs/LM5164.md\n      line_start: 3\n      line_end: 3\n      excerpt: accepts 100 V\n    - path: secret/LM5164-x.md\n---\n\nThe LM5164 feeds everything. See [[wiki/tvs]] and `lib/lib.go`.\n",
+	".brain/wiki/power.md": "---\ntitle: Power supply\nevidence:\n    - path: docs/LM5164.md\n      line_start: 3\n      line_end: 3\n      sha256: LM5164-SHA\n      excerpt: accepts 100 V\n    - path: secret/LM5164-x.md\n---\n\nThe LM5164 feeds everything. See [[wiki/tvs]] and `lib/lib.go`.\n",
 	".brain/wiki/tvs.md":   "---\ntitle: Protection\nstatus: superseded\nevidence:\n    - docs/tvs.md\n---\n\nThe SMBJ51A limits the input.\n",
 }
 
@@ -115,8 +117,8 @@ func TestCardsLinkOnlyToExistingPages(t *testing.T) {
 	for _, c := range cards {
 		pages["_kn_map/"+strings.TrimSuffix(c.Rel, ".md")] = true
 		all += c.Rel + "\n" + c.Body
-		if strings.Contains(c.Body, "82.4") || strings.Contains(c.Body, "accepts 100 V") {
-			t.Errorf("card %s repeats source text", c.Rel)
+		if strings.Contains(c.Body, "private") {
+			t.Errorf("card %s quotes an ignored file", c.Rel)
 		}
 	}
 	for _, m := range wikiLinkRe().FindAllStringSubmatch(all, -1) {
@@ -124,7 +126,7 @@ func TestCardsLinkOnlyToExistingPages(t *testing.T) {
 			t.Errorf("broken link %s", m[1])
 		}
 	}
-	for _, want := range []string{"parts/LM5164.md", "documents/LM5164.md.md", "code/lib.md", "[[wiki/power|Power supply]]: L3", "`Run` in 1 files"} {
+	for _, want := range []string{"parts/LM5164.md", "documents/LM5164.md.md", "code/lib.md", "[[wiki/power|Power supply]]: L3", "`Run` in 1 files", "## Values and limits\n\n- L3: The SMBJ51A clamps at 82.4 V."} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no %q in the cards:\n%s", want, all)
 		}

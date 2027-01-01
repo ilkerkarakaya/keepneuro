@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -29,11 +30,14 @@ const (
 // Link kinds. Cites, Links and Uses are stated by the files themselves.
 // Mentions only means that a name occurs in a text, which can be a coincidence.
 const (
-	Cites    = "cites"
-	Links    = "links to"
-	Uses     = "uses"
-	Mentions = "mentions"
-	Variant  = "variant of"
+	Cites = "cites"
+	// CitedOlder is a citation of a document that has changed since. It is
+	// history and no evidence, so paths do not use it.
+	CitedOlder = "cites an older version of"
+	Links      = "links to"
+	Uses       = "uses"
+	Mentions   = "mentions"
+	Variant    = "variant of"
 )
 
 // Node is a document, note, code file or part name.
@@ -57,6 +61,7 @@ type Graph struct {
 	// Limits says what was left out, for example very large projects.
 	Limits []string
 	near   map[string][]*Link
+	digest *consistency.Digest
 }
 
 const (
@@ -105,7 +110,8 @@ func (b *builder) link(from, to, kind, where, name string, count int) {
 
 type passage struct {
 	heading, body string
-	line, page    int
+	line, end     int
+	page          int
 }
 
 // Build reads the index and the notes and connects them. It never calls a
@@ -114,15 +120,37 @@ func Build(ctx context.Context, store *index.Store) (*Graph, error) {
 	b := &builder{&Graph{Nodes: map[string]*Node{}}, map[linkKey]*Link{}}
 	docs := map[string][]passage{}
 	code := map[string]bool{}
-	rows, err := store.DB().QueryContext(ctx, `SELECT path, kind, status FROM files WHERE derived = 0 AND sha256 != '' ORDER BY path`)
+	hashes := map[string]string{}
+	rh, err := os.OpenRoot(store.CanonicalRoot())
+	if err != nil {
+		return nil, err
+	}
+	defer rh.Close()
+	matcher, err := workspace.NewIgnoreMatcherForRoot(rh, store.CanonicalRoot(), nil)
+	if err != nil {
+		return nil, err
+	}
+	// The index can be older than the files and the ignore rules.
+	visible := func(rel string) bool {
+		if matcher.EnsurePath(rel) != nil || matcher.Match(rel, false) {
+			return false
+		}
+		fi, err := rh.Lstat(filepath.FromSlash(rel))
+		return err == nil && fi.Mode().IsRegular()
+	}
+	rows, err := store.DB().QueryContext(ctx, `SELECT path, kind, status, sha256 FROM files WHERE derived = 0 AND sha256 != '' ORDER BY path`)
 	if err != nil {
 		return nil, err
 	}
 	err = each(rows, func() error {
-		var p, kind, status string
-		if err := rows.Scan(&p, &kind, &status); err != nil {
+		var p, kind, status, sha string
+		if err := rows.Scan(&p, &kind, &status, &sha); err != nil {
 			return err
 		}
+		if !visible(p) {
+			return nil
+		}
+		hashes[p] = sha
 		switch kind {
 		case "markdown", "pdf", "docx", "text":
 			n := b.node(p, Document, path.Base(p))
@@ -141,7 +169,7 @@ func Build(ctx context.Context, store *index.Store) (*Graph, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err = store.DB().QueryContext(ctx, `SELECT p.file_path, p.heading, p.body, p.line_start, p.page FROM passages p JOIN files f ON f.path = p.file_path
+	rows, err = store.DB().QueryContext(ctx, `SELECT p.file_path, p.heading, p.body, p.line_start, p.line_end, p.page FROM passages p JOIN files f ON f.path = p.file_path
 		WHERE f.derived = 0 AND f.kind IN ('markdown','pdf','docx','text') ORDER BY p.file_path, p.id`)
 	if err != nil {
 		return nil, err
@@ -149,10 +177,12 @@ func Build(ctx context.Context, store *index.Store) (*Graph, error) {
 	err = each(rows, func() error {
 		var f string
 		var p passage
-		if err := rows.Scan(&f, &p.heading, &p.body, &p.line, &p.page); err != nil {
+		if err := rows.Scan(&f, &p.heading, &p.body, &p.line, &p.end, &p.page); err != nil {
 			return err
 		}
-		docs[f] = append(docs[f], p)
+		if _, ok := docs[f]; ok {
+			docs[f] = append(docs[f], p)
+		}
 		return nil
 	})
 	if err != nil {
@@ -174,7 +204,14 @@ func Build(ctx context.Context, store *index.Store) (*Graph, error) {
 	}
 	for _, n := range notes {
 		for _, e := range n.Evidence {
-			b.link(n.Path, e.Path, Cites, placeOf(e.LineStart, e.Page), "", 1)
+			switch e.State {
+			case consistency.EvidenceCurrent:
+				b.link(n.Path, e.Path, Cites, placeOf(e.LineStart, e.Page), "", 1)
+			case consistency.EvidenceUnpinned: // the place may have moved
+				b.link(n.Path, e.Path, Cites, "", "", 1)
+			default:
+				b.link(n.Path, e.Path, CitedOlder, "", "", 1)
+			}
 		}
 		b.textLinks(n.Path, []passage{{body: n.Body}})
 	}
@@ -183,6 +220,15 @@ func Build(ctx context.Context, store *index.Store) (*Graph, error) {
 	}
 	b.addParts(docs, notes)
 	b.g.finish()
+	var texts []consistency.IngestSource
+	for _, d := range sortedPaths(docs) {
+		s := consistency.IngestSource{SourcePath: d, SourceSHA: hashes[d]}
+		for _, p := range docs[d] {
+			s.Chunks = append(s.Chunks, consistency.IngestChunk{Heading: p.heading, LineStart: p.line, LineEnd: p.end, Page: p.page, Text: p.body})
+		}
+		texts = append(texts, s)
+	}
+	b.g.digest = consistency.NewDigest(texts)
 	return b.g, nil
 }
 

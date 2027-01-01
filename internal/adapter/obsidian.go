@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/projectmap"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
 	"github.com/ilkerkarakaya/keepneuro/internal/security"
 	"github.com/ilkerkarakaya/keepneuro/internal/workspace"
@@ -35,7 +36,8 @@ type ObsidianOpts struct {
 	DryRun bool
 	// Map also writes a card for each connected document, shared name and code
 	// folder. It reads the whole index, so only explicit commands ask for it.
-	Map bool
+	Map   bool
+	Graph *projectmap.Graph // a map that was just built, or nil
 }
 
 // ObsidianReport summarizes the local Obsidian vault setup inside <root>/.brain/.
@@ -56,6 +58,7 @@ type ObsidianReport struct {
 	CodeCards      int      `json:"code_cards"`
 	CardsWritten   int      `json:"cards_written"`
 	CardsRemoved   int      `json:"cards_removed"`
+	CardDir        string   `json:"card_folder,omitempty"`
 	Warnings       []string `json:"warnings,omitempty"`
 }
 
@@ -306,7 +309,7 @@ func SetupObsidian(root string, opts ObsidianOpts) (ObsidianReport, error) {
 			return rep, fmt.Errorf("map cards: %w", err)
 		}
 		rep.DocumentCards, rep.NameCards, rep.CodeCards = cards.Documents, cards.Parts, cards.Code
-		rep.CardsWritten, rep.CardsRemoved = cards.Written, cards.Removed
+		rep.CardsWritten, rep.CardsRemoved, rep.CardDir = cards.Written, cards.Removed, schema.BrainMapDirRel(brainDir)
 		rep.Preserved = append(rep.Preserved, cards.Preserved...)
 		rep.Warnings = append(rep.Warnings, cards.Limits...)
 	}

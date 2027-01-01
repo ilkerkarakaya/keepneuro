@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/projectmap"
 )
 
@@ -25,7 +26,8 @@ func runMap(ctx context.Context, rest []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, mapUsage)
 		return 2
 	}
-	store, _, err := openRO(*root)
+	// Changed, moved and newly ignored files must not show up as they were.
+	store, err := openSynced(ctx, *root)
 	if err != nil {
 		return fail(stderr, sub, err)
 	}
@@ -73,6 +75,29 @@ func runMap(ctx context.Context, rest []string, stdout, stderr io.Writer) int {
 	fmt.Fprint(stdout, g.DescribePath(ends[0], path))
 	printLimits(stdout, g)
 	return 0
+}
+
+// openSynced opens the index of a project that is set up, after an incremental
+// sync.
+func openSynced(ctx context.Context, root string) (*index.Store, error) {
+	ro, _, err := openRO(root) // refuses projects that are not set up
+	if err != nil {
+		return nil, err
+	}
+	_ = ro.Close()
+	canonRoot, stateDir, _, err := resolveEnv(root)
+	if err != nil {
+		return nil, err
+	}
+	store, err := index.Open(stateDir, canonRoot)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := store.Sync(ctx, canonRoot, false); err != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("the index could not be refreshed: %w", err)
+	}
+	return store, nil
 }
 
 func printLimits(w io.Writer, g *projectmap.Graph) {

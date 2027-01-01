@@ -10,7 +10,7 @@ import (
 )
 
 // Card is one generated Markdown page of the map. Rel is relative to the map
-// folder. Cards hold names, places and links, but no text of the sources.
+// folder. Cards hold names, places, links and quoted lines with values.
 type Card struct {
 	Rel, Body string
 }
@@ -29,7 +29,7 @@ func (g *Graph) Cards(mapDir, brainDir string) ([]Card, []string) {
 	for _, id := range sortedPaths(g.Nodes) {
 		n := g.Nodes[id]
 		switch {
-		case n.Kind == Document && len(g.near[id]) > 0:
+		case n.Kind == Document && (len(g.near[id]) > 0 || g.hasKeyLines(id)):
 			docs = append(docs, n)
 		case n.Kind == Part:
 			parts = append(parts, n)
@@ -175,6 +175,7 @@ func (c *cardWriter) part(n *Node) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\nA name that several documents share. The places below only show where it is written.\n", inline(n.Title))
 	c.list(&b, "Notes", c.pick(n.ID, Mentions, false, NoteKind), from)
+	c.keyLines(&b, n.ID, partDigestTokens)
 	c.list(&b, "Documents", c.pick(n.ID, Mentions, false, Document), from)
 	c.list(&b, "Longer forms", c.pick(n.ID, Variant, false), from)
 	c.list(&b, "Longer form of", c.pick(n.ID, Variant, true), to)
@@ -192,6 +193,8 @@ func (c *cardWriter) document(n *Node) string {
 		b.WriteString("\nNo note cites this document yet.\n")
 	}
 	c.list(&b, "Notes that cite it", cited, from)
+	c.list(&b, "Notes that cite an older version", c.pick(n.ID, CitedOlder, false), from)
+	c.keyLines(&b, n.ID, documentDigestTokens)
 	c.list(&b, "Links to", c.pick(n.ID, Links, true), to)
 	c.list(&b, "Linked from", c.pick(n.ID, Links, false), from)
 	c.list(&b, "Names in it", c.pick(n.ID, Mentions, true), to)

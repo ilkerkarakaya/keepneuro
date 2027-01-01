@@ -64,22 +64,24 @@ type mapCardsReport struct {
 // writeMapCards brings the card folder up to date. It writes only what changed.
 func writeMapCards(ctx context.Context, canonRoot, brainDir string, opts ObsidianOpts) (mapCardsReport, error) {
 	var rep mapCardsReport
-	cfg, err := schema.LoadConfig(canonRoot)
-	if err != nil {
-		return rep, err
-	}
-	ps, err := workspace.ResolveProjectState(canonRoot, cfg.StateDir, cfg.StateMode, workspace.ResolveStateOpts{})
-	if err != nil {
-		return rep, err
-	}
-	store, err := index.OpenReadOnly(ps.StateDir, canonRoot)
-	if err != nil {
-		return rep, err
-	}
-	defer store.Close()
-	g, err := projectmap.Build(ctx, store)
-	if err != nil {
-		return rep, err
+	g := opts.Graph
+	if g == nil {
+		cfg, err := schema.LoadConfig(canonRoot)
+		if err != nil {
+			return rep, err
+		}
+		ps, err := workspace.ResolveProjectState(canonRoot, cfg.StateDir, cfg.StateMode, workspace.ResolveStateOpts{})
+		if err != nil {
+			return rep, err
+		}
+		store, err := index.OpenReadOnly(ps.StateDir, canonRoot)
+		if err != nil {
+			return rep, err
+		}
+		defer store.Close()
+		if g, err = projectmap.Build(ctx, store); err != nil {
+			return rep, err
+		}
 	}
 	mapDir := schema.BrainMapDirRel(brainDir)
 	cards, limits := g.Cards(path.Base(mapDir), brainDir)

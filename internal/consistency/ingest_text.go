@@ -27,10 +27,28 @@ type streamLine struct {
 	no   int    // line number, or the line within a page
 	page string // "p4", or "" for numbered lines
 	in   string // heading path, or a line range for text without line numbers
+	low  string // text in lower case, to find names in it
+	key  bool   // below a title such as "Absolute Maximum Ratings"
 }
 
 // stream turns the passages of a source into one sequence of lines.
 func (s IngestSource) stream() []streamLine {
+	out := s.streamText()
+	key := false
+	for i := range out {
+		l := &out[i]
+		l.low = foldLine(l.text)
+		if len(l.text) < 90 && keySectionRe().MatchString(l.low) {
+			key = true
+		} else if key && (strings.HasPrefix(l.text, "#") || l.page != "" && pdfTitleRe().MatchString(l.text)) {
+			key = false
+		}
+		l.key = key
+	}
+	return out
+}
+
+func (s IngestSource) streamText() []streamLine {
 	var out []streamLine
 	for _, c := range s.Chunks {
 		lines := strings.Split(strings.TrimRight(c.Text, "\n"), "\n")
@@ -41,21 +59,21 @@ func (s IngestSource) stream() []streamLine {
 		switch {
 		case c.Page > 0:
 			for i, l := range lines {
-				out = append(out, streamLine{squeeze(l), i + 1, "p" + strconv.Itoa(c.Page), ""})
+				out = append(out, streamLine{text: squeeze(l), no: i + 1, page: "p" + strconv.Itoa(c.Page)})
 			}
 		case c.LineEnd-c.LineStart+1 == len(lines):
 			// Blank lines between passages keep the line numbers in step.
 			if n := len(out); n > 0 && out[n-1].page == "" && c.LineStart > out[n-1].no+1 && c.LineStart <= out[n-1].no+1+maxLineGap {
 				for no := out[n-1].no + 1; no < c.LineStart; no++ {
-					out = append(out, streamLine{"", no, "", heading})
+					out = append(out, streamLine{no: no, in: heading})
 				}
 			}
 			for i, l := range lines {
-				out = append(out, streamLine{squeeze(l), c.LineStart + i, "", heading})
+				out = append(out, streamLine{text: squeeze(l), no: c.LineStart + i, in: heading})
 			}
 		default:
 			for i, l := range lines {
-				out = append(out, streamLine{squeeze(l), i + 1, fmt.Sprintf("L%d-L%d", c.LineStart, c.LineEnd), ""})
+				out = append(out, streamLine{text: squeeze(l), no: i + 1, page: fmt.Sprintf("L%d-L%d", c.LineStart, c.LineEnd)})
 			}
 		}
 	}
@@ -95,6 +113,8 @@ func place(lines []streamLine, from, to int) string {
 		return fmt.Sprintf("L%d-L%d", a.no, b.no)
 	case from == 0 || lines[from-1].page != a.page:
 		return a.page
+	case a.no == b.no:
+		return fmt.Sprintf("%s line %d", a.page, a.no)
 	}
 	return fmt.Sprintf("%s lines %d-%d", a.page, a.no, b.no)
 }

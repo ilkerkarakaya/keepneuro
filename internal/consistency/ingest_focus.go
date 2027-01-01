@@ -47,7 +47,25 @@ type runSubject struct {
 var (
 	limitWordRe = lazy.Regexp(`(?i)\b(?:max(?:imum)?|min(?:imum)?|typ(?:ical)?|absolute|limit|rated|must|shall|never|only|not|warning|caution|error|fail\w*|risk\w*|required|recommend\w*|because|instead|TODO|open)\b|(?:^|[^\p{L}])(?:azami|asgari|mutlak|sınır|zorunlu|asla|yalnız|değil|uyarı|dikkat|hata|risk|eksik|öner\w*|çünkü|yerine|uyuşmaz\w*|çeliş\w*|açık|karar)`)
 	numberSeqRe = lazy.Regexp(`\d+(?:[.,]\d+)?`)
+	// Sections of a datasheet that hold the limits. A new numbered title ends them.
+	keySectionRe = lazy.Regexp(`absolute\s+maximum|recommended\s+operating|operating\s+conditions|electrical\s+characteristics|mutlak\s+(?:maksimum|azami)|çalışma\s+koşul|elektriksel\s+özellik`)
+	pdfTitleRe   = lazy.Regexp(`^\d{1,2}(?:\.\d{1,2}){0,3}\.?\s+\p{Lu}[^.]{2,70}$`)
+	drawnRe      = lazy.Regexp(`[│┃┤├┬┴┼─━═║╔╗╚╝┌┐└┘▼▲►◄]`)
 )
+
+// saysSomething rejects lines that are no use without their surroundings, such
+// as the axis of a chart ("V 1.5V 6V") or a drawn box.
+func saysSomething(text string) bool {
+	if drawnRe().MatchString(text) && len(extract.Quantities(text)) == 0 {
+		return false
+	}
+	for _, w := range labelWordRe().FindAllString(text, -1) {
+		if len([]rune(w)) >= 3 && !linkWords[foldLine(w)] && !extract.IsUnit(w) {
+			return true
+		}
+	}
+	return false
+}
 
 func foldLine(s string) string { return strings.ToLower(s) }
 
@@ -92,7 +110,10 @@ const (
 // most for its length, again and again: values that are not in the package
 // yet, limits and conditions, and the name itself. The order is stable, so the
 // same documents always give the same package.
-func focusSubject(sub Subject, sources []runSource, lines [][]streamLine, limit int) runSubject {
+//
+// limits raises the weight of lines below titles such as "Absolute Maximum
+// Ratings". A short digest needs them more than a package that is compared.
+func focusSubject(sub Subject, sources []runSource, lines [][]streamLine, limit int, limits float64) runSubject {
 	out := runSubject{Name: sub.Name, Docs: map[string]string{}}
 	terms := make([]string, 0, len(sub.Terms))
 	for _, t := range sub.Terms {
@@ -126,7 +147,7 @@ func focusSubject(sub Subject, sources []runSource, lines [][]streamLine, limit 
 			if strings.TrimSpace(l.text) == "" {
 				continue
 			}
-			hit := mentionsTerm(foldLine(l.text), terms)
+			hit := mentionsTerm(l.low, terms)
 			if strings.HasPrefix(l.text, "#") {
 				title = hit
 			} else if !title && l.in != "" && (n == 0 || lines[i][n-1].in != l.in) {
@@ -138,7 +159,7 @@ func focusSubject(sub Subject, sources []runSource, lines [][]streamLine, limit 
 			if hit || title {
 				about.WriteString(l.text + "\n")
 			}
-			if len(l.text) < 4 || count[l.text] > 2 || strings.HasPrefix(l.text, "#") || strings.Trim(l.text, "|-: =") == "" {
+			if len(l.text) < 4 || count[l.text] > 2 || strings.HasPrefix(l.text, "#") || strings.Trim(l.text, "|-: =") == "" || !saysSomething(l.text) {
 				continue
 			}
 			f := &focusLine{source: i, at: n}
@@ -159,6 +180,9 @@ func focusSubject(sub Subject, sources []runSource, lines [][]streamLine, limit 
 			}
 			if len(f.values) == 0 && isTableRow(l.text) && numberSeqRe().MatchString(l.text) {
 				f.score += 0.5
+			}
+			if l.key && numberSeqRe().MatchString(l.text) {
+				f.score++
 			}
 			if f.score > 0 || len(f.values) > 0 {
 				found = append(found, f)
@@ -181,7 +205,9 @@ func focusSubject(sub Subject, sources []runSource, lines [][]streamLine, limit 
 	byLength := func(a, b []*focusLine) int { return cmp.Compare(len(b), len(a)) }
 	slices.SortStableFunc(own, byLength)
 	slices.SortStableFunc(side, byLength)
-	own, side = own[:min(len(own), maxOwnDocs)], side[:min(len(side), maxSideDocs)]
+	// A small package about fewer documents says more than one line of each.
+	most := max(2, limit/250)
+	own, side = own[:min(len(own), maxOwnDocs, most)], side[:min(len(side), maxSideDocs, most)]
 
 	taken, seenText, seenValue, open := map[[2]int]bool{}, map[string]bool{}, map[string]int{}, map[int]bool{}
 	used := 0
@@ -190,6 +216,9 @@ func focusSubject(sub Subject, sources []runSource, lines [][]streamLine, limit 
 		for _, v := range f.values {
 			// A second source for a value is worth something, a third is not.
 			g += []float64{1.5, 0.4, 0}[min(seenValue[v], 2)] * (1 + 0.25*float64(min(inDocs[v]-1, 3)))
+		}
+		if lines[f.source][f.at].key && numberSeqRe().MatchString(lines[f.source][f.at].text) {
+			g *= limits
 		}
 		return g / float64(len(lines[f.source][f.at].text)+60)
 	}
@@ -296,9 +325,37 @@ var linkWords = map[string]bool{"the": true, "and": true, "with": true, "from": 
 
 var labelWordRe = lazy.Regexp(`[\p{L}][\p{L}\d_]*`)
 
+// symbolUnit says which unit a symbol such as VIN or IOUT stands for.
+var symbolUnit = map[byte]string{'V': "V", 'I': "A"}
+
+// labelOf names what a value is: the two words before it, or a symbol such as
+// VIN. A single ordinary word, such as "total", says too little.
+func labelOf(before string, terms []string, unit string) string {
+	words := labelWordRe().FindAllString(before, -1)
+	words = slices.DeleteFunc(words, func(w string) bool {
+		low := foldLine(w)
+		return len([]rune(w)) < 3 || mentionsTerm(low, terms) || linkWords[low]
+	})
+	if len(words) == 0 {
+		return ""
+	}
+	last := words[len(words)-1]
+	if strings.ToUpper(last) == last && strings.IndexByte("VI", last[0]) >= 0 {
+		if symbolUnit[last[0]] != unit {
+			return ""
+		}
+		return foldLine(last)
+	}
+	if len(words) == 1 {
+		return ""
+	}
+	return foldLine(words[len(words)-2] + " " + last)
+}
+
 // disagreements lists places where documents give different values for the same
 // label of a subject. Different conditions can explain them, so this is a hint
-// where to look and not a finding.
+// where to look and not a finding. A document that gives several values for a
+// label lists conditions, so it is not compared.
 func disagreements(terms []string, sources []runSource, lines [][]streamLine) []string {
 	if len(terms) == 0 {
 		return nil
@@ -315,8 +372,8 @@ func disagreements(terms []string, sources []runSource, lines [][]streamLine) []
 		}
 		mine := mentionsTerm(foldLine(src.Path), terms)
 		for n, l := range lines[i] {
-			folded := foldLine(l.text)
-			if !mine && !mentionsTerm(folded, terms) {
+			folded := l.low
+			if !mine && !mentionsTerm(folded, terms) || !strings.ContainsAny(folded, "0123456789") {
 				continue
 			}
 			qs := extract.Quantities(l.text)
@@ -328,14 +385,9 @@ func disagreements(terms []string, sources []runSource, lines [][]streamLine) []
 				if at < 0 {
 					continue
 				}
-				words := labelWordRe().FindAllString(folded[:at], -1)
-				words = slices.DeleteFunc(words, func(w string) bool { return len([]rune(w)) < 3 || mentionsTerm(w, terms) || linkWords[w] })
-				if len(words) == 0 {
+				label := labelOf(l.text[:min(at, len(l.text))], terms, q.Base)
+				if label == "" {
 					continue
-				}
-				label := words[len(words)-1]
-				if len(words) > 1 {
-					label = words[len(words)-2] + " " + label
 				}
 				label += " " + q.Base
 				if byLabel[label] == nil {
@@ -348,6 +400,11 @@ func disagreements(terms []string, sources []runSource, lines [][]streamLine) []
 	var out []string
 	for _, label := range slices.Sorted(maps.Keys(byLabel)) {
 		docs := byLabel[label]
+		for d, vs := range docs {
+			if slices.ContainsFunc(vs, func(v value) bool { return v.value != vs[0].value }) {
+				delete(docs, d)
+			}
+		}
 		if len(docs) < 2 {
 			continue
 		}
@@ -414,8 +471,8 @@ func focusText(sub runSubject, sources []runSource, load sourceLoader) (string, 
 	return b.String(), nil
 }
 
-// reviewLine says why a subject is due again and which pages speak about it.
-func reviewLine(sub Subject, before, now map[string]string, notes []Note) string {
+// reviewLine says what changed about a subject and which pages speak about it.
+func reviewLine(sub Subject, before, now map[string]string, notes []Note) (line string, hasPages bool) {
 	added, changed, gone := 0, 0, 0
 	for d, h := range now {
 		if old, ok := before[d]; !ok {
@@ -438,7 +495,9 @@ func reviewLine(sub Subject, before, now map[string]string, notes []Note) string
 			why = append(why, fmt.Sprintf("%d %s", c.n, c.what))
 		}
 	}
-	line := fmt.Sprintf("%s (sources: %s)", sub.Name, strings.Join(why, ", "))
+	if line = sub.Name; len(why) > 0 {
+		line += fmt.Sprintf(" (sources: %s)", strings.Join(why, ", "))
+	}
 	terms := make([]string, len(sub.Terms))
 	for i, t := range sub.Terms {
 		terms[i] = foldLine(t)
@@ -460,5 +519,5 @@ func reviewLine(sub Subject, before, now map[string]string, notes []Note) string
 	if len(pages) > 0 {
 		line += ": " + strings.Join(pages[:min(len(pages), 5)], ", ")
 	}
-	return line
+	return line, len(pages) > 0
 }

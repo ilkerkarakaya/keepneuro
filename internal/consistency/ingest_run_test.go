@@ -35,6 +35,9 @@ func writeSource(t *testing.T, root, rel, text string) {
 
 func approve(t *testing.T, root, meta string, o IngestPlanOpts) IngestPlan {
 	t.Helper()
+	if o.Mode == "" {
+		o.Mode = IngestComplete
+	}
 	if o.Targets == nil {
 		o.Targets = []string{"."}
 	}
@@ -173,14 +176,14 @@ func TestIngestRunHandsOutEveryLine(t *testing.T) {
 		t.Errorf("coverage: %+v %v", cov, err)
 	}
 	// A second preview has nothing left, until one file changes.
-	if p, _ := PreviewIngest(root, meta, IngestPlanOpts{Targets: []string{"."}}); p.Packages != 0 {
+	if p, _ := PreviewIngest(root, meta, IngestPlanOpts{Mode: IngestComplete, Targets: []string{"."}}); p.Packages != 0 {
 		t.Errorf("second preview: %+v", p)
 	}
 	writeSource(t, root, "docs/b.md", shared+"New line 7 V\n")
-	if p, _ := PreviewIngest(root, meta, IngestPlanOpts{Targets: []string{"."}}); p.EstimatedTokens == 0 || p.EstimatedTokens > 500 || p.Completed != 4 {
+	if p, _ := PreviewIngest(root, meta, IngestPlanOpts{Mode: IngestComplete, Targets: []string{"."}}); p.EstimatedTokens == 0 || p.EstimatedTokens > 500 || p.Completed != 4 {
 		t.Errorf("preview after one change: %+v", p)
 	}
-	if p, _ := PreviewIngest(root, meta, IngestPlanOpts{Targets: []string{"."}, Restart: true}); p.EstimatedTokens < plan.EstimatedTokens {
+	if p, _ := PreviewIngest(root, meta, IngestPlanOpts{Mode: IngestComplete, Targets: []string{"."}, Restart: true}); p.EstimatedTokens < plan.EstimatedTokens {
 		t.Errorf("restart: %+v", p)
 	}
 }
@@ -190,7 +193,7 @@ func TestIngestRunNeedsApprovalAndStopsAtLimit(t *testing.T) {
 	if _, err := NextIngestPackage(root, meta, 0, 0, ""); !errors.Is(err, ErrNoIngestRun) {
 		t.Fatalf("a package without approval: %v", err)
 	}
-	o := IngestPlanOpts{Targets: []string{"."}, Budget: 9000, Assistant: "claude"}
+	o := IngestPlanOpts{Mode: IngestComplete, Targets: []string{"."}, Budget: 9000, Assistant: "claude"}
 	p, err := PreviewIngest(root, meta, o)
 	if err != nil {
 		t.Fatal(err)
@@ -223,7 +226,7 @@ func TestIngestRunNeedsApprovalAndStopsAtLimit(t *testing.T) {
 		t.Fatalf("stopped after %d packages", received)
 	}
 	// A new approval continues after the parts that arrived.
-	p2, err := PreviewIngest(root, meta, IngestPlanOpts{Targets: []string{"."}})
+	p2, err := PreviewIngest(root, meta, IngestPlanOpts{Mode: IngestComplete, Targets: []string{"."}})
 	if err != nil || p2.EstimatedTokens >= p.EstimatedTokens-total/2 {
 		t.Errorf("no progress was kept: before %d, now %d, %v", p.EstimatedTokens, p2.EstimatedTokens, err)
 	}
@@ -287,5 +290,135 @@ func TestApplyCompletesShortHash(t *testing.T) {
 	raw, _ := os.ReadFile(filepath.Join(root, ".brain", "wiki", "a.md"))
 	if m := regexp.MustCompile(`sha256: ([0-9a-f]+)\n +excerpt`).FindSubmatch(raw); m == nil || len(m[1]) != 64 {
 		t.Fatalf("the page must store the full hash:\n%s", raw)
+	}
+}
+
+func TestEmptyPlanNeverHandsOutText(t *testing.T) {
+	root, meta := ingestFixture(t, map[string]string{"manual.md": "# Blue actuator\nThe pressure is 5 V. Sentinel42.\n"})
+	complete := IngestPlanOpts{Mode: IngestComplete, Targets: []string{"."}}
+	topic := func(words ...string) IngestPlanOpts {
+		return IngestPlanOpts{Mode: IngestTopics, Targets: []string{"."}, Subjects: []Subject{{Name: words[0], Terms: words}}}
+	}
+	preview := func(o IngestPlanOpts) IngestPlan {
+		t.Helper()
+		p, err := PreviewIngest(root, meta, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	rejected := func(name string, o IngestPlanOpts) {
+		t.Helper()
+		p := preview(o)
+		if p.Packages != 0 || p.EstimatedTokens != 0 || p.Mode != o.Mode {
+			t.Fatalf("%s: %+v", name, p)
+		}
+		if p.ID == preview(complete).ID {
+			t.Errorf("%s has the id of a complete reading", name)
+		}
+		if _, err := StartIngest(root, meta, p.ID, o); !errors.Is(err, ErrIngestEmpty) {
+			t.Errorf("%s was approved: %v", name, err)
+		}
+		if _, err := StartIngest(root, meta, p.ID, complete); err == nil {
+			t.Errorf("%s: its id approved a complete reading", name)
+		}
+		if pkg, err := NextIngestPackage(root, meta, 0, 0, ""); pkg.Text != "" || err == nil {
+			t.Errorf("%s: text was handed out: %q %v", name, pkg.Text, err)
+		}
+	}
+	rejected("a topic that no document mentions", topic("NoMatch"))
+	rejected("no subjects at all", IngestPlanOpts{Mode: IngestSubjects, Targets: []string{"."}})
+	if _, err := PreviewIngest(root, meta, IngestPlanOpts{Targets: []string{"."}}); err == nil {
+		t.Error("a plan without a mode was accepted")
+	}
+
+	approve(t, root, meta, topic("pressure"))
+	readAll(t, root, meta, subjectTokens)
+	p := preview(topic("pressure"))
+	if len(p.UpToDate) != 1 {
+		t.Errorf("an unchanged topic: %+v", p)
+	}
+	if _, err := StartIngest(root, meta, p.ID, topic("pressure")); !errors.Is(err, ErrIngestEmpty) {
+		t.Errorf("an unchanged topic was approved: %v", err)
+	}
+	if pkg, err := NextIngestPackage(root, meta, 0, 0, ""); pkg.Text != "" || err != nil || !pkg.Done {
+		t.Errorf("after the run: %+v %v", pkg, err)
+	}
+
+	// An empty plan leaves a waiting run alone.
+	approve(t, root, meta, complete)
+	first, err := NextIngestPackage(root, meta, 0, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = preview(topic("NoMatch"))
+	if p.Unfinished == "" {
+		t.Error("the preview does not mention the waiting run")
+	}
+	if _, err := StartIngest(root, meta, p.ID, topic("NoMatch")); !errors.Is(err, ErrIngestEmpty) {
+		t.Error(err)
+	}
+	if again, err := NextIngestPackage(root, meta, 0, 0, ""); err != nil || again.Text != first.Text {
+		t.Errorf("the waiting run changed: %v", err)
+	}
+}
+
+func TestRepeatedApprovalKeepsTheLimit(t *testing.T) {
+	root, meta := ingestFixture(t, map[string]string{"a.md": longManual(200)})
+	o := IngestPlanOpts{Mode: IngestComplete, Targets: []string{"."}, Budget: 3000, Assistant: "claude"}
+	p := approve(t, root, meta, o)
+	if p.Spent != 0 {
+		t.Fatalf("new plan: %+v", p)
+	}
+	first, err := NextIngestPackage(root, meta, 0, 0, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := StartIngest(root, meta, p.ID, o)
+	if err != nil || again.Spent != first.Spent || again.Budget != 3000 {
+		t.Fatalf("repeated approval: %+v %v", again, err)
+	}
+	if _, err := NextIngestPackage(root, meta, 0, 0, "claude"); !errors.Is(err, ErrIngestBudget) {
+		t.Errorf("the limit started again: %v", err)
+	}
+	// Only a new preview can approve more, and it has another id.
+	p2, err := PreviewIngest(root, meta, o)
+	if err != nil || p2.ID == p.ID || p2.Unfinished == "" {
+		t.Fatalf("new preview: %+v %v", p2, err)
+	}
+	if _, err := StartIngest(root, meta, p2.ID, o); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := NextIngestPackage(root, meta, 0, 0, "claude"); err != nil || got.Spent != first.Tokens {
+		t.Errorf("after the new approval: spent %d, %v", got.Spent, err)
+	}
+	for _, other := range []string{"codex", ""} {
+		if got, err := NextIngestPackage(root, meta, 0, 0, other); !errors.Is(err, ErrIngestAssistant) || got.Text != "" {
+			t.Errorf("assistant %q continued the run of claude: %v", other, err)
+		}
+	}
+}
+
+func TestSmallestLimitStillWorks(t *testing.T) {
+	root, meta := ingestFixture(t, map[string]string{"a.md": "# A\nOne short line with 5 V.\n", "b.md": longManual(300)})
+	for _, tc := range []struct {
+		budget int
+		target string
+		ok     bool
+	}{{999, "a.md", false}, {1000, "a.md", false}, {MinIngestBudget - 1, "a.md", false}, {MinIngestBudget, "a.md", true}, {MinIngestBudget, "b.md", true}} {
+		o := IngestPlanOpts{Mode: IngestComplete, Targets: []string{tc.target}, Budget: tc.budget}
+		p, err := PreviewIngest(root, meta, o)
+		if (err == nil) != tc.ok {
+			t.Fatalf("limit %d: %v", tc.budget, err)
+		}
+		if !tc.ok {
+			continue
+		}
+		if _, err := StartIngest(root, meta, p.ID, o); err != nil {
+			t.Fatal(err)
+		}
+		if pkg, err := NextIngestPackage(root, meta, 0, 0, ""); err != nil || pkg.Text == "" || pkg.Spent > tc.budget {
+			t.Errorf("%s with limit %d: %d tokens, %v", tc.target, tc.budget, pkg.Spent, err)
+		}
 	}
 }

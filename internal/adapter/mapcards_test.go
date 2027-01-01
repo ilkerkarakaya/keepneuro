@@ -72,7 +72,7 @@ func TestMapCardsNeverOverwriteEdits(t *testing.T) {
 		t.Errorf("%d map files are searchable, %v", indexed, err)
 	}
 	_ = st.Close()
-	if p, err := consistency.PreviewIngest(root, state, consistency.IngestPlanOpts{Targets: []string{".brain/_kn_map"}}); err == nil && p.Documents != 0 {
+	if p, err := consistency.PreviewIngest(root, state, consistency.IngestPlanOpts{Mode: consistency.IngestComplete, Targets: []string{".brain/_kn_map"}}); err == nil && p.Documents != 0 {
 		t.Errorf("map files can be ingested: %+v", p)
 	}
 	const hub, card, gone = ".brain/_kn_map.md", ".brain/_kn_map/parts/LM5164.md", ".brain/_kn_map/parts/SMBJ51A.md"

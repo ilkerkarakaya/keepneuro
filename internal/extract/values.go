@@ -71,6 +71,13 @@ func initQuantities() {
 	})
 }
 
+// IsUnit reports whether a word is a measurement unit.
+func IsUnit(w string) bool {
+	initQuantities()
+	_, ok := measureUnits[w]
+	return ok
+}
+
 // parseNumber reads "3.3", "3,3", "1,000" and "1.000,5". A separator followed
 // by three digits is ambiguous, so both readings are returned.
 func parseNumber(s string) []float64 {

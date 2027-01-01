@@ -143,6 +143,20 @@ type citedNote struct {
 	Kind     string          `yaml:"kind"`
 	Status   string          `yaml:"status"`
 	Evidence []citedEvidence `yaml:"evidence"`
+	Hashes   yaml.Node       `yaml:"evidence_hashes"` // of memory records: path to hash
+}
+
+func (n *citedNote) hash(rel string) string {
+	hashes := map[string]string{}
+	if n.Hashes.Kind != yaml.MappingNode || n.Hashes.Decode(&hashes) != nil {
+		return ""
+	}
+	for p, h := range hashes {
+		if cleanSlash(p) == rel {
+			return h
+		}
+	}
+	return ""
 }
 
 // readCitedNote splits a note into its evidence and its body.
