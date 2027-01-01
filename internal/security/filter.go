@@ -270,6 +270,34 @@ func hasOpaquePEMBodyToken(text string) bool {
 	return false
 }
 
+// looksLikeFilePath tells a path without an extension, such as
+// app/web/src/v8/shared/V12PageLayout, from Base64. Each folder must be built
+// from words, and most of the letters must stand in lower-case runs. Random
+// Base64 has about a quarter of them there.
+func looksLikeFilePath(s string) bool {
+	if strings.Count(s, "/") < 2 || strings.Contains(s, "+") {
+		return false
+	}
+	inWords := 0
+	for _, seg := range strings.Split(s, "/") {
+		for i := 0; i < len(seg); {
+			from := i
+			for i < len(seg) && seg[i] >= 'a' && seg[i] <= 'z' {
+				i++
+			}
+			switch n := i - from; {
+			case n >= 2:
+				inWords += n
+			case n == 1 && (from > 0 || i < len(seg) && (seg[i] < '0' || seg[i] > '9')):
+				return false // a lonely letter, except in names such as v8
+			case n == 0:
+				i++
+			}
+		}
+	}
+	return inWords*5 >= len(s)*3
+}
+
 func isSafeAssignTypeModifier(w string) bool {
 	switch strings.ToLower(strings.TrimSpace(w)) {
 	case "header", "name", "path", "file", "url", "mode", "type", "len", "length",
@@ -2113,6 +2141,9 @@ func LooksLikeOpaquePEMBody(s string) bool {
 	}
 	if (strings.HasPrefix(core, "MII") || strings.HasPrefix(core, "MIG")) && (dig >= 2 || b64Sym > 0 || padCount > 0) {
 		return true
+	}
+	if padCount == 0 && looksLikeFilePath(core) {
+		return false
 	}
 	// General standalone Base64 private-key body line (not a path or identifier):
 	// - Long high-entropy Base64 lines (>= 48 chars, entropy >= 4.5) require only >=1 digit or '+'/'/'/'='
