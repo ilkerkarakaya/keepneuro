@@ -1,36 +1,43 @@
 class Keepneuro < Formula
   desc "Local, SHA-256-verified project memory and consistency checker for AI coding agents"
   homepage "https://github.com/ilkerkarakaya/keepneuro"
-  version "2.7.0"
+  version "2.8.0"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "https://github.com/ilkerkarakaya/keepneuro/releases/download/v2.7.0/kn_2.7.0_darwin_arm64.tar.gz"
-      sha256 "bbaa27abf7ebfc92ad89aa12e4219378bec4d00646a314dcf9ca2a361df5cebd"
+      url "https://github.com/ilkerkarakaya/keepneuro/releases/download/v2.8.0/kn_2.8.0_darwin_arm64.tar.gz"
+      sha256 "7b674e418c22908b64c383403d0021deb2f424d0859685e6e30266c5574ae033"
     end
 
     on_intel do
-      url "https://github.com/ilkerkarakaya/keepneuro/releases/download/v2.7.0/kn_2.7.0_darwin_amd64.tar.gz"
-      sha256 "13f7f25f062a482cabd0ef65ecf8ac16230b4f6dd40c6aea201c76ad9af46183"
+      url "https://github.com/ilkerkarakaya/keepneuro/releases/download/v2.8.0/kn_2.8.0_darwin_amd64.tar.gz"
+      sha256 "5571f2216489a9c53ce42019e3bfd7831e3b4ea02bb6b30980b513765b2dab78"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/ilkerkarakaya/keepneuro/releases/download/v2.7.0/kn_2.7.0_linux_arm64.tar.gz"
-      sha256 "1486b24bb02e0055c0c0871848c1a472ee878d49f34754b7b7d276df3b9d2cc8"
+      url "https://github.com/ilkerkarakaya/keepneuro/releases/download/v2.8.0/kn_2.8.0_linux_arm64.tar.gz"
+      sha256 "4db75e165adbfd07478809c2af24ea17ac2b836c9ab26bffcd9a6a80926c9f6f"
     end
 
     on_intel do
-      url "https://github.com/ilkerkarakaya/keepneuro/releases/download/v2.7.0/kn_2.7.0_linux_amd64.tar.gz"
-      sha256 "f79c028840fd18420142b43bec2161a13baf6be294753ce5fa560bc7d7035883"
+      url "https://github.com/ilkerkarakaya/keepneuro/releases/download/v2.8.0/kn_2.8.0_linux_amd64.tar.gz"
+      sha256 "82b4ddcd8e8ff70462bc92c2c38f4f46cd077ce2f65393f7d10d80696ecd924a"
     end
   end
 
   def install
     bin.install "kn"
     pkgshare.install "LICENSE", "THIRD_PARTY_NOTICES.txt", "licenses"
+  end
+
+  def caveats
+    <<~EOS
+      After an upgrade, update the hooks and skills of your assistants once:
+        kn update
+    EOS
   end
 
   test do

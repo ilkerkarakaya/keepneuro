@@ -1,19 +1,20 @@
 {
-  "version": "2.7.0",
+  "version": "2.8.0",
   "description": "Local, SHA-256-verified project memory and consistency checker for AI coding agents",
   "homepage": "https://github.com/ilkerkarakaya/keepneuro",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/ilkerkarakaya/keepneuro/releases/download/v2.7.0/kn_2.7.0_windows_amd64.zip",
-      "hash": "468802d53625f939d3fee75d047ceb9fd89790b5d7eb4606be583eea45f0b2c9"
+      "url": "https://github.com/ilkerkarakaya/keepneuro/releases/download/v2.8.0/kn_2.8.0_windows_amd64.zip",
+      "hash": "c9083b913e2b65eb0868794d4e6d372e2b8b8f84adb94643e98abcce7c938bb2"
     },
     "arm64": {
-      "url": "https://github.com/ilkerkarakaya/keepneuro/releases/download/v2.7.0/kn_2.7.0_windows_arm64.zip",
-      "hash": "7ac319b10a46cfd4e814fab16a21992915e5eddb0778ff3be04f0fc8fc32ff26"
+      "url": "https://github.com/ilkerkarakaya/keepneuro/releases/download/v2.8.0/kn_2.8.0_windows_arm64.zip",
+      "hash": "8a57624d719d298c54029cf6de00f712d767f053ee2aa9a4179c0b05a303ea0b"
     }
   },
   "bin": "kn.exe",
+  "post_install": "\u0026 \"$dir\\kn.exe\" update",
   "checkver": "github",
   "autoupdate": {
     "architecture": {
