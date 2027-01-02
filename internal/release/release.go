@@ -4,6 +4,7 @@
 package release
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -121,7 +122,7 @@ func Install(ctx context.Context, version, exe, dir string, out io.Writer) error
 		if err := os.WriteFile(script, scripts.InstallPS1, 0o600); err != nil {
 			return err
 		}
-		shell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+		shell := filepath.Join(cmp.Or(os.Getenv("SystemRoot"), `C:\Windows`), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 		cmd = exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-NoPath")
 	} else {
 		script := filepath.Join(tmp, "install.sh")

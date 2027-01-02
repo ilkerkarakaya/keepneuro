@@ -76,6 +76,53 @@ func TestIngestWarnsAboutUnsupportedValues(t *testing.T) {
 	}
 }
 
+// In a DOCX file the title is another paragraph, and a source can become
+// unreadable after a note was written.
+func TestLimitsTitleOfStoredSources(t *testing.T) {
+	root, state := testutil.TempDir(t), testutil.TempDir(t)
+	raw := buildTestDOCXBytes(t, "Absolute Maximum Ratings", "Input voltage 65 V")
+	if err := os.WriteFile(filepath.Join(root, "part.docx"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sha, _, _ := workspace.HashEvidenceBytes("part.docx", raw)
+	b, _ := json.Marshal(IngestApplyPayload{SchemaVersion: IngestApplyVersion, TargetRelPath: ".brain/wiki/part.md", Title: "Part", Kind: "finding", Body: "Input voltage is 65 V.",
+		Evidence: []schema.EvidenceV2{{Path: "part.docx", LineStart: 2, LineEnd: 2, SHA256: sha, Excerpt: "Input voltage 65 V"}}})
+	got, err := ApplyIngestBatchLockedDetailed(root, "", b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := got[0].Warnings; len(w) != 1 || !strings.Contains(w[0], "Absolute Maximum") {
+		t.Errorf("warnings: %q", w)
+	}
+	note, err := os.ReadFile(got[0].AbsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canon, err := workspace.ResolveRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := index.Open(state, canon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.Sync(t.Context(), canon, true); err != nil {
+		t.Fatal(err)
+	}
+	none := func(string, int, int) []string { return nil }
+	if v := NoteCitations(t.Context(), store.DB(), none, note).Unsupported("Input voltage is 65 V."); len(v) != 1 {
+		t.Errorf("DOCX title not seen: %q", v)
+	}
+	note = []byte("---\nevidence:\n  - path: part.md\n    line_start: 2\n    line_end: 2\n    excerpt: Input voltage 65 V\n---\n\n")
+	for name, lines := range map[string][]string{"operating": {"## Recommended operating conditions", "Input voltage 65 V"}, "unreadable": nil} {
+		v := NoteCitations(t.Context(), store.DB(), func(string, int, int) []string { return lines }, note).Unsupported("Input voltage is 65 V.")
+		if (len(v) == 0) != (lines != nil) {
+			t.Errorf("%s: %q", name, v)
+		}
+	}
+}
+
 func TestCheckComparesStoredExcerptsAgain(t *testing.T) {
 	root, state := testutil.TempDir(t), testutil.TempDir(t)
 	write := func(rel, text string) {

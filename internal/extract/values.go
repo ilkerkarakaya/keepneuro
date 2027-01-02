@@ -3,7 +3,6 @@ package extract
 import (
 	"math"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,9 +26,9 @@ type measureUnit struct {
 
 var (
 	quantityOnce sync.Once
-	quantityRe   *regexp.Regexp
 	numberRe     *regexp.Regexp
 	measureUnits map[string]measureUnit
+	longestUnit  int // bytes
 	partNameRe   *regexp.Regexp
 )
 
@@ -42,7 +41,7 @@ func initQuantities() {
 			"%": {"%", 1}, "ppm": {"ppm", 1}, "dB": {"dB", 1}, "dBm": {"dBm", 1}, "dBi": {"dBi", 1}, "°C": {"°C", 1}, "°F": {"°F", 1}, "K": {"K", 1},
 			"°C/W": {"K/W", 1}, "K/W": {"K/W", 1}, "lm": {"lm", 1}, "lm/W": {"lm/W", 1}, "lx": {"lx", 1}, "cd": {"cd", 1},
 			"rpm": {"rpm", 1}, "bar": {"Pa", 1e5}, "psi": {"Pa", 6894.757293168},
-			"mil": {"m", 25.4e-6}, "min": {"s", 60}, "kWh": {"Wh", 1e3}, "Wh": {"Wh", 1}, "mWh": {"Wh", 1e-3}, "mAh": {"Ah", 1e-3}, "Ah": {"Ah", 1},
+			"mil": {"m", 25.4e-6}, "cm": {"m", 1e-2}, "min": {"s", 60}, "kWh": {"Wh", 1e3}, "Wh": {"Wh", 1}, "mWh": {"Wh", 1e-3}, "mAh": {"Ah", 1e-3}, "Ah": {"Ah", 1},
 			"KB": {"B", 1e3}, "MB": {"B", 1e6}, "GB": {"B", 1e9}, "TB": {"B", 1e12}, "KiB": {"B", 1024}, "MiB": {"B", 1 << 20}, "GiB": {"B", 1 << 30},
 			"μmol/J": {"mol/J", 1e-6}, "umol/J": {"mol/J", 1e-6}, "μmol/s": {"mol/s", 1e-6}, "umol/s": {"mol/s", 1e-6},
 		}
@@ -54,17 +53,10 @@ func initQuantities() {
 			}
 		}
 		measureUnits["ohm"], measureUnits["ohms"], measureUnits["kohm"] = measureUnit{"Ω", 1}, measureUnit{"Ω", 1}, measureUnit{"Ω", 1e3}
-		names := make([]string, 0, len(measureUnits))
 		for n := range measureUnits {
-			names = append(names, regexp.QuoteMeta(n))
+			longestUnit = max(longestUnit, len(n))
 		}
-		// Longest first, so that "mAh" is not read as "mA".
-		sort.Slice(names, func(i, j int) bool {
-			return len(names[i]) > len(names[j]) || len(names[i]) == len(names[j]) && names[i] < names[j]
-		})
-		num := `[-+]?\d+(?:[.,]\d+)*`
-		numberRe = regexp.MustCompile(num)
-		quantityRe = regexp.MustCompile(`(` + num + `) ?(` + strings.Join(names, "|") + `)`)
+		numberRe = regexp.MustCompile(`[-+]?\d+(?:[.,]\d+)*`)
 		partNameRe = regexp.MustCompile(`\b[A-Z][A-Z0-9-]*\d[A-Z0-9-]*\b`)
 	})
 }
@@ -124,11 +116,55 @@ func Quantities(text string) []Quantity {
 
 type quantitySpan struct{ from, numEnd, unit, to int }
 
+// numbersWithUnit finds every number that a unit follows directly or after one
+// space. It does not look at what stands around them. A regular expression with
+// all units took most of the time of a value check.
+func numbersWithUnit(text string) []quantitySpan {
+	var out []quantitySpan
+	for i := 0; i < len(text); i++ {
+		if !isDigit(text[i]) {
+			continue
+		}
+		s := quantitySpan{from: i}
+		if i > 0 && (text[i-1] == '-' || text[i-1] == '+') && (len(out) == 0 || out[len(out)-1].to < i) {
+			s.from--
+		}
+		for i < len(text) && (isDigit(text[i]) || (text[i] == '.' || text[i] == ',') && i+1 < len(text) && isDigit(text[i+1])) {
+			i++
+		}
+		s.numEnd, s.unit = i, i
+		if i < len(text) && text[i] == ' ' {
+			s.unit++
+		}
+		// Longest first, so that "mAh" is not read as "mA".
+		for n := min(longestUnit, len(text)-s.unit); n > 0; n-- {
+			if _, ok := measureUnits[text[s.unit:s.unit+n]]; ok {
+				s.to = s.unit + n
+				out = append(out, s)
+				i = s.to
+				break
+			}
+		}
+		i-- // the loop goes on behind the number or the unit
+	}
+	return out
+}
+
+// withoutQuantities replaces each number and its unit by a space.
+func withoutQuantities(text string) string {
+	var b strings.Builder
+	from := 0
+	for _, s := range numbersWithUnit(text) {
+		b.WriteString(text[from:s.from] + " ")
+		from = s.to
+	}
+	return b.String() + text[from:]
+}
+
 // quantitySpans finds the numbers with a unit in folded text.
 func quantitySpans(text string) []quantitySpan {
 	var out []quantitySpan
-	for _, m := range quantityRe.FindAllStringSubmatchIndex(text, -1) {
-		s := quantitySpan{m[2], m[3], m[4], m[5]}
+	for _, s := range numbersWithUnit(text) {
 		if s.from > 0 && text[s.from] == '-' {
 			// "5-60 V" is a range, not a negative number.
 			if r, _ := utf8.DecodeLastRuneInString(text[:s.from]); !unicode.IsSpace(r) && !strings.ContainsRune("(|=:<>≤≥±~[", r) {

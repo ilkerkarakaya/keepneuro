@@ -492,13 +492,13 @@ func (s *evidenceSource) span(ls, le, page int) (string, error) {
 }
 
 // context returns the cited part with the text above it, to find its section.
-func (s *evidenceSource) context(e schema.EvidenceV2) string {
+func (s *evidenceSource) context(e schema.EvidenceV2) (string, bool) {
 	ls := e.LineStart
-	if s.lines != nil && ls > 0 {
-		ls = max(1, ls-80)
+	if ls > 0 {
+		ls = max(1, ls-linesAbove)
 	}
-	text, _ := s.span(ls, e.LineEnd, e.Page)
-	return text
+	text, err := s.span(ls, e.LineEnd, e.Page)
+	return text, err == nil
 }
 
 // fullSHA completes a shortened source hash from an ingest package. A prefix

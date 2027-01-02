@@ -150,8 +150,8 @@ func TestSupportedValuesStay(t *testing.T) {
 	}
 }
 
-// More sentences of other fields: source, wrong note, right note. The first
-// version of the check had not seen them, and missed a third.
+// More sentences of other fields: source, wrong note, right note. Each group was
+// written before the check was tried on it, and it missed a part of each.
 func TestWrongAndRightNotesOfOtherFields(t *testing.T) {
 	for _, c := range [][3]string{
 		{"Maximum load is 50 kg on the upper shelf.", "Maximum load is 50 kg on the lower shelf.", "The upper shelf carries 50 kg at most."},
@@ -192,6 +192,57 @@ func TestWrongAndRightNotesOfOtherFields(t *testing.T) {
 		{"Uyku modunda 10 µA çeker, aktif modda 20 mA çeker.", "Aktif modda 10 µA çeker.", "Uyku modunda 10 µA çeker."},
 		{"Torque is 3 J per turn; the limit is 5 J.", "The limit is 3 J.", "The limit is 5 J."},
 		{"Maximum input voltage: 60 V. Maximum output voltage: 40 V.", "Maximum output voltage is 60 V.", "The output goes up to 40 V."},
+		// Comparisons, two values of one unit, and tables in the note.
+		{"JTF8540 output voltage must be < 5 V.", "JTF8540 output voltage must be > 5 V.", "JTF8540 output voltage must be < 5 V."},
+		{"The JTF8540 output is 5 V at an input of 12 V. The JTF8540 output is 3 V at an input of 8 V.", "The JTF8540 output is 5 V at an input of 8 V.", "The JTF8540 output is 3 V at an input of 8 V."},
+		{"The JTF8540 output current is 350 mA at 25 °C and 280 mA at 85 °C.", "The JTF8540 output current is 350 mA at 85 °C.", "The JTF8540 output current is 280 mA at 85 °C."},
+		{"The JTF8540 operating voltage is 3.3 V.", "| Part | Operating voltage | Unit |\n| --- | --- | --- |\n| JTF8540 | 97 | V |", "| Part | Operating voltage | Unit |\n| --- | --- | --- |\n| JTF8540 | 3.3 | V |"},
+		{"The JTF8540 minimum operating voltage is 5 V. The JTF8540 maximum operating voltage is 12 V.", "| Part | Minimum | Maximum |\n|---|---|---|\n| JTF8540 | 12 V | 5 V |", "| Part | Minimum | Maximum |\n|---|---|---|\n| JTF8540 | 5 V | 12 V |"},
+		{"| Part | Output (V) | Input (V) |\n|---|---|---|\n| JTF8540 | 3 | 12 |", "The JTF8540 output is 3 V at an input of 8 V.", "The JTF8540 output is 3 V at an input of 12 V."},
+		{"Keep the tank pressure <= 6 bar during filling.", "Keep the tank pressure >= 6 bar during filling.", "Tank pressure during filling: at most 6 bar."},
+		{"Start-up requires more than 18 V.", "Start-up requires less than 18 V.", "Start-up needs a supply above 18 V."},
+		{"Nem oranı %60'ın altında tutulmalıdır.", "Nem oranı %60'ın üzerinde tutulmalıdır.", "Nem oranı %60'ın altında kalmalı."},
+		{"Kazan basıncı 3 bar'dan fazla olmamalıdır.", "Kazan basıncı en az 3 bar olmalıdır.", "Kazan basıncı en fazla 3 bar olmalıdır."},
+		{"The pump must not run above 70 °C.", "The pump runs above 70 °C.", "The pump runs up to 70 °C."},
+		{"The converter supplies an output of 24 V from an input of 48 V, and the spare one supplies an output of 12 V from an input of 36 V.", "The converter supplies an output of 24 V from an input of 36 V.", "The converter supplies an output of 12 V from an input of 36 V."},
+		{"Giriş 230 V iken çıkış 24 V olur. Giriş 110 V iken çıkış 12 V olur.", "Giriş 110 V iken çıkış 24 V olur.", "Giriş 110 V iken çıkış 12 V olur."},
+		{"The sensor range is 4 mA to 20 mA.", "The minimum sensor current is 20 mA.", "The maximum sensor current is 20 mA."},
+		{"Çalışma sıcaklığı -20 °C ile 60 °C arasındadır.", "En düşük çalışma sıcaklığı 60 °C.", "En düşük çalışma sıcaklığı -20 °C."},
+		{"| Mode | Current | Unit |\n|---|---|---|\n| Transmit | 120 | mA |\n| Receive | 15 | mA |", "| Mode | Current | Unit |\n|---|---|---|\n| Receive | 120 | mA |", "| Mode | Current | Unit |\n|---|---|---|\n| Receive | 15 | mA |"},
+		{"The request limit is 2 MB. The response limit is 10 MB.", "| Direction | Limit |\n|---|---|\n| Request | 10 MB |\n| Response | 2 MB |", "| Direction | Limit |\n|---|---|\n| Request | 2 MB |\n| Response | 10 MB |"},
+		{"Retry delay is 5 s in production and 1 s in tests.", "Retry delay is 5 s in tests.", "Retry delay in production is 5 s."},
+		{"The device weighs 2 kg without battery.", "The device weighs 2 kg with battery.", "Without the battery the device weighs 2 kg."},
+		{"Fırçasız motor 4 A çeker.", "Fırçalı motor 4 A çeker.", "Motor fırçasızdır ve 4 A çeker."},
+		{"| Parametre | Min | Maks | Birim |\n|---|---|---|---|\n| Besleme | 9 | 36 | V |", "| Parametre | Min | Maks |\n|---|---|---|\n| Besleme | 36 V | 9 V |", "| Parametre | Min | Maks |\n|---|---|---|\n| Besleme | 9 V | 36 V |"},
+		{"The cable carries 16 A at 30 °C and 11 A at 60 °C.", "The cable carries 16 A at 60 °C.", "The cable carries 11 A at 60 °C."},
+		{"VIN > 9 V enables the charger.", "VIN < 9 V enables the charger.", "The charger is enabled above 9 V."},
+		{"The queue must hold no more than 500 MB.", "The queue must hold at least 500 MB.", "The queue holds at most 500 MB."},
+		{"Maximum input is 60 V.", "The input must be > 60 V.", "Inputs above 60 V damage the part."},
+		{"Dış cihazın gürültüsü 48 dB, iç cihazın gürültüsü 30 dB.", "İç cihazın gürültüsü 48 dB.", "İç cihazın gürültüsü 30 dB."},
+		{"Primary winding resistance is 12 Ω; secondary winding resistance is 3 Ω.", "| Winding | Resistance (Ω) |\n|---|---|\n| Primary | 3 |\n| Secondary | 12 |", "| Winding | Resistance (Ω) |\n|---|---|\n| Primary | 12 |\n| Secondary | 3 |"},
+		{"The relay needs at least 10 V to close and drops out below 4 V.", "The relay drops out above 4 V.", "The relay drops out under 4 V."},
+		{"Kompresör 8 bar üzerinde durur, 6 bar altında çalışır.", "Kompresör 6 bar üzerinde çalışır.", "Kompresör 6 bar altında çalışır."},
+		{"The oven must stay under 240 °C while baking.", "The oven must stay over 240 °C while baking.", "While baking the oven must stay below 240 °C."},
+		{"Deponun nemi %45 ile %55 arasında tutulur.", "Deponun nemi en az %55 olmalıdır.", "Deponun nemi en az %45 olmalıdır."},
+		{"The upload limit is 20 MB and the download limit is 80 MB.", "| Transfer | Limit |\n|---|---|\n| Upload | 80 MB |", "| Transfer | Limit |\n|---|---|\n| Upload | 20 MB |"},
+		{"An inlet of 6 bar gives an outlet of 2 bar. An inlet of 9 bar gives an outlet of 3 bar.", "An inlet of 9 bar gives an outlet of 2 bar.", "An inlet of 9 bar gives an outlet of 3 bar."},
+		{"Batarya gerilimi 3 V'un altına düşmemelidir.", "Batarya gerilimi en fazla 3 V olmalıdır.", "Batarya gerilimi en az 3 V olmalıdır."},
+		{"The wireless probe lasts 30 min; the wired probe lasts 90 min.", "The wired probe lasts 30 min.", "The wireless probe lasts 30 min."},
+		{"| Size | Width | Height |\n|---|---|---|\n| Small | 30 cm | 45 cm |", "| Size | Width | Height |\n|---|---|---|\n| Small | 45 cm | 30 cm |", "| Size | Width | Height |\n|---|---|---|\n| Small | 30 cm | 45 cm |"},
+		{"Ambient temperature: 0 °C to 40 °C.", "The maximum ambient temperature is 0 °C.", "The maximum ambient temperature is 40 °C."},
+		{"Cihaz 12 V ile çalışır, 24 V ile çalışmaz.", "Cihaz 24 V ile çalışır.", "Cihaz 12 V ile çalışır."},
+		{"Current draw: 2 A (heater on), 0.3 A (heater off).", "Current draw is 0.3 A with the heater on.", "Current draw is 0.3 A with the heater off."},
+		{"The alarm fires when the level drops below 15 cm.", "The alarm fires when the level rises above 15 cm.", "The alarm fires below 15 cm."},
+		{"Response time <= 200 ms.", "Response time >= 200 ms.", "Response time is at most 200 ms."},
+		{"| Ölçüm | Değer | Birim |\n|---|---|---|\n| Tepe akım | 9 | A |\n| Sürekli akım | 4 | A |", "Sürekli akım 9 A.", "| Ölçüm | Değer | Birim |\n|---|---|---|\n| Sürekli akım | 4 | A |"},
+		{"The spring holds 5 kg. With the bracket it holds 8 kg.", "Without the bracket it holds 8 kg.", "With the bracket the spring holds 8 kg."},
+		{"Frekans 50 Hz iken hız 1500 rpm, 60 Hz iken 1800 rpm olur.", "Frekans 60 Hz iken hız 1500 rpm olur.", "Frekans 60 Hz iken hız 1800 rpm olur."},
+		{"Charge at 0 °C to 45 °C, discharge at -20 °C to 60 °C.", "Discharge at 0 °C to 45 °C.", "Charge at 0 °C to 45 °C."},
+		{"The beam weighs 12 kg per metre, 72 kg in total.", "The beam weighs 72 kg per metre.", "The beam weighs 72 kg in total."},
+		{"Yakıt tüketimi şehir içinde 9 g, şehir dışında 6 g.", "Yakıt tüketimi şehir dışında 9 g.", "Yakıt tüketimi şehir dışında 6 g."},
+		{"Do not charge the cell with more than 2 A.", "Charge the cell with more than 2 A.", "Charge the cell with at most 2 A."},
+		{"| Test | Limit | Result |\n|---|---|---|\n| Leakage | 10 mA | 3 mA |", "| Test | Limit | Result |\n|---|---|---|\n| Leakage | 3 mA | 10 mA |", "| Test | Result |\n|---|---|\n| Leakage | 3 mA |"},
+		{"The device weighs 2 kg without battery.", "The battery weighs 2 kg.", "Without battery the device weighs 2 kg."},
 	} {
 		cited := []extract.CitedSource{{Path: "s.md", Excerpt: c[0]}}
 		if extract.UnsupportedValues(c[1], cited) == nil {
@@ -200,5 +251,28 @@ func TestWrongAndRightNotesOfOtherFields(t *testing.T) {
 		if got := extract.UnsupportedValues(c[2], cited); got != nil {
 			t.Errorf("right note refused: %q from %q: %q", c[2], c[0], got)
 		}
+	}
+}
+
+// A note that copies its source word for word is right.
+func TestCopiedValuesStay(t *testing.T) {
+	for _, text := range []string{
+		"C=50 pF, 1.6 V ≤ VDDIO", "VDD ≤ 2.7 V", "1.1 V < supply < 1.5 V", "The efficiency is typically > 90 %.",
+		"Target <5% rework rate. Typical defects: tombstoning 1–2%, bridging <0.5%.",
+		"| Option | 1×4.7µF | 2×4.7µF |\n|---|---|---|\n| Cost | low | high |",
+		"| LED | Tj @40°C |\n|---|---|\n| Red | 71 °C |", "> 5 V supply, quoted.", "<td>5 V</td><td>3 A</td>",
+		"| Gate | Min | Max |\n|---|---|---|\n| Leakage | -0.3 to 6 V | <10 µA |",
+	} {
+		if got := extract.UnsupportedValues(text, []extract.CitedSource{{Path: "s.md", Excerpt: text}}); got != nil {
+			t.Errorf("%q: got %q", text, got)
+		}
+	}
+}
+
+func TestShownValues(t *testing.T) {
+	values := []string{"97 V", "60 %", "5 A", "9 V"}
+	got := extract.ShownValues("| JTF8540 | 97 | V |\nNem %60 olur, 5 A çeker. There are 9 parts.", values)
+	if want := []string{"97 V", "60 %", "5 A"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

@@ -239,3 +239,53 @@ func TestNoteAboutALargeDocument(t *testing.T) {
 		t.Errorf("the note is not delivered: %+v", hits)
 	}
 }
+
+// The size of a source must not decide whether a wrong value is noticed.
+func TestLimitsTitleCountsInLargeSources(t *testing.T) {
+	const question = "JTF8540 actuator operating voltage measurement safety review"
+	const quote, claim = "The JTF8540 actuator operating voltage rating is 9 V.", "The JTF8540 actuator operating voltage is 9 V."
+	for _, tc := range []struct {
+		size  int
+		title string
+		right bool
+	}{
+		{4 << 20, "Absolute Maximum Ratings", false},
+		{4<<20 + 1, "Absolute Maximum Ratings", false},
+		{5 << 20, "Limiting values", false},
+		{5 << 20, "Recommended Operating Conditions", true},
+	} {
+		t.Run(fmt.Sprint(tc.size, tc.title), func(t *testing.T) {
+			p := reviewProject(t)
+			text := "# JTF8540 calibration\n## " + tc.title + "\n" + quote + "\n\n## Appendix\n"
+			text += strings.Repeat(strings.Repeat("-", 99)+"\n", tc.size/100)
+			text = text[:tc.size]
+			p.write("docs/actuator.md", text)
+			for _, word := range []string{"garden", "home", "kitchen", "library", "bicycle", "holiday"} {
+				p.write("docs/"+word+".md", "# Background "+word+"\n\nA text about the "+word+" and its colours.\n")
+			}
+			p.command(0, "init", "--harness", "claude", "--project-hooks")
+			sha, _, _ := workspace.HashEvidenceBytes("docs/actuator.md", []byte(text))
+			batch, err := json.Marshal(map[string]any{"schema_version": 3, "target_rel_path": ".brain/wiki/review.md", "title": "JTF8540 safety review", "kind": "finding", "body": claim,
+				"evidence": []any{map[string]any{"path": "docs/actuator.md", "sha256": sha, "line_start": 3, "line_end": 3, "excerpt": quote}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.write("batch.json", string(batch))
+			p.command(0, "ingest", "--apply", filepath.Join(p.root, "batch.json"))
+			found := false
+			for _, h := range p.recall(question).Hits {
+				if h.Path == ".brain/wiki/review.md" {
+					if found = true; h.Verified != tc.right {
+						t.Errorf("verified=%v", h.Verified)
+					}
+				}
+			}
+			if !found {
+				t.Error("the note was not found")
+			}
+			if out := p.hook(question); !strings.Contains(out, "docs/actuator.md") || strings.Contains(out, claim) != tc.right {
+				t.Errorf("hook:\n%s", out)
+			}
+		})
+	}
+}

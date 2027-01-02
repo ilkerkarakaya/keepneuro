@@ -1,6 +1,7 @@
 package retrieval
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -327,6 +328,12 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 	evidPathCache, liveFallbackReason := map[string]bool{}, map[string]string{}
 	legacyPreV25DB := store.SchemaVersion() == "" || index.CompareSchemaVersion(store.SchemaVersion(), "2.5") < 0
 	perFileCount, citations := map[string]int{}, map[string]*extract.Citations{}
+	// Only notes with verified evidence reach the value check, so the size of
+	// these files already passed the limits of evidItemCache.
+	cited := &citedFiles{read: func(rel string) ([]byte, error) {
+		_, raw, err := workspace.ReadNonIgnoredRegularFile(rootHandle, store.CanonicalRoot(), rel, extract.MaxDecompressedBytes, ignoreMatcher)
+		return raw, err
+	}}
 	if verifyFresh && !ignoreLoadFailed && !legacyPreV25DB {
 		// Opening files one by one dominates a cold lookup on Windows. Check the
 		// distinct files that the loop below reaches first at the same time. It
@@ -551,16 +558,10 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 			title = path.Base(cleanPath)
 		}
 		var unsupported []string
-		if r.evidHashes != "" && schema.IsAnyBrainWikiPath(r.filePath) && len(extract.Quantities(cleanBody)) > 0 {
+		if r.evidHashes != "" && schema.IsAnyBrainWikiPath(r.filePath) && extract.StatesValues(cleanBody) {
 			if citations[r.filePath] == nil {
 				if _, raw, err := workspace.ReadNonIgnoredRegularFile(rootHandle, store.CanonicalRoot(), r.filePath, smallFileBytes, ignoreMatcher); err == nil {
-					citations[r.filePath] = consistency.NoteCitations(ctx, store.DB(), func(rel string) []string {
-						_, src, err := workspace.ReadNonIgnoredRegularFile(rootHandle, store.CanonicalRoot(), rel, smallFileBytes, ignoreMatcher)
-						if err != nil {
-							return nil
-						}
-						return strings.Split(strings.ReplaceAll(string(src), "\r\n", "\n"), "\n")
-					}, raw)
+					citations[r.filePath] = consistency.NoteCitations(ctx, store.DB(), cited.lines, raw)
 				}
 			}
 			if c := citations[r.filePath]; c != nil {
@@ -1266,6 +1267,38 @@ func (c *evidenceChecks) limit(root *os.Root, rel string) int64 {
 	}
 	c.large -= fi.Size()
 	return fi.Size()
+}
+
+// citedFiles hands out lines of cited sources. One search reads a source once,
+// also when many notes cite it.
+type citedFiles struct {
+	read func(rel string) ([]byte, error)
+	raw  map[string][]byte
+	size int
+}
+
+// lines returns the lines from..to, counted from 1, or nil when the file does
+// not have all of them.
+func (c *citedFiles) lines(rel string, from, to int) []string {
+	raw, ok := c.raw[rel]
+	if !ok {
+		raw, _ = c.read(rel)
+		if c.size += len(raw); c.raw == nil || c.size > extract.MaxDecompressedBytes {
+			c.raw, c.size = map[string][]byte{}, len(raw)
+		}
+		c.raw[rel] = raw
+	}
+	var out []string
+	for n := 1; n <= to; n++ {
+		line, rest, more := bytes.Cut(raw, []byte{'\n'})
+		if n >= from {
+			out = append(out, strings.TrimSuffix(string(line), "\r"))
+		}
+		if raw = rest; !more && n < to {
+			return nil
+		}
+	}
+	return out
 }
 
 func verifyFileFresh(root *os.Root, canonRoot, relPath, expectedSHA string, maxBytes int64, ignoreMatcher *workspace.IgnoreMatcher) (fresh bool, ignored bool, tooLarge bool) {

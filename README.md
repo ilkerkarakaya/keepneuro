@@ -9,7 +9,7 @@
 [![CI](https://github.com/ilkerkarakaya/keepneuro/actions/workflows/ci.yml/badge.svg)](https://github.com/ilkerkarakaya/keepneuro/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/badge/release-v2.8.0-f5a623.svg)](https://github.com/ilkerkarakaya/keepneuro/releases/tag/v2.8.0)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950.svg)](LICENSE)
-[![Offline](https://img.shields.io/badge/runtime-100%25_local-3ed6b4.svg)](SECURITY.md)
+[![Local-first](https://img.shields.io/badge/your_files-stay_local-3ed6b4.svg)](#privacy-and-limits)
 
 [Quick start](#quick-start)&ensp;·&ensp;[Supported assistants](#supported-assistants)&ensp;·&ensp;[Daily use](#daily-use)&ensp;·&ensp;[Connections](#see-how-things-connect)&ensp;·&ensp;[Wiki and Obsidian](#build-a-project-wiki)&ensp;·&ensp;[Benchmarks](#benchmarks)&ensp;·&ensp;[Limits](#privacy-and-limits)
 
@@ -23,7 +23,7 @@ KeepNeuro gives your coding assistant a memory that lives in your repository. It
 - **Reads what your project is made of.** Source code, Markdown, configuration files, Word files and PDFs. Tables in a PDF datasheet are found row by row.
 - **Decisions that last.** Save why something was decided, how a bug was solved, or a project rule. The next session finds it.
 - **Quiet by default.** Weak matches are skipped, so most unrelated prompts are left alone.
-- **One local program.** No Python, Node.js, Docker, API key or background service. It works without a connection.
+- **One local program.** No Python, Node.js, Docker, API key or background service. It works without a connection, and you can turn off its [daily version check](#privacy-and-limits).
 
 Your notes are plain Markdown in one `.brain/` folder. They work across assistants, open in Obsidian and can be committed with your code.
 

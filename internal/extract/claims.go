@@ -3,6 +3,7 @@ package extract
 import (
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -32,8 +33,9 @@ type statedValue struct {
 	parts             []string
 	described         *description
 	qualified         *qualifiers
-	with              []Quantity // the other values of the statement, such as its conditions
-	row               bool       // from a table, where a title can be missing
+	with              []condition // the other values of the statement
+	row               bool        // from a table, where a title can be missing
+	ends              uint8       // see rangeEnd
 }
 
 // description is what a text says about a value, read once.
@@ -61,6 +63,9 @@ func (v *statedValue) describe() description {
 func (v *statedValue) qualify() qualifiers {
 	if v.qualified == nil {
 		q := qualify(v.about, v.near, v.lead)
+		if q.kinds|q.bound == 0 {
+			q.kinds = v.ends
+		}
 		v.qualified = &q
 	}
 	return *v.qualified
@@ -87,6 +92,7 @@ var (
 	// Between the numbers of a table row: "5 60 V", "-0.5 -0.9 -1.3 V", "5 to 60 V".
 	rowGapRe   = lazy.Regexp(`^(?:\s|[,/|~…±—–]|\.\.+|\bto\b|\band\b|\bor\b|\bile\b|\bila\b|\bve\b|\bmin\b|\btyp\b|\bmax\b|-)*$`)
 	cellOnlyRe = lazy.Regexp(`^[*_\s]*[<>≤≥±~]?\s*[-+]?\d+(?:[.,]\d+)*(?:\s*(?:-|to|~|\.\.+|…|/|ila)\s*[-+]?\d+(?:[.,]\d+)*)?[*_\s]*$`)
+	percentRe  = lazy.Regexp(`(^|[\s(|"'~<>≤≥=:])%\s?(\d+(?:[.,]\d+)*)`)
 	unitCellRe = lazy.Regexp(`[(\[]\s*([^()\[\]\s]{1,8})\s*[)\]]`)
 )
 
@@ -190,29 +196,64 @@ func surroundings(text string, all [][2]int, i int) string {
 	return before + " " + after
 }
 
+// valueLines folds a text for reading its values. Turkish writes "%60".
+func valueLines(text string) []string {
+	text = unitText.Replace(text)
+	if strings.Contains(text, "%") {
+		text = percentRe().ReplaceAllString(text, "$1$2 %")
+	}
+	return strings.Split(text, "\n")
+}
+
+// table follows the title row while the lines of a text are read.
+type table struct{ header []string }
+
+const (
+	noTable = iota
+	tableRule
+	tableTitle
+	tableRow
+)
+
+func (t *table) read(lines []string, n int) (cells []string, kind int) {
+	line := lines[n]
+	if strings.Count(line, "|") < 2 {
+		t.header = nil
+		return nil, noTable
+	}
+	rule := func(s string) bool { return strings.Trim(s, "|-: \r") == "" && strings.Contains(s, "-") }
+	if rule(line) || strings.Trim(line, "|-: \r") == "" {
+		return nil, tableRule
+	}
+	cells = strings.Split(strings.Trim(strings.TrimSpace(line), "|"), "|")
+	if !strings.ContainsAny(line, "0123456789") || n+1 < len(lines) && rule(lines[n+1]) && strings.Contains(lines[n+1], "|") {
+		t.header = cells
+		return cells, tableTitle
+	}
+	return cells, tableRow
+}
+
 // statedIn lists the values of an excerpt.
 func statedIn(excerpt string) []statedValue {
 	var out []statedValue
 	var part []string // named last
-	var header []string
-	lines, joined := joinCells(strings.Split(unitText.Replace(excerpt), "\n"))
+	var t table
+	lines, joined := joinCells(valueLines(excerpt))
 	for n, line := range lines {
-		if strings.Count(line, "|") >= 2 {
-			cells := strings.Split(strings.Trim(strings.TrimSpace(line), "|"), "|")
-			if strings.Trim(line, "|-: ") == "" {
+		if cells, kind := t.read(lines, n); kind != noTable {
+			if kind == tableRule || !strings.ContainsAny(line, "0123456789") {
 				continue
 			}
-			if !strings.ContainsAny(line, "0123456789") || n+1 < len(lines) && strings.Trim(lines[n+1], "|-: ") == "" && strings.Contains(lines[n+1], "-") {
-				header = cells
-				continue
-			}
-			if p := partsIn(line); len(p) > 0 {
+			header := t.header
+			if kind == tableTitle {
+				header = nil
+			} else if p := partsIn(line); len(p) > 0 {
 				part = p
 			}
-			out = append(out, rowValues(cells, header, part)...)
+			values, _ := rowValues(cells, header, part)
+			out = append(out, values...)
 			continue
 		}
-		header = nil
 		if !strings.ContainsAny(line, "0123456789") {
 			continue
 		}
@@ -260,10 +301,11 @@ func withWords(q Quantity, text string, parts []string) statedValue {
 	return statedValue{Quantity: q, about: text, parts: parts}
 }
 
-func rowValues(cells, header []string, part []string) []statedValue {
-	var out []statedValue
+// rowValues reads a table row. at is the cell of each value, and -1 for a value
+// that the title of a column gives, such as "85 °C".
+func rowValues(cells, header []string, part []string) (out []statedValue, at []int) {
 	var label, units []string
-	var at []int // the cell of each value
+	titles := make([]string, len(cells))
 	done := 0
 	for _, c := range cells {
 		c = strings.Trim(strings.TrimSpace(c), "*_`")
@@ -288,20 +330,34 @@ func rowValues(cells, header []string, part []string) []statedValue {
 				}
 			}
 		}
+		titles[i] = column
 		about := strings.Join(label, " ") + " " + column
 		if qs := Quantities(c); len(qs) > 0 {
-			own := quantityRe.ReplaceAllString(c, " ")
-			for _, q := range qs {
-				out = append(out, withWords(q, about+" "+own, part))
+			own := withoutQuantities(c)
+			titles[i] += " " + own
+			var spans [][2]int
+			for _, m := range quantitySpans(c) {
+				spans = append(spans, [2]int{m.from, m.to})
+			}
+			for n, q := range qs {
+				v := withWords(q, about+" "+own, part)
+				if n < len(spans) {
+					v.near = around(c, spans, n)
+					v.ends, _ = rangeEnd(c, qs, spans, n)
+				}
+				out = append(out, v)
 			}
 			// "-0.3 to 6 V" in one cell.
 			for _, v := range proseValues(clause{text: c}, part) {
 				out = append(out, withWords(v.Quantity, about+" "+own, part))
 			}
 		} else if cellOnlyRe().MatchString(c) {
-			for _, n := range numberRe.FindAllString(c, -1) {
+			for _, m := range numberRe.FindAllStringIndex(c, -1) {
 				for _, u := range unit {
-					out = append(out, statedNumber(n, u, about, part)...)
+					for _, v := range statedNumber(c[m[0]:m[1]], u, about, part) {
+						v.near = c[:m[0]] + "\x00" + c[m[1]:]
+						out = append(out, v)
+					}
 				}
 			}
 		}
@@ -311,28 +367,37 @@ func rowValues(cells, header []string, part []string) []statedValue {
 	}
 	// A row states its values together, and a title such as "85 °C" belongs to
 	// its column.
+	all := make([]Quantity, len(out))
+	for i, v := range out {
+		all[i] = v.Quantity
+	}
+	what := whatKinds(all, func(i int) string { return titles[at[i]] })
 	for i := range out {
 		v := &out[i]
 		v.row = true
 		for j := range out {
-			if at[j] != at[i] && out[j].Base != v.Base {
-				v.with = append(v.with, out[j].Quantity)
+			if at[j] != at[i] && (out[j].Base != v.Base || what[j] != v.Base && what[j] != what[i]) {
+				v.with = append(v.with, condition{out[j].Quantity, what[j]})
 			}
 		}
-		v.with = append(v.with, slices.DeleteFunc(Quantities(cells[at[i]]), func(q Quantity) bool { return q.Base == v.Base })...)
+		for _, q := range Quantities(cells[at[i]]) {
+			if q.Base != v.Base {
+				v.with = append(v.with, condition{q, q.Base})
+			}
+		}
 	}
 	for i, v := range out {
 		if at[i] >= len(header) {
 			continue
 		}
 		for _, q := range Quantities(header[at[i]]) {
-			out[i].with = append(out[i].with, q)
+			out[i].with = append(out[i].with, condition{q, q.Base})
 			title := withWords(q, strings.Join(label, " "), part)
-			title.row, title.with = true, []Quantity{v.Quantity}
-			out = append(out, title)
+			title.row, title.with = true, []condition{{v.Quantity, v.Base}}
+			out, at = append(out, title), append(at, -1)
 		}
 	}
-	return out
+	return out, at
 }
 
 func statedNumber(num, unit, about string, part []string) []statedValue {
@@ -357,11 +422,16 @@ func proseValues(c clause, part []string) []statedValue {
 	var out []statedValue
 	all := Quantities(s)
 	row := !isSentence(s)
+	if len(at) < len(all) {
+		all = all[:len(at)]
+	}
+	kinds := whatKinds(all, func(i int) string { return surroundings(s, at, i) })
 	for i, q := range all {
-		if i >= len(at) {
-			break
-		}
 		about, first := surroundings(s, at, i), len(out)
+		ends, second := rangeEnd(s, all, at, i)
+		if second {
+			about = surroundings(s, at, i-1) + " " + about
+		}
 		// Numbers before this quantity that only separators keep apart from it.
 		from := 0
 		if i > 0 {
@@ -385,7 +455,8 @@ func proseValues(c clause, part []string) []statedValue {
 			}
 		}
 		for j := first; j < len(out); j++ {
-			out[j].near, out[j].lead, out[j].with, out[j].row = around(s, at, i), c.lead, conditions(all, i), row || len(out)-first > 1
+			out[j].near, out[j].lead, out[j].with, out[j].row = around(s, at, i), c.lead, conditions(all, kinds, i), row || len(out)-first > 1
+			out[j].ends = ends
 		}
 	}
 	// "Input voltage (V) 5 60" and "VIN V 5 60": the unit stands before the numbers.
@@ -419,8 +490,11 @@ type claim struct {
 	loose  bool // "about 3 V"
 	damage bool // the note says that it is a damage limit
 	qualifiers
-	with []Quantity
+	with []condition
 }
+
+// reading is one value of a note. "1,500" has two claims, and one must be true.
+type reading []claim
 
 func (c claim) sameSize(v *statedValue) bool {
 	if v.Base != c.q.Base {
@@ -456,7 +530,8 @@ func (s citedValues) states(c claim) bool {
 			continue
 		}
 		if !c.sameSize(v) {
-			if v.Base == c.q.Base {
+			// What holds under another condition is no rival.
+			if v.Base == c.q.Base && sameConditions(c.with, v.with) >= 0 {
 				other = max(other, overlap(c.words, v.describe().words))
 			}
 			continue
@@ -464,7 +539,7 @@ func (s citedValues) states(c claim) bool {
 		if !c.damage && damageRe().MatchString(v.about) {
 			continue
 		}
-		if !c.fits(v.qualify(), v.row) || c.replacesWord(v.describe()) {
+		if !c.fits(v.qualify(), v.row) || c.replacesWord(v.describe()) || lacks(c.qualifiers, v.qualify(), c.words, v.describe().words) {
 			continue
 		}
 		switch sameConditions(c.with, v.with) {
@@ -510,7 +585,9 @@ func (e *Citations) Unsupported(body string) []string {
 	seen := map[string]bool{}
 	fenced := false
 	var heading []string
-	for _, line := range strings.Split(unitText.Replace(body), "\n") {
+	var tab table
+	lines := valueLines(body)
+	for n, line := range lines {
 		t := strings.TrimSpace(line)
 		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
 			fenced = !fenced
@@ -522,43 +599,82 @@ func (e *Citations) Unsupported(body string) []string {
 		if strings.HasPrefix(t, "#") {
 			heading = partsIn(t)
 		}
-		if len(Quantities(line)) == 0 {
+		cells, kind := tab.read(lines, n)
+		if kind == tableRule || kind != tableRow && len(Quantities(line)) == 0 || !strings.ContainsAny(line, "0123456789") {
 			continue
 		}
-		if e.sources == nil {
+		part := heading
+		if p := partsIn(line); len(p) > 0 {
+			part = p
+		}
+		var readings []reading
+		if kind == tableRow {
+			readings = rowReadings(line, cells, tab.header, part)
+		} else {
+			readings = lineReadings(line, part, kind == tableTitle)
+		}
+		if len(readings) > 0 && e.sources == nil {
 			for _, c := range e.Cited {
 				e.sources = append(e.sources, readCited(c))
 			}
 		}
-		for _, c := range claimsIn(line, heading) {
-			if seen[c.q.Raw] {
-				continue
-			}
-			if !slices.ContainsFunc(aboutParts(e.sources, c.parts), func(s citedValues) bool { return s.states(c) }) {
-				seen[c.q.Raw] = true
-				out = append(out, c.q.Raw)
+		for _, r := range readings {
+			raw := r[0].q.Raw
+			if !seen[raw] && !slices.ContainsFunc(r, func(c claim) bool {
+				return slices.ContainsFunc(aboutParts(e.sources, c.parts), func(s citedValues) bool { return s.states(c) })
+			}) {
+				seen[raw] = true
+				out = append(out, raw)
 			}
 		}
 	}
 	return out
 }
 
-func claimsIn(line string, heading []string) []claim {
-	var out []claim
-	part := heading
-	if p := partsIn(line); len(p) > 0 {
-		part = p
+// rowReadings reads a table row of a note the way a row of a source is read:
+// each value belongs to the title of its column, and its unit can stand there
+// or in another cell.
+func rowReadings(line string, cells, header, part []string) []reading {
+	var out []reading
+	if calculatedRe().MatchString(line) {
+		return nil
 	}
-	if strings.Count(line, "|") >= 2 {
-		if calculatedRe().MatchString(line) {
-			return nil
+	values, at := rowValues(cells, header, part)
+	group := map[string]int{}
+	for i, v := range values {
+		if at[i] < 0 {
+			continue
 		}
-		text := quantityRe.ReplaceAllString(line, " ")
-		all := Quantities(line)
-		for i, q := range all {
-			out = append(out, claim{q, describe(text), part, approximateRe().MatchString(line), damageRe().MatchString(line), qualify(text, "", ""), conditions(all, i)})
+		cell, column := cells[at[i]], ""
+		if at[i] < len(header) {
+			column = header[at[i]]
 		}
-		return out
+		if calculatedRe().MatchString(column) {
+			continue
+		}
+		own := Quantities(cell)
+		if len(own) > 0 && !slices.ContainsFunc(own, func(q Quantity) bool { return q.Raw == v.Raw }) {
+			continue
+		}
+		d := v.describe()
+		d.last, d.prior = "", "" // the words of two cells are no phrase
+		c := claim{v.Quantity, d, part, approximateRe().MatchString(line), damageRe().MatchString(line + " " + column), v.qualify(), v.with}
+		num, _, _ := strings.Cut(v.Raw, " ")
+		key := strconv.Itoa(at[i]) + " " + num
+		if n, ok := group[key]; ok {
+			out[n] = append(out[n], c)
+			continue
+		}
+		group[key] = len(out)
+		out = append(out, reading{c})
+	}
+	return out
+}
+
+func lineReadings(line string, part []string, title bool) []reading {
+	var out []reading
+	if title {
+		line = strings.ReplaceAll(line, "|", ";")
 	}
 	calculated := false
 	for _, c := range clauses(line) {
@@ -566,7 +682,7 @@ func claimsIn(line string, heading []string) []claim {
 			part = p
 		}
 		// "Calculated: 1.7 W; 2.3 W" goes on without new words.
-		if calculated = calculatedRe().MatchString(c.lead+" "+c.text) || calculated && len(contentWords(quantityRe.ReplaceAllString(c.text, " "))) == 0; calculated {
+		if calculated = calculatedRe().MatchString(c.lead+" "+c.text) || calculated && len(contentWords(withoutQuantities(c.text))) == 0; calculated {
 			continue
 		}
 		var at [][2]int
@@ -574,10 +690,53 @@ func claimsIn(line string, heading []string) []claim {
 			at = append(at, [2]int{m.from, m.to})
 		}
 		all := Quantities(c.text)
+		if len(at) < len(all) {
+			all = all[:len(at)]
+		}
+		what := whatKinds(all, func(i int) string { return surroundings(c.text, at, i) })
 		for i, q := range all {
-			if i < len(at) {
-				text := surroundings(c.text, at, i)
-				out = append(out, claim{q, describe(text), part, approximateRe().MatchString(c.text), damageRe().MatchString(c.lead + " " + c.text), qualify(text, around(c.text, at, i), c.lead), conditions(all, i)})
+			text := surroundings(c.text, at, i)
+			if _, second := rangeEnd(c.text, all, at, i); second {
+				text = surroundings(c.text, at, i-1) + " " + text
+			}
+			out = append(out, reading{{q, describe(text), part, approximateRe().MatchString(c.text), damageRe().MatchString(c.lead + " " + c.text), qualify(text, around(c.text, at, i), c.lead), conditions(all, what, i)}})
+		}
+	}
+	return out
+}
+
+// StatesValues reports whether a text can have values that Unsupported checks.
+func StatesValues(text string) bool {
+	return strings.ContainsAny(text, "0123456789") && (strings.Contains(text, "|") || strings.Contains(text, "%") || len(Quantities(text)) > 0)
+}
+
+// ShownValues returns those of the given values that a text shows. In a table
+// the unit can stand in another cell, or be cut off.
+func ShownValues(text string, values []string) []string {
+	var out []string
+	add := func(raw string) {
+		if slices.Contains(values, raw) && !slices.Contains(out, raw) {
+			out = append(out, raw)
+		}
+	}
+	initQuantities()
+	for _, line := range valueLines(text) {
+		for _, q := range Quantities(line) {
+			add(q.Raw)
+		}
+		if !strings.Contains(line, "|") {
+			continue
+		}
+		for _, cell := range strings.Split(line, "|") {
+			if cell = strings.TrimSpace(cell); !cellOnlyRe().MatchString(cell) {
+				continue
+			}
+			for _, num := range numberRe.FindAllString(cell, -1) {
+				for _, raw := range values {
+					if n, _, _ := strings.Cut(raw, " "); n == num {
+						add(raw)
+					}
+				}
 			}
 		}
 	}

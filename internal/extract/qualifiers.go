@@ -2,6 +2,8 @@ package extract
 
 import (
 	"math"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/lazy"
@@ -112,15 +114,24 @@ type qualifiers struct {
 	// prohibits means "must not be". A note can also say "not" to keep two
 	// values apart, and that is no claim about the source.
 	prohibits bool
-	sides     [len(opposites)]uint8
+	sides     sides
+	// bound is the side that "< 5 V", "above 5 V" and the ends of a range leave
+	// open. symbol means that it was written as a sign.
+	bound  uint8
+	symbol bool
+	// without holds "battery" for "no battery", "brushless" and "pilsiz".
+	without []string
 }
+
+// sides tells for each group of opposites which of them a text names.
+type sides [len(opposites)]uint8
 
 var (
 	lastWordRe = lazy.Regexp(`(?i)\b(?:not|never|instead of|rather than|değil)\s*$`)
 	negatedRe  = lazy.Regexp(`(?i)\b(?:not|never|cannot|avoid|forbidden|prohibited|unsupported)\b|n't\b|\bno\s*\x00|\b(?:instead of|rather than)\s*\x00|\x00\s*yerine|değil|yasak|\p{L}m[ae]m[ae]l[ıi]|\p{L}{2}m[ae]z(?:\P{L}|$)|\p{L}{2}m[ıiuü]yor`)
 	// "must not exceed 9 V" names a maximum.
-	notAboveRe  = lazy.Regexp(`(?i)(?:\b(?:not|never|cannot)\b|n't\b)[^.\x00]{0,30}\b(?:exceed|above|over|more|greater|higher|beyond)|aş(?:ıl)?ma|geç(?:il)?me[mz]|üzerine\s+çık|üstüne\s+çık`)
-	notBelowRe  = lazy.Regexp(`(?i)(?:\b(?:not|never|cannot)\b|n't\b)[^.\x00]{0,30}\b(?:below|under|less|fall|drop|lower)|altına\s+(?:düş|in)`)
+	notAboveRe  = lazy.Regexp(`(?i)(?:\b(?:no|not|never|cannot)\b|n't\b)[^.\x00]{0,30}\b(?:exceed|above|over|more|greater|higher|beyond)|aş(?:ıl)?ma|geç(?:il)?me[mz]|üzerine\s+çık|üstüne\s+çık`)
+	notBelowRe  = lazy.Regexp(`(?i)(?:\b(?:no|not|never|cannot)\b|n't\b)[^.\x00]{0,30}\b(?:below|under|less|fall|drop|lower)|altına\s+(?:düş|in)`)
 	prohibitRe  = lazy.Regexp(`(?i)\b(?:must|shall|should|may|can)\s*(?:not|never)|\bnever\b|n't\b|avoid|forbidden|prohibited|not (?:be )?(?:allowed|permitted|supported|used)|yasak|\p{L}m[ae]m[ae]l[ıi]`)
 	bracketRe   = lazy.Regexp(`\([^()]*\)`)
 	kindNextRe  = lazy.Regexp(`(?i)\x00\s*\(?(?:min|typ|max|maks|nom|tipik|asgari|azami|minimum|maksimum)`)
@@ -131,10 +142,101 @@ var (
 
 const negationReach = 40 // characters
 
+var (
+	boundBeforeRe = lazy.Regexp(`(?i)(?:^|[^-=<>])(<=?|>=?|≤|≥)\s*[~±]?\s*$|\b(below|under|(?:less|lower|smaller|shorter|fewer) than)\s*$|\b(above|over|beyond|exceed(?:s|ing)?|(?:more|greater|higher|larger|longer) than)\s*$`)
+	boundAfterRe  = lazy.Regexp(`(?i)^\s*(<=?|>=?|≤|≥)(?:[^<>=]|$)|^\s*(?:or|and)\s+(?:(less|lower|below|under|shorter)|(more|higher|above|over|longer))\b|^(?:['’]?\s?(?:[dt][ae]n|[ny]?[ıiuü]n))?\s+(?:(altında|az(?:\P{L}|$)|düşük|küçük|kısa)|(üzerinde|üstünde|fazla|çok(?:\P{L}|$)|yüksek|büyük|uzun))`)
+	suffixRe      = lazy.Regexp(`(?i)^['’]?\s?(?:[dt][ae]n|[ny]?[ıiuü]n)\s|^\s+(?:altında|üzerinde|üstünde)`)
+	tagRe         = lazy.Regexp(`<[a-zA-Z/][^<>]*>`)
+	withoutRe     = lazy.Regexp(`(?i)\b(?:without|no)\s+(?:an?\s+|the\s+)?(\p{L}{3,})|(\p{L}{4,})less(?:\P{L}|$)|(\p{L}{3,})s[ıiuü]z(?:\P{L}|$|d[ıiuü]r)`)
+)
+
+// boundOf reads a comparison next to a value: its sign, or words such as
+// "above" and "5 V'tan az". near is the text around the value.
+func boundOf(near string) (bound uint8, symbol bool) {
+	before, after, ok := strings.Cut(near, "\x00")
+	if signs := strings.ContainsAny(near, "<>≤≥"); !ok || !signs && !hasAny(strings.ToLower(near), boundHints) {
+		return 0, false
+	} else if signs {
+		before, after = tagRe().ReplaceAllString(before, " "), tagRe().ReplaceAllString(after, " ")
+	}
+	if m := boundBeforeRe().FindStringSubmatch(before); m != nil {
+		switch {
+		case m[1] != "":
+			return map[bool]uint8{true: maximum, false: minimum}[strings.ContainsAny(m[1], "<≤")], true
+		case m[2] != "":
+			return maximum, false
+		}
+		return minimum, false
+	}
+	if m := boundAfterRe().FindStringSubmatch(after); m != nil {
+		switch {
+		case m[1] != "": // "5 V < VIN"
+			return map[bool]uint8{true: minimum, false: maximum}[strings.ContainsAny(m[1], "<≤")], true
+		case m[2] != "":
+			return maximum, false
+		case m[3] != "":
+			return minimum, false
+		case !suffixRe().MatchString(after): // "9 V yüksek" is no comparison
+		case m[4] != "":
+			return maximum, false
+		default:
+			return minimum, false
+		}
+	}
+	return 0, false
+}
+
+// rangeEnd tells whether value i is the lower or the upper end of a range that
+// gives both with a unit, as in "5 V to 60 V". second means that the value
+// stands behind the other one, and so behind the words about both.
+func rangeEnd(s string, all []Quantity, at [][2]int, i int) (end uint8, second bool) {
+	for _, j := range []int{i - 1, i + 1} {
+		if j < 0 || j >= len(all) || j >= len(at) || all[j].Base != all[i].Base || all[j].Value == all[i].Value {
+			continue
+		}
+		first := min(i, j)
+		gap, lead := s[at[first][1]:at[first+1][0]], strings.ToLower(s[:at[first][0]])
+		between := strings.HasSuffix(strings.TrimSpace(lead), "between") && strings.TrimSpace(gap) == "and"
+		switch strings.ToLower(strings.TrimSpace(gap)) {
+		case "to", "through", "-", "–", "—", "..", "...", "…", "ila", "ile":
+		default:
+			if !between {
+				continue
+			}
+		}
+		if all[i].Value < all[j].Value {
+			return minimum, j < i
+		}
+		return maximum, j < i
+	}
+	return 0, false
+}
+
+// sidesOf finds the opposites that a text names.
+func sidesOf(text string) (out sides) {
+	if strings.ContainsAny(text, "-") || hasAny(strings.ToLower(text), []string{" side", " on", " off", " up", " down"}) {
+		text = compoundRe().ReplaceAllString(text, "$1$2")
+	}
+	for _, w := range claimWordRe().FindAllString(text, -1) {
+		w = strings.ToLower(w)
+		for g, group := range opposites {
+			for s, words := range group {
+				for _, o := range words {
+					if whole, ok := strings.CutPrefix(o, "="); ok && w == whole || !ok && strings.HasPrefix(w, o) {
+						out[g] |= 1 << s
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
 // opposites are words that exclude each other. A word counts from its start,
 // so "outputs" is an output. With "=" only the whole word counts.
 var opposites = [...][][]string{
-	{{"input", "vin", "iin", "v_in", "i_in", "giriş"}, {"output", "vout", "iout", "v_out", "i_out", "çıkış"}},
+	verticalGroup: {{"above", "=over", "üzerinde", "üstünde"}, {"below", "=under", "altında"}},
+	{{"input", "inlet", "vin", "iin", "v_in", "i_in", "giriş"}, {"output", "outlet", "vout", "iout", "v_out", "i_out", "çıkış"}},
 	{{"storage", "depolama"}, {"operating", "çalışma"}},
 	{{"junction", "jonksiyon"}, {"ambient", "ortam"}},
 	{{"peak", "pulse", "surge", "tepe", "darbe"}, {"continuous", "average", "rms", "sürekli", "ortalama"}},
@@ -153,16 +255,19 @@ var opposites = [...][][]string{
 	{{"before", "önce"}, {"after", "sonra"}},
 	{{"left", "=sol", "=soldaki"}, {"=right", "=sağ", "=sağdaki"}},
 	{{"=upper", "=üst", "=üstteki"}, {"=lower", "=alt", "=alttaki"}},
-	{{"above", "=over", "üzerinde", "üstünde"}, {"below", "=under", "altında"}},
 	{{"=rises", "increas", "artar", "arttı", "artış"}, {"=drops", "=dropped", "decreas", "reduc", "azal"}},
 	{{"=with"}, {"=without"}},
 	{{"active", "etkin"}, {"idle", "standby", "sleep", "inactive", "boşta", "uyku"}},
-	{{"internal", "dahili"}, {"external", "harici"}},
+	{{"internal", "dahili", "inside", "indoor", "=iç", "içinde"}, {"external", "harici", "outside", "outdoor", "=dış", "dışında"}},
+	{{"production", "üretimde"}, {"test"}},
 }
+
+const verticalGroup = 0
 
 // The regular expressions above are slow, and most texts have none of these.
 var (
-	limitHints    = []string{"min", "max", "maks", "typ", "nom", "tipik", "up to", "at most", "at least", "upper", "lower", "azami", "asgari", "en ", "sınır", "≥", "≤"}
+	limitHints    = []string{"min", "max", "maks", "typ", "nom", "tipik", "up to", "at most", "at least", "upper", "lower", "azami", "asgari", "en ", "sınır"}
+	boundHints    = []string{"below", "under", "than", "above", "over", "beyond", "exceed", "or ", "and ", "altında", "üzerinde", "üstünde", " az", "düşük", "küçük", "kısa", "fazla", " çok", "yüksek", "büyük", "uzun"}
 	negationHints = []string{"no", "never", "n't", "avoid", "forbid", "prohibit", "unsupported", "instead", "rather", "yerine", "değil", "yasak", "mam", "mem", "maz", "mez", "yor", "aş", "geçme", "geçil", "çık", "altına"}
 )
 
@@ -183,13 +288,13 @@ func qualify(text, near, lead string) qualifiers {
 		if !hasAny(strings.ToLower(s), limitHints) {
 			return 0
 		}
-		if minWordRe().MatchString(s) || strings.Contains(s, "≥") {
+		if minWordRe().MatchString(s) {
 			k |= minimum
 		}
 		if typWordRe().MatchString(s) {
 			k |= typical
 		}
-		if maxWordRe().MatchString(s) || strings.Contains(s, "≤") {
+		if maxWordRe().MatchString(s) {
 			k |= maximum
 		}
 		return k
@@ -197,9 +302,9 @@ func qualify(text, near, lead string) qualifiers {
 	negation := hasAny(strings.ToLower(near), negationHints)
 	switch before, _, _ := strings.Cut(near, "\x00"); {
 	case negation && notAboveRe().MatchString(near):
-		q.kinds = maximum
+		q.kinds, q.bound = maximum, maximum
 	case negation && notBelowRe().MatchString(near):
-		q.kinds = minimum
+		q.kinds, q.bound = minimum, minimum
 	default:
 		if negation {
 			// Only words close to the value speak about it.
@@ -212,6 +317,12 @@ func qualify(text, near, lead string) qualifiers {
 			}
 			q.negated = negatedRe().MatchString(was + "\x00" + is)
 			q.prohibits = q.negated && prohibitRe().MatchString(was+"\x00"+is)
+		}
+		if q.bound, q.symbol = boundOf(near); q.bound != 0 && q.negated {
+			// "Above 60 V is not allowed" says "up to 60 V".
+			q.bound = minimum + maximum - q.bound
+			q.kinds, q.negated, q.prohibits = q.bound, false, false
+			break
 		}
 		if next := kindNextRe().FindString(near); next != "" && kinds(before[max(0, strings.LastIndexAny(before, ",(")):]) == 0 {
 			q.kinds = kinds(next) // "3 V min, 5 V typ"
@@ -231,18 +342,13 @@ func qualify(text, near, lead string) qualifiers {
 			q.names[kind] = name
 		}
 	}
-	if strings.ContainsAny(text, "-") || hasAny(strings.ToLower(text), []string{" side", " on", " off", " up", " down"}) {
-		text = compoundRe().ReplaceAllString(text, "$1$2")
+	if q.sides = sidesOf(text); q.bound != 0 {
+		q.sides[verticalGroup] = 0
 	}
-	for _, w := range claimWordRe().FindAllString(text, -1) {
-		w = strings.ToLower(w)
-		for g, sides := range opposites {
-			for s, words := range sides {
-				for _, o := range words {
-					if whole, ok := strings.CutPrefix(o, "="); ok && w == whole || !ok && strings.HasPrefix(w, o) {
-						q.sides[g] |= 1 << s
-					}
-				}
+	if hasAny(strings.ToLower(text), []string{"without", "no ", "less", "sız", "siz", "suz", "süz"}) {
+		for _, m := range withoutRe().FindAllStringSubmatch(text, -1) {
+			if s := stem(m[1] + m[2] + m[3]); s != "" {
+				q.without = append(q.without, s)
 			}
 		}
 	}
@@ -252,7 +358,19 @@ func qualify(text, near, lead string) qualifiers {
 // fits reports whether nothing in the words about a stated value excludes what
 // a note says about it.
 func (q qualifiers) fits(stated qualifiers, row bool) bool {
-	if stated.negated && !q.negated || q.prohibits && !stated.negated || q.kinds != 0 && stated.kinds != 0 && q.kinds&stated.kinds == 0 {
+	limit := stated.kinds
+	if limit == 0 {
+		limit = stated.bound
+	}
+	if stated.negated && !q.negated || q.prohibits && !stated.negated || q.kinds != 0 && limit != 0 && q.kinds&limit == 0 {
+		return false
+	}
+	if q.bound != 0 && stated.bound != 0 && q.bound&stated.bound == 0 {
+		return false
+	}
+	// "> 5 V" is neither "5 V" nor "at most 5 V". Words get the benefit of the
+	// doubt, as in "above 60 V the part fails".
+	if open := stated.kinds | stated.bound; q.symbol && q.bound&open == 0 && (open != 0 || !row) {
 		return false
 	}
 	for kind, name := range q.names {
@@ -261,7 +379,7 @@ func (q qualifiers) fits(stated qualifiers, row bool) bool {
 		}
 	}
 	// A sentence that names no limit does not state a maximum.
-	if q.kinds != 0 && q.kinds&typical == 0 && stated.kinds == 0 && !row {
+	if q.kinds != 0 && q.kinds&typical == 0 && limit == 0 && !row {
 		return false
 	}
 	for g := range q.sides {
@@ -272,24 +390,60 @@ func (q qualifiers) fits(stated qualifiers, row bool) bool {
 	return true
 }
 
+// condition is another value of the same statement. what is its unit, and for
+// an output at a certain input also the side.
+type condition struct {
+	Quantity
+	what string
+}
+
+// whatKinds names the kind of each value: its unit, or unit and side where a
+// text gives the same unit for both sides, as in "5 V output at 12 V input".
+func whatKinds(all []Quantity, text func(i int) string) []string {
+	out, count := make([]string, len(all)), map[string]int{}
+	for i, q := range all {
+		out[i] = q.Base
+		count[q.Base]++
+	}
+	named := make([]sides, len(all))
+	for i, q := range all {
+		if count[q.Base] > 1 {
+			named[i] = sidesOf(text(i))
+		}
+	}
+	for i, a := range named {
+		for g := range a {
+			if a[g] != 0 && out[i] == all[i].Base {
+				for j, b := range named {
+					if all[i].Base == all[j].Base && b[g] != 0 && a[g]&b[g] == 0 {
+						out[i] = all[i].Base + "/" + strconv.Itoa(g) + "/" + strconv.Itoa(int(a[g]))
+						break
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
 // conditions returns the values that value i stands with. In "3.3 V at 25 °C
 // and 2.8 V at 85 °C" the first belongs to the first.
-func conditions(all []Quantity, i int) []Quantity {
+func conditions(all []Quantity, what []string, i int) []condition {
 	count, at := map[string]int{}, 0
-	for j, q := range all {
-		if count[q.Base]++; j < i && q.Base == all[i].Base {
+	for j := range all {
+		if count[what[j]]++; j < i && what[j] == what[i] {
 			at++
 		}
 	}
-	var out []Quantity
+	var out []condition
 	nth := map[string]int{}
-	for _, q := range all {
-		n := nth[q.Base]
-		nth[q.Base]++
-		if q.Base == all[i].Base || count[q.Base] > 1 && count[q.Base] == count[all[i].Base] && n != at {
+	for j, q := range all {
+		n := nth[what[j]]
+		nth[what[j]]++
+		if what[j] == what[i] || what[j] == q.Base && q.Base == all[i].Base || count[what[j]] > 1 && count[what[j]] == count[what[i]] && n != at {
 			continue
 		}
-		out = append(out, q)
+		out = append(out, condition{q, what[j]})
 	}
 	return out
 }
@@ -297,13 +451,13 @@ func conditions(all []Quantity, i int) []Quantity {
 // sameConditions compares the conditions of a claim and of a source. It returns
 // -1 when the source gives another value of the same unit, 1 when it gives the
 // same one, and 0 when they have nothing to compare.
-func sameConditions(claimed, stated []Quantity) int {
+func sameConditions(claimed, stated []condition) int {
 	result := 0
 	for _, base := range claimed {
 		compared, same := false, false
 		for _, c := range claimed {
 			for _, s := range stated {
-				if c.Base == base.Base && s.Base == base.Base {
+				if c.what == base.what && s.what == base.what {
 					compared = true
 					same = same || sameValue(c.Value, s.Value) || (c.Base == "V" || c.Base == "A") && sameValue(math.Abs(c.Value), math.Abs(s.Value))
 				}
@@ -317,6 +471,25 @@ func sameConditions(claimed, stated []Quantity) int {
 		}
 	}
 	return result
+}
+
+// lacks reports whether one of two texts is about something without the thing
+// that the other one has, as in "pilsiz" and "pil".
+func lacks(a, b qualifiers, aWords, bWords map[string]bool) bool {
+	one := func(q qualifiers, other qualifiers, words map[string]bool) bool {
+		return slices.ContainsFunc(q.without, func(thing string) bool {
+			if slices.Contains(other.without, thing) {
+				return false
+			}
+			for w := range words {
+				if strings.HasPrefix(w, thing) || strings.HasPrefix(thing, w) && len(w) > 3 {
+					return true
+				}
+			}
+			return false
+		})
+	}
+	return one(a, b, bWords) || one(b, a, aWords)
 }
 
 // replacesWord reports whether a note puts another word where the source says

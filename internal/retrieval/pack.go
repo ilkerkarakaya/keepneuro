@@ -3,7 +3,6 @@ package retrieval
 import (
 	"fmt"
 	"math"
-	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -832,13 +831,7 @@ func visibleValues(h schema.RecallHitV2) []string {
 	if len(h.UnsupportedValues) == 0 {
 		return nil
 	}
-	var out []string
-	for _, q := range extract.Quantities(h.Snippet) {
-		if slices.Contains(h.UnsupportedValues, q.Raw) && !slices.Contains(out, q.Raw) {
-			out = append(out, q.Raw)
-		}
-	}
-	return out
+	return extract.ShownValues(h.Snippet, h.UnsupportedValues)
 }
 
 func formatHitHeader(h schema.RecallHitV2) string {

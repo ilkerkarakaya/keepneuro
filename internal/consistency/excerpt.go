@@ -105,17 +105,16 @@ func lostInside(src, want string) bool {
 }
 
 var (
-	absoluteMaxRe = lazy.Regexp(`(?i)absolute\s+maximum|mutlak\s+(maksimum|azami)`)
-	operatingRe   = lazy.Regexp(`(?i)recommended\s+operating|electrical\s+characteristics|operating\s+conditions|çalışma\s+koşul|elektriksel\s+özellik`)
+	absoluteMaxRe = lazy.Regexp(`absolutemax|maximumratings|limitingvalues|mutlak(?:maksimum|azami)`)
+	operatingRe   = lazy.Regexp(`recommendedoperating|electricalcharacteristics|operatingconditions|çalışmakoşul|elektrikselözellik`)
 )
 
 // absoluteMaximumOnly reports whether the excerpt stands below an "Absolute
 // Maximum Ratings" title with no operating table in between. Those values are
 // damage limits and not operating values.
 func absoluteMaximumOnly(source, excerpt string) bool {
-	fold := func(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
-	src := fold(source)
-	i := strings.Index(src, fold(excerpt))
+	src := lettersOf(source)
+	i := strings.LastIndex(src, lettersOf(excerpt)) // the cited lines end the text
 	if i < 0 {
 		return false
 	}
@@ -183,31 +182,51 @@ func splitNote(raw []byte) (n citedNote, body string, bodyLine int) {
 
 // NoteCitations reads the evidence of a wiki note, to check the quantities in
 // its parts against it. Notes without quoted or located evidence return
-// nothing, because there is nothing to compare with. lines reads a source
-// as it is now, db holds the text of PDF pages.
-func NoteCitations(ctx context.Context, db *sql.DB, lines func(rel string) []string, raw []byte) *extract.Citations {
+// nothing, because there is nothing to compare with. lines reads the lines
+// from..to of a source as it is now, db holds the text of PDF and DOCX files.
+func NoteCitations(ctx context.Context, db *sql.DB, lines func(rel string, from, to int) []string, raw []byte) *extract.Citations {
 	ev, _, _ := readCitedNote(raw)
-	span := func(e schema.EvidenceV2) (text, above string) {
-		if isPDFPath(e.Path) {
-			if db.QueryRowContext(ctx, `SELECT body FROM extract_pages WHERE file_path = ? AND page_num = ?`, cleanSlash(e.Path), e.Page).Scan(&text) != nil {
-				return "", ""
-			}
-			return text, text
+	// known is false when the text should be there but cannot be read.
+	span := func(e schema.EvidenceV2, above int) (text string, known bool) {
+		rel := cleanSlash(e.Path)
+		switch {
+		case isPDFPath(rel):
+			err := db.QueryRowContext(ctx, `SELECT body FROM extract_pages WHERE file_path = ? AND page_num = ?`, rel, e.Page).Scan(&text)
+			return text, err == nil
+		case e.LineStart < 1 || e.LineEnd < e.LineStart: // a note can name only the file
+			return "", true
+		case isDOCXPath(rel):
+			text, err := storedParagraphs(ctx, db, rel, max(1, e.LineStart-above), e.LineEnd)
+			return text, err == nil && text != ""
 		}
-		all := lines(cleanSlash(e.Path))
-		if e.LineStart < 1 || e.LineEnd < e.LineStart || e.LineEnd > len(all) {
-			return "", ""
-		}
-		return strings.Join(all[e.LineStart-1:e.LineEnd], "\n"), strings.Join(all[max(0, e.LineStart-81):e.LineEnd], "\n")
+		found := lines(rel, max(1, e.LineStart-above), e.LineEnd)
+		return strings.Join(found, "\n"), found != nil
 	}
 	for i := range ev {
 		if strings.TrimSpace(ev[i].Excerpt) == "" {
-			if text, _ := span(ev[i]); len(text) <= maxSpanAsExcerpt {
+			if text, _ := span(ev[i], 0); len(text) <= maxSpanAsExcerpt {
 				ev[i].Excerpt = text
 			}
 		}
 	}
-	return &extract.Citations{Cited: citedSources(ev, func(e schema.EvidenceV2) string { _, above := span(e); return above })}
+	return &extract.Citations{Cited: citedSources(ev, func(e schema.EvidenceV2) (string, bool) { return span(e, linesAbove) })}
+}
+
+// linesAbove is how far above a quote the title of its section is looked for.
+const linesAbove = 80
+
+// storedParagraphs returns paragraphs of a DOCX file with their titles.
+func storedParagraphs(ctx context.Context, db *sql.DB, rel string, from, to int) (string, error) {
+	var out []string
+	err := queryEach(ctx, db, `SELECT heading, body FROM passages WHERE file_path = ? AND line_start <= ? AND line_end >= ? ORDER BY line_start, id`, func(r *sql.Rows) error {
+		var heading, body string
+		if err := r.Scan(&heading, &body); err != nil {
+			return err
+		}
+		out = append(out, heading, body)
+		return nil
+	}, rel, to, from)
+	return strings.Join(out, "\n"), err
 }
 
 // maxSpanAsExcerpt is the size up to which the cited lines stand in for a
@@ -215,8 +234,9 @@ func NoteCitations(ctx context.Context, db *sql.DB, lines func(rel string) []str
 const maxSpanAsExcerpt = 4000
 
 // citedSources pairs each quote with a check of the title above it in the
-// source. sourceText can be nil.
-func citedSources(ev []schema.EvidenceV2, sourceText func(schema.EvidenceV2) string) []extract.CitedSource {
+// source. sourceText can be nil. When it cannot tell, the quote counts as a
+// limit: a value must not look confirmed because its source is large or gone.
+func citedSources(ev []schema.EvidenceV2, sourceText func(schema.EvidenceV2) (string, bool)) []extract.CitedSource {
 	var out []extract.CitedSource
 	for _, e := range ev {
 		if strings.TrimSpace(e.Excerpt) == "" {
@@ -224,7 +244,10 @@ func citedSources(ev []schema.EvidenceV2, sourceText func(schema.EvidenceV2) str
 		}
 		c := extract.CitedSource{Path: e.Path, Excerpt: e.Excerpt}
 		if sourceText != nil {
-			c.BelowLimits = sync.OnceValue(func() bool { return absoluteMaximumOnly(sourceText(e), e.Excerpt) })
+			c.BelowLimits = sync.OnceValue(func() bool {
+				text, known := sourceText(e)
+				return !known || absoluteMaximumOnly(text, e.Excerpt)
+			})
 		}
 		out = append(out, c)
 	}
@@ -233,7 +256,7 @@ func citedSources(ev []schema.EvidenceV2, sourceText func(schema.EvidenceV2) str
 
 // noteWarnings checks what a note claims against its evidence. It does not
 // judge the wording, and it never blocks a write.
-func noteWarnings(title, body string, ev []schema.EvidenceV2, sourceText func(schema.EvidenceV2) string) []string {
+func noteWarnings(title, body string, ev []schema.EvidenceV2, sourceText func(schema.EvidenceV2) (string, bool)) []string {
 	if len(citedSources(ev, nil)) == 0 {
 		return nil
 	}
@@ -334,7 +357,7 @@ func checkNoteEvidence(ctx context.Context, db *sql.DB, pol *checkPolicy) ([]Fin
 			out = append(out, Finding{"evidence", "warning", note, "", "written from an older version of: " + strings.Join(older, ", ") + ". Compare the page with the source and update it",
 				EvidenceRef{note, bodyLine, bodyLine, ""}, EvidenceRef{older[0], 1, 1, ""}})
 		}
-		for _, w := range noteWarnings(meta.Title, body, current, func(e schema.EvidenceV2) string { return spans[e] }) {
+		for _, w := range noteWarnings(meta.Title, body, current, func(e schema.EvidenceV2) (string, bool) { return spans[e], true }) {
 			out = append(out, Finding{"evidence", "warning", note, "", w, EvidenceRef{note, bodyLine, bodyLine, ""}, EvidenceRef{note, 1, 1, ""}})
 		}
 	}
@@ -367,15 +390,16 @@ func storedSpan(ctx context.Context, db *sql.DB, pol *checkPolicy, docs map[stri
 	if e.LineStart < 1 || e.LineEnd < e.LineStart || e.LineEnd > len(lines) {
 		return "", "", false
 	}
-	return strings.Join(lines[e.LineStart-1:e.LineEnd], "\n"), strings.Join(lines[max(0, e.LineStart-81):e.LineEnd], "\n"), true
+	return strings.Join(lines[e.LineStart-1:e.LineEnd], "\n"), strings.Join(lines[max(0, e.LineStart-1-linesAbove):e.LineEnd], "\n"), true
 }
 
 // sameLetters compares text without any white space.
 func sameLetters(source, excerpt string) bool {
-	fold := func(s string) string {
-		return strings.Join(strings.Fields(strings.NewReplacer("\u00b5", "\u03bc", "\u2212", "-").Replace(strings.ToLower(s))), "")
-	}
-	return strings.Contains(fold(source), fold(excerpt))
+	return strings.Contains(lettersOf(source), lettersOf(excerpt))
+}
+
+func lettersOf(s string) string {
+	return strings.Join(strings.Fields(strings.NewReplacer("\u00b5", "\u03bc", "\u2212", "-").Replace(strings.ToLower(squeeze(s)))), "")
 }
 
 func isPDFPath(rel string) bool  { return strings.EqualFold(filepath.Ext(rel), ".pdf") }

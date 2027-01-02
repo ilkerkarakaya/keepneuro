@@ -1262,8 +1262,8 @@ func ExtractRecordIDs(data []byte) []string {
 	return ids
 }
 
-func queryEach(ctx context.Context, db *sql.DB, q string, fn func(*sql.Rows) error) error {
-	rows, err := db.QueryContext(ctx, q)
+func queryEach(ctx context.Context, db *sql.DB, q string, fn func(*sql.Rows) error, args ...any) error {
+	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return err
 	}
