@@ -437,3 +437,19 @@ func TestPackHitsMarksUnsupportedValues(t *testing.T) {
 		t.Errorf("no mark in:\n%s", out)
 	}
 }
+
+// A page has no title, so the datasheet of a part ranked behind other files
+// that mention the part.
+func TestDatasheetOfThePartRanksFirst(t *testing.T) {
+	const query = "LM5164 switch node voltage"
+	terms := NormalizeTokens(query)
+	score := func(file string, page int) float64 {
+		r := ftsRow{filePath: file, page: page, heading: "p", body: "LM5164 switch node voltage 100 V", rank: -5}
+		s, _, _ := scoreCandidate(r, foldWordsSet(file+" "+r.body), terms, terms, map[string]int{}, 50, extractAnchors(query), true, map[string]map[string]bool{})
+		return s
+	}
+	own, other, code := score("docs/LM5164_Datasheet.pdf", 4), score("docs/design.pdf", 4), score("docs/LM5164.go", 0)
+	if own <= other || code != other {
+		t.Errorf("own datasheet %.2f, other PDF %.2f, file without pages %.2f", own, other, code)
+	}
+}

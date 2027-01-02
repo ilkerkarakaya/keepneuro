@@ -2,7 +2,7 @@
 
 All notable changes to KeepNeuro are documented in this file.
 
-## [2.8.0] - 2027-01-01
+## [2.8.0] - 2027-01-02
 
 ### Added
 - `kn benchmark` tests KeepNeuro on your own project without a model. `kn benchmark --live` asks your own assistant a few questions with and without KeepNeuro and compares tokens, time and opened files.
@@ -19,8 +19,9 @@ All notable changes to KeepNeuro are documented in this file.
 - A release gate builds every released version, sets up projects with it and upgrades them to the current source.
 
 ### Fixed
-- **A value in a wiki page needs a quote that states it for the same thing.** Before, a page could say "the output is 12 V" with a quote that gives 12 V for the supply, and search called it verified. Unit, sign, part number, property, limit (minimum, typical or maximum) and condition now have to fit too, and a value that the quote forbids does not count.
+- **A value in a wiki page needs a quote that states it for the same thing.** Before, a page could say "the output is 12 V" with a quote that gives 12 V for the supply, and search called it verified. Unit, sign, part number, property, limit (minimum, typical, maximum, or a sign such as `<`) and condition now have to fit too, also in the cells of a table, and a value that the quote forbids does not count.
 - **Notes about documents above 4 MiB are found.** Such documents were in the index, but search did not return them or the notes that cite them, and `kn status` showed `evidence_incomplete`. The limit is now the 64 MiB that the index accepts.
+- **The datasheet of a part comes before notes that only mention it.** A PDF page has no title, so it ranked behind Markdown sections. The file name now counts as its title when it starts with the part number of the question.
 - **Fewer general requests receive project text.** A request needs rarer words in common with the project before text is added. Part numbers and file names count as strong matches.
 - Files with a long path and a function name next to it were left out of search results, because the path looked like a secret key.
 - **PDF tables are read as rows.** Text is placed by its position on the page. Before, "60 V" could be split over three lines, and "145" and "135" could become "145135". Greek letters and signs from Symbol fonts, and text from many Adobe files, are now read correctly.

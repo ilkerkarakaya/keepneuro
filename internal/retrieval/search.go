@@ -1102,11 +1102,16 @@ func scoreCandidate(r ftsRow, fullWords map[string]bool, terms, nonPathTerms []s
 	if len(effTerms) > 0 {
 		cov = min(1.0, float64(matched)/float64(min(len(effTerms), 4)))
 	}
+	// A page of a PDF has no title. The name of the file stands in for it when it
+	// starts with a part number of the question, as in "LM5164.pdf".
+	ownDocument := r.page > 0 && slices.ContainsFunc(anchors.parts, func(p string) bool {
+		return strings.HasPrefix(foldText(path.Base(r.filePath)), p)
+	})
 	score := 0.35*(bm25Abs/(bm25Abs+3.0)) + 0.45*cov
 	for _, b := range []struct {
 		on bool
 		w  float64
-	}{{recPrimaryHit, 0.55}, {(recBodyHit || ownRecHit) && !recPrimaryHit, 0.25}, {effPathHit, 0.35}, {symHit, 0.30}, {errHit, 0.30}, {r.derived == 1, 0.12}, {headHit, 0.08}} {
+	}{{recPrimaryHit, 0.55}, {(recBodyHit || ownRecHit) && !recPrimaryHit, 0.25}, {effPathHit, 0.35}, {symHit, 0.30}, {errHit, 0.30}, {r.derived == 1, 0.12}, {headHit || ownDocument, 0.08}} {
 		if b.on {
 			score += b.w
 		}

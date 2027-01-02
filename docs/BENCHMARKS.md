@@ -147,10 +147,19 @@ Measured from 31 December 2026 to 2 January 2027 with development versions of 2.
 
 | | 2.7.0 | 2.8.0 (development) |
 | :--- | :---: | :---: |
-| All numbers of the row found | 31 of 80 | **50 of 80** |
-| Right document found | 54 of 80 | **57 of 80** |
+| All numbers of the row found | 31 of 80 | **54 of 80** |
+| Right document found | 54 of 80 | **76 of 80** |
 
-An earlier development version reached 52 and 61. It could not return a wiki note whose source is larger than 4 MiB. Now that note is found too, and for four questions it takes the place of a datasheet among the three results. Without the note both versions give the same results.
+A second set of 70 table rows from 14 of these datasheets was prepared with another PDF reader during an independent review. A row counts here only when one result from the right page has all its numbers.
+
+| | 2.7.0 | 2.8.0 (development) |
+| :--- | :---: | :---: |
+| All numbers in one result from the right page | 10 of 70 | **40 of 70** |
+| Right page found | 34 of 70 | **44 of 70** |
+| Right document found | 46 of 70 | **68 of 70** |
+| Right document first | 33 of 70 | **37 of 70** |
+
+Most of these files are named after the part, and every question names the part. Since 2.8.0 such a name raises the rank of a PDF, so other collections can gain less. That rule was added after both sets had been run once.
 
 We improved the reader on the same datasheets with 24 other questions. On 107 unrelated PDFs from installed programs, the share of words that match MuPDF rose from 86% to 99%, and of numbers from 88% to 95%. Two encrypted files stay unreadable.
 
