@@ -141,14 +141,16 @@ Version 2.7.0 is quieter but not silent. Text it adds to a general request costs
 
 ## Documents and code map, without a model
 
-Measured on 31 December 2026 and 1 January 2027 with development versions of 2.8.0. No assistant was involved.
+Measured from 31 December 2026 to 2 January 2027 with development versions of 2.8.0. No assistant was involved.
 
 **PDF tables.** From 19 component datasheets we took 80 random table rows with [MuPDF](https://mupdf.com), so that the questions do not depend on our own PDF reader. Each question was the part name and the words of the row. A result counts when all numbers of that row are in the text for the assistant, with a limit of 320 tokens. This does not test whether an assistant then picks the number of the right column or condition.
 
 | | 2.7.0 | 2.8.0 (development) |
 | :--- | :---: | :---: |
-| All numbers of the row found | 31 of 80 | **52 of 80** |
-| Right document found | 54 of 80 | **61 of 80** |
+| All numbers of the row found | 31 of 80 | **50 of 80** |
+| Right document found | 54 of 80 | **57 of 80** |
+
+An earlier development version reached 52 and 61. It could not return a wiki note whose source is larger than 4 MiB. Now that note is found too, and for four questions it takes the place of a datasheet among the three results. Without the note both versions give the same results.
 
 We improved the reader on the same datasheets with 24 other questions. On 107 unrelated PDFs from installed programs, the share of words that match MuPDF rose from 86% to 99%, and of numbers from 88% to 95%. Two encrypted files stay unreadable.
 
