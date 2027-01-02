@@ -121,19 +121,19 @@ func TestIgnoreMatcherFailClosedMalformedGlobAndNestedSubtree(t *testing.T) {
 func TestLockTouchPreventsStaleReclaimAndCrossHostSkipsPIDCheck(t *testing.T) {
 	t.Run("touch_keeps_live_lock_fresh_past_created_at", func(t *testing.T) {
 		lockPath := filepath.Join(testutil.TempDir(t), "touch.lock")
-		fl, err := acquireManagedLockWithAge(lockPath, time.Second, 80*time.Millisecond)
+		fl, err := acquireManagedLockWithAge(lockPath, time.Second, time.Second)
 		if err != nil {
 			t.Fatalf("acquire: %v", err)
 		}
 		defer fl.Release()
 
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(600 * time.Millisecond)
 		if !fl.Touch() {
 			t.Fatalf("expected Touch() to succeed while lock is owned")
 		}
-		time.Sleep(50 * time.Millisecond)
-		// Total elapsed > 80ms since CreatedAt, but < 80ms since Touch().
-		if isLockStale(lockPath, 80*time.Millisecond) {
+		time.Sleep(600 * time.Millisecond)
+		// Total elapsed > 1 s since CreatedAt, but < 1 s since Touch().
+		if isLockStale(lockPath, time.Second) {
 			t.Fatalf("lock refreshed by Touch() must not be considered stale")
 		}
 	})
