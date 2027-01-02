@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	maxGuardVerifyBytes = 4 * 1024 * 1024
+	maxGuardVerifyBytes = 32 << 20
 	maxGuardTitleRunes  = 64
 	maxGuardNoticeToks  = 60
 )

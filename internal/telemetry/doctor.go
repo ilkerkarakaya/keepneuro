@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ilkerkarakaya/keepneuro/internal/extract"
 	"github.com/ilkerkarakaya/keepneuro/internal/index"
 	"github.com/ilkerkarakaya/keepneuro/internal/memory"
 	"github.com/ilkerkarakaya/keepneuro/internal/schema"
@@ -353,7 +354,7 @@ func (rep *DoctorReport) scanMemoriesReadOnly(ctx context.Context, canonRoot str
 					st, ok := checked[key]
 					if !ok {
 						var err error
-						st, err = workspace.VerifyEvidenceFileDetailed(rh, canonRoot, path, hash, maxDoctorMemoryBytes, matcher)
+						st, err = workspace.VerifyEvidenceFileDetailed(rh, canonRoot, path, hash, extract.MaxDecompressedBytes, matcher)
 						if errors.Is(err, os.ErrNotExist) {
 							st = workspace.EvidenceDrift
 						}

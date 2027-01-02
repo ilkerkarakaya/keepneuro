@@ -2,6 +2,7 @@ package consistency
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -22,14 +23,18 @@ const (
 	minWindowBytes = 60
 	maxLineGap     = 3
 	maxSameTitle   = 3
-	runningLines   = 4  // at the top and the bottom of a page
-	shortSHA       = 16 // hash digits in a package, enough to detect a change
+	runningLines   = 4    // at the top and the bottom of a page
+	shortSHA       = 16   // hash digits in a package, enough to detect a change
+	maxPiece       = 1000 // bytes of one line. Minified data can have megabytes in a line.
+	maxTitle       = 160
 )
 
 // streamLine is one line of a source with its place in the original.
 type streamLine struct {
 	text    string
-	no      int    // line number, or the line within a page
+	no      int // line number, or the line within a page
+	part    int // of a line that is cut into parts, from 1
+	parts   int
 	page    string // "p4", or "" for numbered lines
 	in      string // heading path, or a line range for text without line numbers
 	low     string // text in lower case, to find names in it
@@ -41,7 +46,7 @@ type streamLine struct {
 
 // stream turns the passages of a source into one sequence of lines.
 func (s IngestSource) stream() []streamLine {
-	out := s.streamText()
+	out := cutLongLines(s.streamText())
 	markRunning(out)
 	// A title at the top of every page names a chapter, not one table.
 	titles := map[string]int{}
@@ -61,6 +66,44 @@ func (s IngestSource) stream() []streamLine {
 			key, top = false, false
 		}
 		l.key, l.top = key, top
+	}
+	return out
+}
+
+// cutLongLines splits lines that are longer than a package should be, so that
+// every byte of them is handed out and counted. It cuts at a space or a
+// separator if there is one, and never inside a character.
+func cutLongLines(lines []streamLine) []streamLine {
+	if !slices.ContainsFunc(lines, func(l streamLine) bool { return len(l.text) > maxPiece }) {
+		return lines
+	}
+	var out []streamLine
+	for _, l := range lines {
+		first := len(out)
+		for text := l.text; text != ""; {
+			n := len(text)
+			if n > maxPiece {
+				n = maxPiece
+				if i := strings.LastIndexAny(text[:n], " \t;|{}"); i > maxPiece/2 {
+					n = i + 1
+				} else if i := strings.LastIndexByte(text[:n], ','); i > maxPiece/2 {
+					n = i + 1
+				}
+				for n > maxPiece-utf8.UTFMax && !utf8.RuneStart(text[n]) {
+					n--
+				}
+			}
+			p := l
+			p.text, text = text[:n], text[n:]
+			out = append(out, p)
+		}
+		if n := len(out) - first; n == 0 {
+			out = append(out, l)
+		} else if n > 1 {
+			for i := range n {
+				out[first+i].part, out[first+i].parts = i+1, n
+			}
+		}
 	}
 	return out
 }
@@ -145,12 +188,18 @@ func squeeze(s string) string {
 	return b.String()
 }
 
-func (l streamLine) follows(p streamLine) bool { return l.page == p.page && l.no == p.no+1 }
+func (l streamLine) follows(p streamLine) bool {
+	return l.page == p.page && l.no == p.no+1 && l.parts == 0 && p.parts == 0
+}
 
 // place names lines from..to-1 of the stream.
 func place(lines []streamLine, from, to int) string {
 	a, b := lines[from], lines[to-1]
 	switch {
+	case a.parts > 0 && a.page == "":
+		return fmt.Sprintf("L%d part %d of %d", a.no, a.part, a.parts)
+	case a.parts > 0:
+		return fmt.Sprintf("%s line %d part %d of %d", a.page, a.no, a.part, a.parts)
 	case a.page == "" && a.no == b.no:
 		return fmt.Sprintf("L%d", a.no)
 	case a.page == "":
@@ -314,7 +363,7 @@ func buildPackage(sources []runSource, known map[string]string, pos ingestPositi
 			var body strings.Builder
 			title := ""
 			if from > 0 && head != "" {
-				title = " " + lines[from].in // where a continued document stands
+				title = " " + trimExcerpt(lines[from].in, maxTitle) // where a continued document stands
 			}
 			fixed := len(head) + len(title) + 40
 			full, to := false, from
@@ -350,12 +399,8 @@ func buildPackage(sources []runSource, known map[string]string, pos ingestPositi
 				if out.Len() > 0 {
 					return out.String(), pos, shared.added, nil
 				}
-				// One huge line, for example minified data. Say what is left out.
-				keep := lines[from].text[:min(len(lines[from].text), max(200, (size*7/2-fixed)*3/4))]
-				for !utf8.ValidString(keep) {
-					keep = keep[:len(keep)-1]
-				}
-				fmt.Fprintf(&body, "%s\n[the rest of this line, %d characters, is not shown]\n", keep, len(lines[from].text)-len(keep))
+				// A very long path can leave no room. Nothing is ever left out.
+				body.WriteString(lines[from].text + "\n")
 				to++
 			}
 			write("[" + strings.TrimSpace(place(lines, from, to)+title) + "]\n" + body.String())

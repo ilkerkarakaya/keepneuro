@@ -19,14 +19,15 @@ All notable changes to KeepNeuro are documented in this file.
 - A release gate builds every released version, sets up projects with it and upgrades them to the current source.
 
 ### Fixed
-- **A value in a wiki page needs a quote that states it for the same thing.** Before, a page could say "the output is 12 V" with a quote that gives 12 V for the supply, and search called it verified. Unit, sign, part name and minimum or maximum now have to fit too.
+- **A value in a wiki page needs a quote that states it for the same thing.** Before, a page could say "the output is 12 V" with a quote that gives 12 V for the supply, and search called it verified. Unit, sign, part number, property, limit (minimum, typical or maximum) and condition now have to fit too, and a value that the quote forbids does not count.
+- **Notes about documents above 4 MiB are found.** Such documents were in the index, but search did not return them or the notes that cite them, and `kn status` showed `evidence_incomplete`. The limit is now the 64 MiB that the index accepts.
 - **Fewer general requests receive project text.** A request needs rarer words in common with the project before text is added. Part numbers and file names count as strong matches.
 - Files with a long path and a function name next to it were left out of search results, because the path looked like a secret key.
 - **PDF tables are read as rows.** Text is placed by its position on the page. Before, "60 V" could be split over three lines, and "145" and "135" could become "145135". Greek letters and signs from Symbol fonts, and text from many Adobe files, are now read correctly.
 - **Unreadable PDF characters are never guessed.** Each one is shown as `�`. Such a page can now be searched, and its results carry a warning. Before, "1.2" with a lost point could be accepted as evidence for "12". Quotes that cross a lost character, cut a number or drop a minus sign are refused.
 - A result from a long PDF page shows the matching rows instead of the top of the page.
 - A long document was only read up to the first package. The rest was skipped without a clear message.
-- Text that you add to `_kn_map.md` is no longer lost when the map is refreshed.
+- Text that you add to `_kn_map.md` is no longer lost when the map is refreshed, also when you add it to a line that `kn` wrote.
 - After an upgrade, a project could keep running an older `kn` while `kn status` called it healthy. This happened when its project hooks started another copy of `kn`. Working global hooks now take over when project hooks are missing or start a deleted or older `kn`.
 - An index built by an older version is now rebuilt once, so improved extractors also reach files that did not change.
 - `kn init` and `kn install` no longer write an older `kn` from `PATH` into hooks, and they reject a `--binary` path that does not exist.

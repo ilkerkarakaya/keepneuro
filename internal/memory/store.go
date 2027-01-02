@@ -933,10 +933,10 @@ func isActiveBrainPath(projectRoot, p string) bool {
 	return schema.IsBrainPathFor(p, schema.ActiveBrainDirOrDefault(projectRoot))
 }
 
-const maxEvidenceHashBytes = 4 * 1024 * 1024
+const maxEvidenceHashBytes = extract.MaxDecompressedBytes // what the index accepts
 
 // ValidateEvidencePaths strictly verifies every explicitly cited evidence file exists as a
-// regular, non-symlink, non-ignored in-root file <= 4 MiB and returns SHA-256-pinned EvidenceV2 entries.
+// regular, non-symlink, non-ignored in-root file up to the index limit and returns SHA-256-pinned EvidenceV2 entries.
 func ValidateEvidencePaths(projectRoot string, paths []string) ([]schema.EvidenceV2, error) {
 	if len(paths) == 0 {
 		return nil, nil

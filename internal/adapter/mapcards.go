@@ -41,7 +41,11 @@ func isUntouchedMapFile(raw []byte) bool {
 }
 
 // The hub of kn 2.7 and older had no checksum. Its lines had only a few shapes.
-var oldHubLineRe = lazy.Regexp(`^(?:|<!-- keepneuro-generated-obsidian-index -->|# Project Brain Map|## (?:Wiki Pages|Decisions|Solved Fixes|Project Rules|Shared-Source Clusters)|- \[\[[^\]]+\]\]|- ` + "`[^`]+`" + `: \[\[.*\]\]|Open this .* as an Obsidian vault and press .*|Refresh this map anytime with .*)$`)
+// The two sentences are compared completely, because someone can add a remark
+// to them too.
+var oldHubLineRe = lazy.Regexp(`^(?:|<!-- keepneuro-generated-obsidian-index -->|# Project Brain Map|## (?:Wiki Pages|Decisions|Solved Fixes|Project Rules|Shared-Source Clusters)|- \[\[[^\]]+\]\]|- ` + "`[^`]+`" + `: \[\[[^\]]+\]\](?: · \[\[[^\]]+\]\])*|` +
+	"Open this `\\.?brain/` folder as an Obsidian vault and press \\*\\*Ctrl\\+G\\*\\* / \\*\\*Cmd\\+G\\*\\* to explore the live knowledge graph\\.|" +
+	"Refresh this map anytime with `kn obsidian` \\(zero LLM calls; excluded from KeepNeuro hook retrieval\\)\\.)$")
 
 var hubLinkRe = lazy.Regexp(`\[\[[^\]]+\]\]`)
 
@@ -54,6 +58,9 @@ func isUntouchedOldHub(raw []byte, hub string) bool {
 	}
 	for _, l := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
 		if !oldHubLineRe().MatchString(l) || strings.HasPrefix(l, "- [[") && !strings.Contains("\n"+hub, "\n"+l+"\n") {
+			return false
+		}
+		if folder, _, ok := strings.Cut(l, "`: "); ok && strings.HasPrefix(l, "- `") && !strings.Contains("\n"+hub, "\n"+folder+"`: ") {
 			return false
 		}
 		// The list of a cluster grows with new pages, but each link must remain.

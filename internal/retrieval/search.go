@@ -322,7 +322,7 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 	}
 	var verifiedCands []schema.RecallHitV2
 	freshCache := map[string]fileVerifyResult{}
-	evidItemCache := map[string]evidVerifyStatus{}
+	evidItemCache := newEvidenceChecks(opts.Strict)
 	evidFreshCache := map[string]evidVerifyStatus{}
 	evidPathCache, liveFallbackReason := map[string]bool{}, map[string]string{}
 	legacyPreV25DB := store.SchemaVersion() == "" || index.CompareSchemaVersion(store.SchemaVersion(), "2.5") < 0
@@ -353,13 +353,15 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 			var wg sync.WaitGroup
 			for i := range paths {
 				wg.Go(func() {
-					fresh, ignored, tooLarge := verifyFileFresh(rootHandle, store.CanonicalRoot(), paths[i], shas[i], ignoreMatcher)
+					fresh, ignored, tooLarge := verifyFileFresh(rootHandle, store.CanonicalRoot(), paths[i], shas[i], smallFileBytes, ignoreMatcher)
 					results[i] = fileVerifyResult{fresh: fresh, ignored: ignored, tooLarge: tooLarge}
 				})
 			}
 			wg.Wait()
 			for i := range paths {
-				freshCache["raw\x00"+paths[i]+"\x00"+shas[i]] = results[i]
+				if !results[i].tooLarge { // the loop below decides about large files in rank order
+					freshCache["raw\x00"+paths[i]+"\x00"+shas[i]] = results[i]
+				}
 			}
 		}
 	}
@@ -402,7 +404,7 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 			fileCacheKey := "raw\x00" + r.filePath + "\x00" + r.fileSHA
 			fv, ok := freshCache[fileCacheKey]
 			if !ok {
-				fresh, ignoredOnOpen, tooLargeOnOpen := verifyFileFresh(rootHandle, store.CanonicalRoot(), r.filePath, r.fileSHA, ignoreMatcher)
+				fresh, ignoredOnOpen, tooLargeOnOpen := verifyFileFresh(rootHandle, store.CanonicalRoot(), r.filePath, r.fileSHA, evidItemCache.limit(rootHandle, r.filePath), ignoreMatcher)
 				fv = fileVerifyResult{fresh: fresh, ignored: ignoredOnOpen, tooLarge: tooLargeOnOpen}
 				freshCache[fileCacheKey] = fv
 			}
@@ -1227,13 +1229,45 @@ func containsPathRef(bodyFold, anchorPath string) bool {
 	return strings.Contains(strings.ReplaceAll(bodyFold, `\`, "/"), foldText(anchorPath))
 }
 
-const maxVerifyFileBytes = 4 * 1024 * 1024 // 4 MiB hot-path cap so oversized binaries/PDFs never blow 250ms watchdog
+const (
+	smallFileBytes = 4 << 20  // verified in any number
+	hotLargeBytes  = 32 << 20 // larger files that one strict search may read, so that a hook answers in time
+)
 
-func verifyFileFresh(root *os.Root, canonRoot, relPath, expectedSHA string, ignoreMatcher *workspace.IgnoreMatcher) (fresh bool, ignored bool, tooLarge bool) {
+// evidenceChecks remembers which evidence was verified in one search, and how
+// much it may still read of files above smallFileBytes.
+type evidenceChecks struct {
+	seen  map[string]evidVerifyStatus
+	large int64
+}
+
+func newEvidenceChecks(strict bool) *evidenceChecks {
+	c := &evidenceChecks{seen: map[string]evidVerifyStatus{}, large: math.MaxInt64}
+	if strict {
+		c.large = hotLargeBytes
+	}
+	return c
+}
+
+// limit returns how many bytes of a file may be read to verify it. A file is
+// verified up to the size that the index accepts.
+func (c *evidenceChecks) limit(root *os.Root, rel string) int64 {
+	if root == nil || strings.ContainsRune(rel, 0) {
+		return smallFileBytes
+	}
+	fi, err := root.Lstat(rel)
+	if err != nil || fi.Size() <= smallFileBytes || fi.Size() > min(c.large, extract.MaxDecompressedBytes) {
+		return smallFileBytes
+	}
+	c.large -= fi.Size()
+	return fi.Size()
+}
+
+func verifyFileFresh(root *os.Root, canonRoot, relPath, expectedSHA string, maxBytes int64, ignoreMatcher *workspace.IgnoreMatcher) (fresh bool, ignored bool, tooLarge bool) {
 	if root == nil || expectedSHA == "" || strings.ContainsRune(relPath, 0) {
 		return false, false, false
 	}
-	_, f, _, err := workspace.OpenNonIgnoredRegularFile(root, canonRoot, relPath, maxVerifyFileBytes, ignoreMatcher)
+	_, f, _, err := workspace.OpenNonIgnoredRegularFile(root, canonRoot, relPath, maxBytes, ignoreMatcher)
 	if err != nil {
 		if errors.Is(err, workspace.ErrIgnoredPath) {
 			return false, true, false
@@ -1249,19 +1283,19 @@ func verifyFileFresh(root *os.Root, canonRoot, relPath, expectedSHA string, igno
 	defer f.Close()
 	// A pre-upgrade index can contain conflicted passages with a matching SHA.
 	if schema.IsAnyBrainMemoryPath(relPath) || schema.IsAnyBrainWikiPath(relPath) {
-		data, readErr := io.ReadAll(io.LimitReader(f, maxVerifyFileBytes+1))
-		if readErr != nil || len(data) > maxVerifyFileBytes || extract.HasMergeConflict(data) {
-			return false, false, len(data) > maxVerifyFileBytes
+		data, readErr := io.ReadAll(io.LimitReader(f, maxBytes+1))
+		if readErr != nil || int64(len(data)) > maxBytes || extract.HasMergeConflict(data) {
+			return false, false, int64(len(data)) > maxBytes
 		}
 		sum := sha256.Sum256(data)
 		return hex.EncodeToString(sum[:]) == expectedSHA, false, false
 	}
 	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(f, maxVerifyFileBytes+1))
+	n, err := io.Copy(h, io.LimitReader(f, maxBytes+1))
 	if err != nil {
 		return false, false, false
 	}
-	if n > maxVerifyFileBytes {
+	if n > maxBytes {
 		return false, false, true
 	}
 	return hex.EncodeToString(h.Sum(nil)) == expectedSHA, false, false
@@ -1290,7 +1324,7 @@ const (
 	evidVerifyIgnored
 )
 
-func verifyEvidenceHashesFresh(root *os.Root, canonRoot string, ignoreMatcher *workspace.IgnoreMatcher, evidCache map[string]evidVerifyStatus, rawJSON string) evidVerifyStatus {
+func verifyEvidenceHashesFresh(root *os.Root, canonRoot string, ignoreMatcher *workspace.IgnoreMatcher, evidCache *evidenceChecks, rawJSON string) evidVerifyStatus {
 	if strings.TrimSpace(rawJSON) == "" {
 		return evidVerifyMatch
 	}
@@ -1304,9 +1338,9 @@ func verifyEvidenceHashesFresh(root *os.Root, canonRoot string, ignoreMatcher *w
 			return evidVerifyStale
 		}
 		cacheKey := "ev\x00" + clean + "\x00" + expectedSHA
-		st, ok := evidCache[cacheKey]
+		st, ok := evidCache.seen[cacheKey]
 		if !ok {
-			wst, werr := workspace.VerifyEvidenceFileDetailed(root, canonRoot, clean, expectedSHA, maxVerifyFileBytes, ignoreMatcher)
+			wst, werr := workspace.VerifyEvidenceFileDetailed(root, canonRoot, clean, expectedSHA, evidCache.limit(root, clean), ignoreMatcher)
 			switch {
 			case wst == workspace.EvidenceMatch:
 				st = evidVerifyMatch
@@ -1317,7 +1351,7 @@ func verifyEvidenceHashesFresh(root *os.Root, canonRoot string, ignoreMatcher *w
 			default:
 				st = evidVerifyStale
 			}
-			evidCache[cacheKey] = st
+			evidCache.seen[cacheKey] = st
 		}
 		if st != evidVerifyMatch {
 			return st
@@ -1392,7 +1426,7 @@ func hasCompleteEvidenceHashes(evidPaths, evidHashesJSON string) (complete bool,
 
 const maxLiveFallbackBytes = 256 * 1024
 
-func extractFreshSourceHit(root *os.Root, canonRoot string, ignoreMatcher *workspace.IgnoreMatcher, evidItemCache map[string]evidVerifyStatus, orig ftsRow, terms, nonPathTerms []string, termDF map[string]int, totalDocs int, anchors queryAnchors, strict, recordScoped, excludeInactive bool, floor float64, skipIDs map[string]string) (schema.RecallHitV2, bool, string) {
+func extractFreshSourceHit(root *os.Root, canonRoot string, ignoreMatcher *workspace.IgnoreMatcher, evidItemCache *evidenceChecks, orig ftsRow, terms, nonPathTerms []string, termDF map[string]int, totalDocs int, anchors queryAnchors, strict, recordScoped, excludeInactive bool, floor float64, skipIDs map[string]string) (schema.RecallHitV2, bool, string) {
 	if root == nil || orig.derived != 0 || strings.ContainsRune(orig.filePath, 0) {
 		return schema.RecallHitV2{}, false, ""
 	}
@@ -1552,7 +1586,7 @@ func isLiveDocSuperseded(fm map[string]any, docStatus string) bool {
 	return extract.IsInactiveStatus(docStatus)
 }
 
-func filterRuleBlocksForRecall(body string, origStart, origEnd int, strict, excludeInactive, verifyFresh bool, root *os.Root, canonRoot string, ignoreMatcher *workspace.IgnoreMatcher, evidCache map[string]evidVerifyStatus) (string, int, int, bool, string, bool) {
+func filterRuleBlocksForRecall(body string, origStart, origEnd int, strict, excludeInactive, verifyFresh bool, root *os.Root, canonRoot string, ignoreMatcher *workspace.IgnoreMatcher, evidCache *evidenceChecks) (string, int, int, bool, string, bool) {
 	hasRuleMarker := strings.Contains(body, "<!-- kn-rule:start ") || strings.Contains(body, "kn-rule:end") || strings.Contains(body, "kn-rule:start")
 	matches := ruleBlockRecallRe.FindAllStringSubmatchIndex(body, -1)
 	if len(matches) == 0 {

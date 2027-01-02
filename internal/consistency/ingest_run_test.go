@@ -255,12 +255,144 @@ func TestIngestRunRepeatsUnconfirmedPackage(t *testing.T) {
 	}
 }
 
-func TestIngestRunCutsOneHugeLine(t *testing.T) {
-	root, meta := ingestFixture(t, map[string]string{"a.txt": strings.Repeat("abc def ", 20000) + "\nlast line\n"})
-	approve(t, root, meta, IngestPlanOpts{})
-	texts, _ := readAll(t, root, meta, 2000)
-	if all := strings.Join(texts, ""); !strings.Contains(all, "is not shown") || !strings.Contains(all, "last line") {
-		t.Fatalf("huge line: %d packages", len(texts))
+// Every byte of a line that is longer than a package must arrive, and only then
+// may the document count as read.
+func TestIngestRunHandsOutHugeLines(t *testing.T) {
+	var rows strings.Builder
+	for i := range 4000 {
+		fmt.Fprintf(&rows, `{"id":%d,"volt":3.3},`, i)
+	}
+	part := regexp.MustCompile(`^\[L2 part (\d+) of (\d+)\b`)
+	for name, line := range map[string]string{
+		"words":    strings.Repeat("Allowed temperature is subject to calibration. ", 3000) + "ENDMARK at 81 °C.",
+		"no space": strings.Repeat("ığüşöç€", 9000) + "ENDMARK",
+		"json":     `{"rows":[` + rows.String() + `{"id":"ENDMARK"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, meta := ingestFixture(t, map[string]string{"a.txt": "First.\n" + line + "\nlast line\n"})
+			opts := IngestPlanOpts{Mode: IngestComplete, Targets: []string{"."}, Budget: 200_000}
+			var got strings.Builder
+			next, packages := 1, 0
+			for _, pause := range []bool{true, false} { // stop in the middle, then go on with a new approval
+				approve(t, root, meta, opts)
+				for received := 0; ; received++ {
+					p, err := NextIngestPackage(root, meta, received, 1200, "")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if rep, err := IngestCoverage(root, meta, []string{"."}); err != nil || rep.FullyReceived != 0 && !p.Done {
+						t.Fatalf("the document counts as read before its end: %+v %v", rep, err)
+					}
+					if p.Done || pause && received == 3 {
+						break
+					}
+					packages++
+					marks, take := map[string]string{}, false
+					for _, l := range strings.Split(p.Text, "\n") {
+						if m := part.FindStringSubmatch(l); m != nil {
+							if m[1] != strconv.Itoa(next) {
+								t.Fatalf("part %s came, part %d was next", m[1], next)
+							}
+							next++
+							take = true
+							continue
+						}
+						if d := markDefRe.FindStringSubmatch(l); d != nil {
+							marks[d[1]], l = d[2], d[2]
+						} else if v, ok := marks[l]; ok {
+							l = v
+						}
+						if take {
+							got.WriteString(l)
+						}
+						take = false
+					}
+					if strings.Contains(p.Text, "last line") && !strings.Contains(got.String(), "ENDMARK") {
+						t.Fatal("the next line came before the end of the long one")
+					}
+				}
+			}
+			if got.String() != line {
+				t.Errorf("received %d of %d bytes in %d packages", got.Len(), len(line), packages)
+			}
+			if p, err := PreviewIngest(root, meta, opts); err != nil || p.Packages != 0 {
+				t.Errorf("after everything was read: %+v %v", p, err)
+			}
+		})
+	}
+}
+
+// The same package number always stands for the same text. A repeat that does
+// not fit into the limit any more stops instead of shrinking.
+func TestIngestRunRepeatNeverShrinks(t *testing.T) {
+	root, meta := ingestFixture(t, map[string]string{"a.md": longManual(1300)})
+	approve(t, root, meta, IngestPlanOpts{Budget: 5000})
+	first, err := NextIngestPackage(root, meta, 0, 3000, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := NextIngestPackage(root, meta, 0, 3000, ""); !errors.Is(err, ErrIngestBudget) || again.Text != "" || again.Spent != first.Spent {
+		t.Fatalf("repeat above the limit: %d tokens, %v", again.Tokens, err)
+	}
+	second, err := NextIngestPackage(root, meta, 1, 3000, "") // it did arrive
+	if err != nil || second.Number != 2 || second.Spent > 5000 {
+		t.Fatalf("after the late confirmation: %+v %v", second, err)
+	}
+	lines := restore(t, []string{first.Text, second.Text})
+	for i := 1; i <= len(lines); i++ {
+		if _, ok := lines[fmt.Sprintf("a.md|%d", i)]; !ok {
+			t.Fatalf("line %d of %d is missing", i, len(lines))
+		}
+	}
+}
+
+// A plan id approves what was shown. With other files or another limit it must
+// not go on as if the new choice had been approved.
+func TestRepeatedApprovalNeedsTheSameChoice(t *testing.T) {
+	root, meta := ingestFixture(t, map[string]string{"old.md": "Old material at 8 V.\n", "new.md": "New material at 7 V.\n"})
+	o := IngestPlanOpts{Mode: IngestComplete, Targets: []string{"old.md"}, Budget: 5000, Assistant: "claude"}
+	p := approve(t, root, meta, o)
+	for name, change := range map[string]func(*IngestPlanOpts){
+		"files":     func(o *IngestPlanOpts) { o.Targets = []string{"new.md"} },
+		"limit":     func(o *IngestPlanOpts) { o.Budget = 6000 },
+		"assistant": func(o *IngestPlanOpts) { o.Assistant = "codex" },
+		"topic": func(o *IngestPlanOpts) {
+			o.Mode, o.Subjects = IngestTopics, []Subject{{Name: "material", Terms: []string{"material"}}}
+		},
+	} {
+		other := o
+		change(&other)
+		if _, err := StartIngest(root, meta, p.ID, other); !errors.Is(err, ErrIngestPlanChanged) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := StartIngest(root, meta, p.ID, o); err != nil {
+		t.Errorf("the same approval again: %v", err)
+	}
+	if pkg, err := NextIngestPackage(root, meta, 0, 0, "claude"); err != nil || !strings.Contains(pkg.Text, "8 V") || strings.Contains(pkg.Text, "7 V") {
+		t.Errorf("the approved plan is gone: %+v %v", pkg, err)
+	}
+}
+
+// Lines that were selected from an older version do not cover the new one.
+func TestCoverageSeparatesOldSelections(t *testing.T) {
+	root, meta := ingestFixture(t, map[string]string{"a.md": "# JTF8540\nJTF8540 operating limit 4 V.\n", "b.md": "# Other\nJTF8540 needs 2 A.\n"})
+	opts := IngestPlanOpts{Mode: IngestTopics, Subjects: []Subject{{Name: "JTF8540", Terms: []string{"JTF8540"}}}}
+	approve(t, root, meta, opts)
+	if _, err := NextIngestPackage(root, meta, 0, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	writeSource(t, root, "a.md", "# JTF8540\nJTF8540 operating limit 8 V.\n")
+	if _, err := NextIngestPackage(root, meta, 1, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := IngestCoverage(root, meta, []string{"."})
+	if err != nil || len(rep.Sources) != 2 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	a, b := rep.Sources[0], rep.Sources[1]
+	if a.Subjects != 0 || a.OldSubjects != 1 || !strings.Contains(a.Next, "changed") || b.Subjects != 1 || b.OldSubjects != 0 {
+		t.Errorf("a: %+v\nb: %+v", a, b)
 	}
 }
 

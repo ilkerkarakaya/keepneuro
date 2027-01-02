@@ -118,6 +118,7 @@ type SourceCoverage struct {
 	Lines           int    `json:"lines"`
 	ReceivedLines   int    `json:"lines_received_by_assistant"`
 	Subjects        int    `json:"subjects_with_selected_lines"`
+	OldSubjects     int    `json:"subjects_selected_from_an_older_version,omitempty"`
 	CitingNotes     int    `json:"citing_notes"`
 	OutdatedNotes   int    `json:"notes_citing_an_older_version,omitempty"`
 	CitedPlaces     int    `json:"cited_places"`
@@ -177,15 +178,22 @@ func IngestCoverage(projectRoot, metaDir string, targets []string) (CoverageRepo
 			files = append(files, c)
 		}
 	}
-	selected := map[string]int{}
-	for _, docs := range run.Known {
-		for d := range docs {
-			selected[d]++
+	selected := map[string][]string{} // the version of the document for each subject
+	for _, docs := range run.Selected {
+		for d, sha := range docs {
+			selected[d] = append(selected[d], sha)
 		}
 	}
 	first := map[string]string{}
 	for i, l := range srcs.loadAll(files) {
-		c := SourceCoverage{Path: files[i], Kind: l.src.Kind, Withheld: l.src.withheld, Lines: len(l.src.stream()), Subjects: selected[files[i]], CitingNotes: len(citing[files[i]]), CitedPlaces: len(places[files[i]]), OutdatedNotes: len(outdated[files[i]])}
+		c := SourceCoverage{Path: files[i], Kind: l.src.Kind, Withheld: l.src.withheld, Lines: len(l.src.stream()), CitingNotes: len(citing[files[i]]), CitedPlaces: len(places[files[i]]), OutdatedNotes: len(outdated[files[i]])}
+		for _, sha := range selected[files[i]] {
+			if sha == l.src.SourceSHA {
+				c.Subjects++
+			} else {
+				c.OldSubjects++
+			}
+		}
 		c.Pages, c.PartialPages, c.UnreadablePages = l.src.readablePages()
 		if l.reason != "" {
 			c.Problem = map[string]string{"empty": "no readable text", "unreadable": "cannot be read", "oversized": "too large", "withheld": "held back, it looks like a secret or an instruction to an assistant"}[l.reason]
@@ -213,6 +221,8 @@ func IngestCoverage(projectRoot, metaDir string, targets []string) (CoverageRepo
 				c.Next = "it changed after a note cited it, review that note"
 			case c.ReceivedLines > 0 && c.ReceivedLines < c.Lines:
 				c.Next = "kn ingest --deep --all continues it"
+			case c.OldSubjects > 0 && c.Subjects == 0 && c.ReceivedLines == 0:
+				c.Next = "it changed after lines were selected, preview kn ingest --deep again"
 			case c.ReceivedLines == 0 && c.Subjects == 0 && c.CitingNotes == 0:
 				c.Next = "not read yet"
 			}

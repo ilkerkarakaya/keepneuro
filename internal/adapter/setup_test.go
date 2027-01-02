@@ -439,3 +439,51 @@ func TestUpdateWaitsForARunningSync(t *testing.T) {
 		t.Fatalf("update: %+v, %v", rep, err)
 	}
 }
+
+// The hooks start the kn that the user's own commands start, unless that one is
+// missing or older than the one that runs now.
+func TestHooksUseTheProgramOnPath(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := initLookPathFn
+	t.Cleanup(func() { initLookPathFn = orig })
+	for name, tc := range map[string]struct {
+		stamp  string
+		onPath bool
+	}{
+		"nothing on PATH": {},
+		"older":           {"keepneuro-release=2.7.0;", false},
+		"without a stamp": {"", false},
+		"same version":    {"keepneuro-release=" + schema.AppVersion + ";", true},
+		"newer":           {"keepneuro-release=99.0.0;", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			found := filepath.Join(testutil.TempDir(t), "kn.exe")
+			if name != "nothing on PATH" {
+				if err := os.WriteFile(found, []byte(modulePathInBinary+tc.stamp), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			initLookPathFn = func(string) (string, error) {
+				if name == "nothing on PATH" {
+					return "", os.ErrNotExist
+				}
+				return found, nil
+			}
+			want := self
+			if tc.onPath {
+				want = found
+			}
+			if got, err := resolveGlobalBinary(""); err != nil || got != filepath.Clean(want) {
+				t.Errorf("got %s, want %s (%v)", got, want, err)
+			}
+			if name != "nothing on PATH" {
+				if got, err := resolveGlobalBinary(found); err != nil || got != found {
+					t.Errorf("--binary: got %s (%v)", got, err)
+				}
+			}
+		})
+	}
+}

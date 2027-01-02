@@ -143,7 +143,7 @@ Version 2.7.0 is quieter but not silent. Text it adds to a general request costs
 
 Measured on 31 December 2026 and 1 January 2027 with development versions of 2.8.0. No assistant was involved.
 
-**PDF tables.** From 19 component datasheets we took 80 random table rows with [MuPDF](https://mupdf.com), so that the questions do not depend on our own PDF reader. Each question was the part name and the words of the row. A result counts when all numbers of that row are in the text for the assistant, with a limit of 320 tokens.
+**PDF tables.** From 19 component datasheets we took 80 random table rows with [MuPDF](https://mupdf.com), so that the questions do not depend on our own PDF reader. Each question was the part name and the words of the row. A result counts when all numbers of that row are in the text for the assistant, with a limit of 320 tokens. This does not test whether an assistant then picks the number of the right column or condition.
 
 | | 2.7.0 | 2.8.0 (development) |
 | :--- | :---: | :---: |

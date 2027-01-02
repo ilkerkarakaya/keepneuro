@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -97,7 +98,16 @@ var installerHome string
 func isolatedEnv() []string {
 	// With an empty profile, PowerShell would write this cache to the current folder.
 	cache := filepath.Join(installerHome, "ModuleAnalysisCache")
-	return append(os.Environ(), "HOME="+installerHome, "USERPROFILE="+installerHome, "LOCALAPPDATA="+installerHome,
+	// A kn that this computer already has on PATH would be used for the hooks.
+	dirs := slices.DeleteFunc(filepath.SplitList(os.Getenv("PATH")), func(dir string) bool {
+		for _, name := range []string{"kn", "kn.exe"} {
+			if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+				return true
+			}
+		}
+		return false
+	})
+	return append(os.Environ(), "PATH="+strings.Join(dirs, string(os.PathListSeparator)), "HOME="+installerHome, "USERPROFILE="+installerHome, "LOCALAPPDATA="+installerHome,
 		"XDG_STATE_HOME="+installerHome, "CODEX_HOME=", "KEEPNEURO_STATE_DIR=", "PSModuleAnalysisCachePath="+cache, release.OffEnv+"=1")
 }
 

@@ -142,6 +142,7 @@ type ingestRun struct {
 	Packages      int             `json:"planned_packages,omitempty"`
 	Assistant     string          `json:"assistant,omitempty"`
 	Extractor     string          `json:"extractor"`
+	Options       string          `json:"options,omitempty"` // what the user approved, see optionsID
 	Approved      string          `json:"approved_at"`
 	Budget        int             `json:"budget_tokens"`
 	Spent         int             `json:"spent_tokens"`
@@ -152,7 +153,9 @@ type ingestRun struct {
 	Subjects      []runSubject    `json:"subjects,omitempty"` // focused run, At.Source counts them
 	// Known holds what each document said about a subject when an assistant
 	// last received it. A new document with the subject changes it too.
-	Known    map[string]map[string]string `json:"known_subjects,omitempty"`
+	Known map[string]map[string]string `json:"known_subjects,omitempty"`
+	// Selected holds from which version of which documents lines were taken.
+	Selected map[string]map[string]string `json:"selected_from,omitempty"`
 	Blocks   map[string]string            `json:"blocks,omitempty"`   // shared text, see sharedText
 	Progress map[string]readProgress      `json:"progress,omitempty"` // kept across runs
 }
@@ -177,7 +180,7 @@ func (r *ingestRun) finished() bool {
 }
 
 func emptyIngestRun(root string) *ingestRun {
-	return &ingestRun{SchemaVersion: schema.SchemaVersion, ProjectRoot: root, Progress: map[string]readProgress{}, Known: map[string]map[string]string{}}
+	return &ingestRun{SchemaVersion: schema.SchemaVersion, ProjectRoot: root, Progress: map[string]readProgress{}, Known: map[string]map[string]string{}, Selected: map[string]map[string]string{}}
 }
 
 func loadIngestRun(root, metaDir string) (*ingestRun, error) {
@@ -205,6 +208,9 @@ func loadIngestRun(root, metaDir string) (*ingestRun, error) {
 	}
 	if run.Known == nil {
 		run.Known = map[string]map[string]string{}
+	}
+	if run.Selected == nil {
+		run.Selected = map[string]map[string]string{}
 	}
 	if run.Blocks == nil {
 		run.Blocks = map[string]string{}
@@ -559,6 +565,20 @@ func planIngest(projectRoot, metaDir string, opts IngestPlanOpts) (*plannedRun, 
 	if old.PlanID != "" && old.Mode != "" && !old.finished() {
 		p.plan.Unfinished = fmt.Sprintf("%d of %d tokens handed out", old.Spent, old.Budget)
 	}
+	// The state of the last run is part of the id. So an id approves one run
+	// only, and a new preview after a partial run is a new approval.
+	id, err := json.Marshal([]any{srcs.canonRoot, schema.AppVersion, optionsID(opts),
+		p.sources, p.subjects, old.PlanID, old.Spent, old.Received})
+	if err != nil {
+		return fail(err)
+	}
+	p.plan.ID = textHash(string(id))[:12]
+	return p, old, srcs, nil
+}
+
+// optionsID identifies what the user chose: the way of reading, the files, the
+// topics, the limit and the assistant.
+func optionsID(opts IngestPlanOpts) string {
 	scope := make([]string, len(opts.Targets))
 	for i, t := range opts.Targets {
 		scope[i] = cleanSlash(t)
@@ -568,15 +588,10 @@ func planIngest(projectRoot, metaDir string, opts IngestPlanOpts) (*plannedRun, 
 	if opts.Mode == IngestTopics {
 		topics = opts.Subjects
 	}
-	// The state of the last run is part of the id. So an id approves one run
-	// only, and a new preview after a partial run is a new approval.
-	id, err := json.Marshal([]any{srcs.canonRoot, schema.AppVersion, opts.Mode, slices.Compact(scope), topics, opts.Budget, opts.Assistant, opts.Code, opts.Restart,
-		p.sources, p.subjects, old.PlanID, old.Spent, old.Received})
-	if err != nil {
-		return fail(err)
+	if opts.Budget == 0 {
+		opts.Budget = DefaultIngestBudget
 	}
-	p.plan.ID = textHash(string(id))[:12]
-	return p, old, srcs, nil
+	return textHash(fmt.Sprintf("%q %q %q %d %q %v %v", opts.Mode, slices.Compact(scope), topics, opts.Budget, opts.Assistant, opts.Code, opts.Restart))
 }
 
 const packageOverhead = 75 // the status line around each package
@@ -615,6 +630,9 @@ func StartIngest(projectRoot, metaDir, planID string, opts IngestPlanOpts) (Inge
 		}
 		// A repeated approval must not reset the limit or the progress.
 		if planID != "" && now.PlanID == planID && now.Extractor == schema.AppVersion && now.Mode != "" && !now.finished() {
+			if now.Options != optionsID(opts) {
+				return IngestPlan{}, fmt.Errorf("%w: plan %s stays as it was approved", ErrIngestPlanChanged, planID)
+			}
 			return IngestPlan{ID: planID, Mode: now.Mode, Assistant: now.Assistant, Documents: len(now.Sources), EstimatedTokens: now.Planned,
 				Packages: now.Packages, Budget: now.Budget, Spent: now.Spent}, nil
 		}
@@ -633,7 +651,7 @@ func StartIngest(projectRoot, metaDir, planID string, opts IngestPlanOpts) (Inge
 	run := emptyIngestRun(srcs.canonRoot)
 	run.PlanID, run.Assistant, run.Extractor, run.Budget = p.plan.ID, opts.Assistant, schema.AppVersion, p.plan.Budget
 	run.Approved, run.Sources, run.Blocks, run.Progress = time.Now().UTC().Format(time.RFC3339), p.sources, map[string]string{}, old.Progress
-	run.Subjects, run.Known = p.subjects, old.Known
+	run.Subjects, run.Known, run.Selected, run.Options = p.subjects, old.Known, old.Selected, optionsID(opts)
 	run.Mode, run.Planned, run.Packages = opts.Mode, p.plan.EstimatedTokens, p.plan.Packages
 	if opts.Restart && opts.Mode == IngestComplete {
 		for _, s := range p.sources {
@@ -686,7 +704,10 @@ func NextIngestPackage(projectRoot, metaDir string, received, size int, assistan
 			}
 		} else if run.Mode != IngestComplete {
 			s := run.Subjects[run.At.Source]
-			run.Known[s.Name] = s.Docs
+			run.Known[s.Name], run.Selected[s.Name] = s.Docs, map[string]string{}
+			for _, sp := range s.Spans {
+				run.Selected[s.Name][run.Sources[sp.Source].Path] = run.Sources[sp.Source].SHA
+			}
 			run.At, run.Received, run.Pending = run.Pending.End, received, nil
 			if err := run.save(metaDir); err != nil {
 				return out, err
@@ -733,9 +754,12 @@ func NextIngestPackage(projectRoot, metaDir string, received, size int, assistan
 		want = defaultPackageSize
 	}
 	if run.Pending != nil {
-		want = run.Pending.Size
-	}
-	if left := run.Budget - run.Spent - packageOverhead; want > left {
+		// The same number always stands for the same text. Otherwise a late
+		// confirmation could count lines that never arrived.
+		if want = run.Pending.Size; run.Spent+run.Pending.Tokens > run.Budget {
+			return out, ErrIngestBudget
+		}
+	} else if left := run.Budget - run.Spent - packageOverhead; want > left {
 		want = max(left, minPackageSize) // the rest of a document can be shorter
 	}
 	text, end, _, err := buildPackage(run.Sources, run.Blocks, run.At, want, load)
@@ -743,6 +767,9 @@ func NextIngestPackage(projectRoot, metaDir string, received, size int, assistan
 		return out, err
 	}
 	tokens := textTokens(len(text)) + packageOverhead
+	if run.Pending != nil && (end != run.Pending.End || tokens != run.Pending.Tokens) {
+		return out, ErrIngestPlanChanged
+	}
 	if run.Spent+tokens > run.Budget {
 		return out, ErrIngestBudget
 	}

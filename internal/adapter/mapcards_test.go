@@ -121,7 +121,11 @@ func TestOldHubIsUpdatedOnlyWhenUntouched(t *testing.T) {
 		t.Error("the hub of kn 2.7 was not recognized")
 	}
 	for _, edit := range []string{old + "my note\n", strings.Replace(old, "- [[wiki/a|A]]\n", "- [[wiki/a|A]] important\n", 1), "# Mine\n",
-		strings.Replace(old, "- [[wiki/a|A]]\n", "- [[wiki/a|A]]\n- [[wiki/PersonalAddition]]\n", 1), strings.Replace(old, "[[wiki/a|A]]\n", "[[wiki/a|My name for A]]\n", 1)} {
+		strings.Replace(old, "- [[wiki/a|A]]\n", "- [[wiki/a|A]]\n- [[wiki/PersonalAddition]]\n", 1), strings.Replace(old, "[[wiki/a|A]]\n", "[[wiki/a|My name for A]]\n", 1),
+		// A remark inside a line that kn wrote is a remark too.
+		strings.Replace(old, "hook retrieval).", "hook retrieval). TEAM-ANNOTATION", 1), strings.Replace(old, "knowledge graph.", "knowledge graph. Ask Ada first.", 1),
+		strings.Replace(old, "as an Obsidian vault", "on the team drive as an Obsidian vault", 1), strings.Replace(old, "A]] · [[wiki/b", "A]] (main) · [[wiki/b", 1),
+		strings.Replace(old, "- `docs/`:", "- `docs/ from the customer`:", 1), strings.Replace(old, "## Wiki Pages", "## Wiki Pages of our team", 1)} {
 		if isUntouchedOldHub([]byte(edit), hub) {
 			t.Errorf("an edited hub would be replaced:\n%s", edit)
 		}

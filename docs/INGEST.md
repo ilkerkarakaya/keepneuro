@@ -75,13 +75,14 @@ kn ingest --schema                           # format of notes.json
 
 - **Approval.** A plan id belongs to one project, one set of files with their content, one way of reading with its subjects, one assistant, one limit and the progress so far. If any of them changes, the id no longer works and you preview again.
 - **Held back text.** Sections that look like a secret or an instruction to an assistant are not handed out. The preview counts them and `--coverage` names the documents.
-- **Lost packages.** Without `--received` the same package is sent again. It counts toward the limit again.
-- **Approving twice.** The same plan can be approved again without harm. The tokens that were used stay counted.
+- **Lost packages.** Without `--received` the same package is sent again with the same text. It counts toward the limit again. If it does not fit any more, `kn` stops with exit code 3.
+- **Long lines.** A line above 1,000 bytes, as in exported or minified data, is handed out in numbered parts. A document counts as read only after its last part. `--coverage` counts such parts as lines.
+- **Approving twice.** The same plan can be approved again without harm. The tokens that were used stay counted. With other files, topics, another assistant or limit the old id is refused.
 - **Code.** Source and configuration files are left out, because [`kn map`](#code-and-connections) covers their connections. `--all --code` adds them. `--restart` reads everything again.
 - **File names.** The list of files is printed only when you run the preview yourself. When an assistant runs it, it gets totals per folder.
 - **Exit code 3** means that a person has to decide: no approved plan, a changed source, or the limit.
 
-`--coverage` keeps these apart: whether a document can be read, for how many subjects lines were selected from it, how much of it was handed out completely, how many notes cite it, and whether it is a copy of another file. Handed out does not mean understood.
+`--coverage` keeps these apart: whether a document can be read, for how many subjects lines were selected from it, how much of it was handed out completely, how many notes cite it, and whether it is a copy of another file. Lines that were selected from an older version of a document are named apart. "Completely" leaves out the sections that `kn` held back. Handed out does not mean understood.
 
 `--prepare` is the older way to get one JSON package without a run. It does not continue inside a document. Check `truncated` in its output.
 
@@ -92,11 +93,13 @@ kn ingest --schema                           # format of notes.json
 | Path, hash, page or lines, and quoted text of every evidence entry | The whole batch is refused if one is wrong |
 | Quote that crosses an unreadable character, cuts a number or drops its minus sign | Refused |
 | Measurement in the page that no quote states for the same thing, with the same unit and sign | Written with a warning. Search results mark the value and do not call the page verified |
-| A maximum in the page that the quote gives as a minimum, or the other way round | Written with a warning, treated the same way |
+| Right number for another property (input or output), limit (typical or maximum), condition (25 °C or 85 °C), or for a part with a longer number, and a value that the quote forbids | Written with a warning, treated the same way |
 | Value from an "Absolute Maximum Ratings" table that the page does not call a limit | Written with a warning |
 | Page that someone edited by hand | Refused with `target_conflict` |
 
-Units are converted, so a quote with 0.5 A supports 500 mA. A quote that says "supply 12 V, output 5 V" does not support "the output is 12 V". Small differences in wording are accepted, but the check can be too strict. Then quote the line that names the value. Lines that say a value was calculated or estimated are not checked. When a line names a part, only evidence about that part counts. KeepNeuro cannot tell whether a sentence is right, so read new pages before you rely on them. `kn check` repeats these checks for stored pages, and reports pages that were written from an older version of a source.
+Units are converted, so a quote with 0.5 A supports 500 mA. A quote that says "supply 12 V, output 5 V" does not support "the output is 12 V". Small differences in wording are accepted, but the check can be too strict. Then quote the line that names the value. A statement that says its value was calculated or estimated is not checked, other values in the same line are. When a line names a part, only evidence about that part counts.
+
+The check compares words, numbers and conditions. It knows common opposites in English and Turkish, but it does not understand sentences. In a test with 20 new sentence pairs it found 17 of 20 wrong statements and refused none of the 20 right ones. In 21 pages that assistants had written from real and synthetic documents, it marked 5 of 195 values, among them values whose unit the quote did not contain. So read new pages before you rely on them, and check limits in the source. `kn check` repeats these checks for stored pages, and reports pages that were written from an older version of a source.
 
 Limits: 8 MiB and 128 pages per batch, 32 evidence entries per page, 20,000 files per scan. Targets must be `.md` files in `.brain/wiki/`. Symlinks and ignored paths are refused. A crash in the middle of a batch is rolled back or finished by the next run. If pages were written but indexing failed, run `kn sync`.
 

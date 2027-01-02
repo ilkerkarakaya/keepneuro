@@ -505,6 +505,9 @@ func printCoverage(w io.Writer, r consistency.CoverageReport) {
 		if s.Subjects > 0 {
 			state = fmt.Sprintf("selected lines for %d subject(s), ", s.Subjects) + state
 		}
+		if s.OldSubjects > 0 {
+			state = fmt.Sprintf("selected lines of an older version for %d subject(s), ", s.OldSubjects) + state
+		}
 		if s.Problem != "" {
 			state = s.Problem
 		}

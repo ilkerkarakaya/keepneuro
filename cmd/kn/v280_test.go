@@ -73,16 +73,26 @@ func TestWrongValueFromACorrectQuoteIsNotVerified(t *testing.T) {
 		source, value string
 		right         bool
 		above         string // in the source, but not in the quote
+		claim         string // instead of "The JTF8540 actuator operating voltage is VALUE."
 	}{
-		"not in the quote":          {"The JTF8540 actuator operating voltage is 3.3 V.", "9000 V", false, ""},
-		"damage limit in the title": {"The JTF8540 actuator operating voltage rating is 9 V.", "9 V", false, "## Absolute Maximum Ratings\n"},
-		"damage limit":              {"The JTF8540 actuator operating voltage is 3.3 V. Absolute maximum is 9 V.", "9 V", false, ""},
-		"minutes":                   {"The JTF8540 actuator operating voltage is 3.3 V after 9 minutes.", "9 V", false, ""},
-		"another part":              {"The JTF8540 actuator operating voltage is 3.3 V. The JTF8541 uses 9 V.", "9 V", false, ""},
-		"another sign":              {"The JTF8540 actuator operating voltage is -9 V.", "9 V", false, ""},
-		"right":                     {"The JTF8540 actuator operating voltage is 3.3 V.", "3.3 V", true, ""},
-		"right, converted":          {"The JTF8540 actuator operating voltage is 3.3 V.", "3300 mV", true, ""},
-		"right, from a table":       {"| Part | Parameter | Typ | Unit |\n| --- | --- | --- | --- |\n| JTF8540 | Actuator operating voltage | 3.3 | V |", "3.3 V", true, ""},
+		"not in the quote":          {"The JTF8540 actuator operating voltage is 3.3 V.", "9000 V", false, "", ""},
+		"damage limit in the title": {"The JTF8540 actuator operating voltage rating is 9 V.", "9 V", false, "## Absolute Maximum Ratings\n", ""},
+		"damage limit":              {"The JTF8540 actuator operating voltage is 3.3 V. Absolute maximum is 9 V.", "9 V", false, "", ""},
+		"minutes":                   {"The JTF8540 actuator operating voltage is 3.3 V after 9 minutes.", "9 V", false, "", ""},
+		"another part":              {"The JTF8540 actuator operating voltage is 3.3 V. The JTF8541 uses 9 V.", "9 V", false, "", ""},
+		"another sign":              {"The JTF8540 actuator operating voltage is -9 V.", "9 V", false, "", ""},
+		"another property":          {"The JTF8540 actuator input voltage is 9 V.", "9 V", false, "", "The JTF8540 actuator output voltage is 9 V."},
+		"typical, not maximum":      {"The JTF8540 actuator typical operating voltage is 3.3 V.", "3.3 V", false, "", "The JTF8540 actuator maximum operating voltage is 3.3 V."},
+		"another condition":         {"The JTF8540 actuator operating voltage is 3.3 V at 25 °C. The JTF8540 actuator operating voltage is 2.8 V at 85 °C.", "3.3 V", false, "", "The JTF8540 actuator operating voltage is 3.3 V at 85 °C."},
+		"longer part number":        {"The JTF85400 actuator operating voltage is 9 V.", "9 V", false, "", ""},
+		"forbidden value":           {"The JTF8540 actuator operating voltage must not be 9 V.", "9 V", false, "", ""},
+		"next to an estimate":       {"The JTF8540 actuator operating voltage is 3.3 V.", "97 V", false, "", "The JTF8540 actuator operating voltage is 97 V. Estimated power is 5 W."},
+		"Turkish":                   {"JTF8540 actuator operating voltage: giriş gerilimi 9 V olarak ölçüldü.", "9 V", false, "", "JTF8540 actuator çıkış gerilimi 9 V olarak ölçüldü."},
+		"right, same condition":     {"The JTF8540 actuator operating voltage is 3.3 V at 25 °C. The JTF8540 actuator operating voltage is 2.8 V at 85 °C.", "2.8 V", true, "", "The JTF8540 actuator operating voltage is 2.8 V at 85 °C."},
+		"right, maximum of a table": {"| Part | Parameter | Min | Typ | Max | Unit |\n| --- | --- | --- | --- | --- | --- |\n| JTF8540 | Actuator operating voltage | 2 | 3 | 4 | V |", "4 V", true, "", "The JTF8540 actuator maximum operating voltage is 4 V."},
+		"right":                     {"The JTF8540 actuator operating voltage is 3.3 V.", "3.3 V", true, "", ""},
+		"right, converted":          {"The JTF8540 actuator operating voltage is 3.3 V.", "3300 mV", true, "", ""},
+		"right, from a table":       {"| Part | Parameter | Typ | Unit |\n| --- | --- | --- | --- |\n| JTF8540 | Actuator operating voltage | 3.3 | V |", "3.3 V", true, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := reviewProject(t)
@@ -95,6 +105,9 @@ func TestWrongValueFromACorrectQuoteIsNotVerified(t *testing.T) {
 			p.command(0, "init", "--harness", "claude", "--project-hooks")
 			sha, _, _ := workspace.HashEvidenceBytes("docs/actuator.md", []byte(source))
 			claim := "The JTF8540 actuator operating voltage is " + tc.value + "."
+			if tc.claim != "" {
+				claim = tc.claim
+			}
 			end := strings.Count(source, "\n")
 			batch, err := json.Marshal(map[string]any{"schema_version": 3, "target_rel_path": ".brain/wiki/review.md", "title": "JTF8540 safety review", "kind": "finding", "body": claim,
 				"evidence": []any{map[string]any{"path": "docs/actuator.md", "sha256": sha, "line_start": start, "line_end": end, "excerpt": tc.source}}})
@@ -204,5 +217,25 @@ func TestMapForgetsOutdatedEvidence(t *testing.T) {
 	})
 	if err != nil || cards == 0 {
 		t.Errorf("cards: %d %v", cards, err)
+	}
+}
+
+// A document above 4 MiB is in the index, so a note about it must be found,
+// and kn status must not call its evidence incomplete.
+func TestNoteAboutALargeDocument(t *testing.T) {
+	p := reviewProject(t)
+	p.write("docs/large.txt", "The obsidianite evictor allows 3 segments.\n"+strings.Repeat(strings.Repeat("-", 99)+"\n", 50_000))
+	for i, word := range []string{"kitchen", "garden", "library", "holiday", "invoice", "bicycle"} {
+		p.write(fmt.Sprintf("docs/other%d.md", i), "# About the "+word+"\n\nA text about the "+word+" and its colours.\n")
+	}
+	p.command(0, "init", "--harness", "claude", "--project-hooks")
+	p.command(0, "remember", "The obsidianite evictor quarantines three segments.", "--kind", "decision", "--evidence", "docs/large.txt")
+	if s := p.command(0, "status"); strings.Contains(s, "evidence_incomplete") {
+		t.Errorf("status:\n%s", s)
+	}
+	const question = "How many segments does the obsidianite evictor quarantine?"
+	hits := p.recall(question).Hits
+	if len(hits) == 0 || !hits[0].Verified || !strings.Contains(p.hook(question), "quarantines three segments") {
+		t.Errorf("the note is not delivered: %+v", hits)
 	}
 }
