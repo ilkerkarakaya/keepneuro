@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -149,6 +151,52 @@ func TestGlobalHooksTakeOverDeadAndOlderProjectHooks(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Reading the older program can take longer than a hook may run. The process
+// then ended before the route was written, and the same happened on every
+// later prompt.
+func TestTakeoverFinishesOnASlowDisk(t *testing.T) {
+	e := newSetupEnv(t)
+	hookWatchdog = time.Second
+	rep := e.init(t, InitOpts{Harnesses: []string{"claude"}, ProjectHooks: true, BinaryPath: e.current})
+	global := fakeProgram(t, filepath.Join(e.home, "bin", "kn.exe"))
+	if _, _, _, err := InstallGlobalHooks([]string{"claude"}, global); err != nil {
+		t.Fatal(err)
+	}
+	copyFile(t, e.old, e.current)
+	programVersion = func(path string) (string, bool) {
+		time.Sleep(hookWatchdog + 200*time.Millisecond)
+		return schema.ProgramVersion(path)
+	}
+	t.Cleanup(func() { programVersion = schema.ProgramVersion })
+	if out := e.prompt(t, "claude", "global", "s1"); out != "" {
+		t.Errorf("a late hook answered: %q", out)
+	}
+	if hs, _ := LoadHookSources(rep.StateDir); hs.Sources["claude"] != "global" {
+		t.Fatalf("the hook ended before the takeover, route is %q", hs.Sources["claude"])
+	}
+}
+
+// A writer that finished in time was sometimes taken for a late one. It then
+// opened the usage database again while the hook was ending.
+func TestTimelyAnswersAreNotRecordedTwice(t *testing.T) {
+	e := newSetupEnv(t)
+	triggerBgSyncTestHook = func(string) {}
+	t.Cleanup(func() { triggerBgSyncTestHook = nil })
+	e.init(t, InitOpts{Harnesses: []string{"claude"}, ProjectHooks: true, BinaryPath: e.current})
+	var late atomic.Int32
+	hookLateReconcileDoneHook = func() { late.Add(1) }
+	t.Cleanup(func() { hookLateReconcileDoneHook = nil })
+	for i := range 300 {
+		if e.prompt(t, "claude", "project", fmt.Sprint("s", i)) == "" {
+			t.Fatalf("prompt %d got no answer", i)
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := late.Load(); n != 0 {
+		t.Fatalf("%d of 300 timely answers were treated as late", n)
 	}
 }
 

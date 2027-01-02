@@ -35,7 +35,7 @@ const (
 	maxStdinBytes     = 1 << 20
 	// Creating a process can take over half a second when Windows scans the
 	// program first. The hook result never waits for it, only the exit does.
-	bgStartLimit     = 2 * time.Second
+	busyLimit        = 2 * time.Second
 	errorMatchMargin = 1.8
 )
 
@@ -166,7 +166,7 @@ type hookGate struct {
 	timedOut bool
 	pending  *hookPendingCommit
 	deadline time.Time
-	bgStart  chan struct{} // closed once the background sync process was created
+	busy     chan struct{} // closed once the work that must outlive the deadline is done
 	shown    func()        // runs once the output reached the assistant
 }
 
@@ -182,38 +182,46 @@ func (g *hookGate) whenShown(f func()) {
 	g.mu.Unlock()
 }
 
+// keepAlive makes the process wait for work that the deadline must not cut off,
+// until done is called. Only the last call counts. ok is false when the hook is
+// already over, and then nothing may start.
+func (g *hookGate) keepAlive() (done func(), ok bool) {
+	busy := make(chan struct{})
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.timedOut {
+		return nil, false
+	}
+	g.busy = busy
+	return func() { close(busy) }, true
+}
+
 // startBgSync starts the detached sync without using up the hook deadline.
 func (g *hookGate) startBgSync(projectRoot string) {
 	if g == nil {
 		triggerBgSync(projectRoot)
 		return
 	}
-	started := make(chan struct{})
-	g.mu.Lock()
-	if g.timedOut { // the hook is over, nothing may start after it
-		g.mu.Unlock()
-		return
+	if done, ok := g.keepAlive(); ok {
+		go func() {
+			defer done()
+			triggerBgSync(projectRoot)
+		}()
 	}
-	g.bgStart = started
-	g.mu.Unlock()
-	go func() {
-		defer close(started)
-		triggerBgSync(projectRoot)
-	}()
 }
 
-// waitBgStart keeps the process alive until the sync has started. Exiting
-// earlier would cancel it, and new files would never reach the index.
-func (g *hookGate) waitBgStart() {
+// waitBusy runs before the process exits. Exiting earlier would cancel the
+// start of a sync, and new files would never reach the index.
+func (g *hookGate) waitBusy() {
 	g.mu.Lock()
-	started := g.bgStart
+	busy := g.busy
 	g.mu.Unlock()
-	if started == nil {
+	if busy == nil {
 		return
 	}
 	select {
-	case <-started:
-	case <-time.After(bgStartLimit):
+	case <-busy:
+	case <-time.After(busyLimit):
 	}
 }
 
@@ -268,7 +276,7 @@ func HandleHookWithRegistration(ctx context.Context, harness, event, projectRoot
 	wctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	gate := &hookGate{deadline: deadline}
-	defer gate.waitBgStart()
+	defer gate.waitBusy()
 	outCh := make(chan []byte, 1)
 	go func() {
 		defer func() {
@@ -320,8 +328,9 @@ func HandleHookWithRegistration(ctx context.Context, harness, event, projectRoot
 					lateDoneHook := hookLateReconcileDoneHook
 					go func() {
 						wn, err := stdout.Write(out)
+						inTime := writeClaimed.CompareAndSwap(0, 1)
 						writeCh <- writeRes{n: wn, err: err}
-						if !writeClaimed.CompareAndSwap(0, 1) {
+						if !inTime {
 							if err == nil && wn == len(out) && lmeta.valid() {
 								lmeta.reconcile(lateDoneHook)
 							} else if lateDoneHook != nil {
@@ -331,7 +340,6 @@ func HandleHookWithRegistration(ctx context.Context, harness, event, projectRoot
 					}()
 					select {
 					case wr := <-writeCh:
-						writeClaimed.CompareAndSwap(0, 1)
 						n, werr = wr.n, wr.err
 					case <-writeCtx.Done():
 						if writeClaimed.CompareAndSwap(0, 2) {
@@ -518,7 +526,17 @@ func executeHook(ctx context.Context, gate *hookGate, harness, event, projectRoo
 		}
 	}
 	ctx = workspace.WithHookTrust(ctx, ht)
-	if !allowHookRegistrationContext(ctx, stateDir, canonRoot, harness, reg) {
+	// This may take the project over from an older kn. A slow disk must not cut
+	// that off, or every later prompt would begin it again.
+	done, ok := gate.keepAlive()
+	if !ok {
+		return
+	}
+	allowed := func() bool {
+		defer done()
+		return allowHookRegistrationContext(ctx, stateDir, canonRoot, harness, reg)
+	}()
+	if !allowed {
 		return
 	}
 	// Shared worktree bootstrap entry: trigger detached background sync at most once on ANY first

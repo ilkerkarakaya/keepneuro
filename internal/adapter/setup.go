@@ -43,7 +43,10 @@ const (
 	maxSetupReminders = 3
 )
 
-var hookHarnesses = []string{"claude", "codex", "antigravity"}
+var (
+	hookHarnesses  = []string{"claude", "codex", "antigravity"}
+	programVersion = schema.ProgramVersion // tests replace it
+)
 
 type setupCheck struct {
 	fault   setupFault
@@ -103,7 +106,7 @@ func checkProgram(program string) setupFault {
 			return setupOK
 		}
 	}
-	if v, ok := schema.ProgramVersion(path); ok && schema.CompareVersions(v, schema.AppVersion) < 0 {
+	if v, ok := programVersion(path); ok && schema.CompareVersions(v, schema.AppVersion) < 0 {
 		return setupProgramOld
 	}
 	return setupOK
@@ -177,9 +180,10 @@ func checkHookFile(path, ch string, global bool) setupCheck {
 	switch {
 	case !found:
 		c.fault = setupRemoved
-	case c.program != "" && checkProgram(c.program) != setupOK:
+	case c.program != "":
 		c.fault = checkProgram(c.program)
-	case !complete:
+	}
+	if c.fault == setupOK && !complete {
 		c.fault = setupOutdated
 	}
 	return c

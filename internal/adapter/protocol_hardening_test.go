@@ -91,12 +91,12 @@ func TestHookStartsNoSyncAfterItsDeadline(t *testing.T) {
 	t.Cleanup(func() { triggerBgSyncTestHook = nil })
 	late, inTime := &hookGate{timedOut: true}, &hookGate{}
 	late.startBgSync("p")
-	late.waitBgStart()
+	late.waitBusy()
 	if started != 0 {
 		t.Fatal("a sync started after the deadline")
 	}
 	inTime.startBgSync("p")
-	inTime.waitBgStart()
+	inTime.waitBusy()
 	if started != 1 {
 		t.Fatal("no sync started in time")
 	}

@@ -2,7 +2,6 @@ package schema
 
 import (
 	"bytes"
-	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -40,12 +39,7 @@ func ProgramVersion(path string) (version string, ok bool) {
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxProgramBytes {
 		return "", false
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return "", false
-	}
-	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, maxProgramBytes))
+	raw, err := os.ReadFile(path)
 	if err != nil || !bytes.Contains(raw, []byte(modulePath)) {
 		return "", false
 	}

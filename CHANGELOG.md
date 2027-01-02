@@ -28,7 +28,7 @@ All notable changes to KeepNeuro are documented in this file.
 - A result from a long PDF page shows the matching rows instead of the top of the page.
 - A long document was only read up to the first package. The rest was skipped without a clear message.
 - Text that you add to `_kn_map.md` is no longer lost when the map is refreshed, also when you add it to a line that `kn` wrote.
-- After an upgrade, a project could keep running an older `kn` while `kn status` called it healthy. This happened when its project hooks started another copy of `kn`. Working global hooks now take over when project hooks are missing or start a deleted or older `kn`.
+- After an upgrade, a project could keep running an older `kn` while `kn status` called it healthy. This happened when its project hooks started another copy of `kn`. Working global hooks now take over when project hooks are missing or start a deleted or older `kn`. They finish this on a slow disk too.
 - An index built by an older version is now rebuilt once, so improved extractors also reach files that did not change.
 - `kn init` and `kn install` no longer write an older `kn` from `PATH` into hooks, and they reject a `--binary` path that does not exist.
 - `kn init` removes leftover project hooks when a project uses global hooks.
