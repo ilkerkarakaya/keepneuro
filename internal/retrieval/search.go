@@ -326,7 +326,7 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 	evidFreshCache := map[string]evidVerifyStatus{}
 	evidPathCache, liveFallbackReason := map[string]bool{}, map[string]string{}
 	legacyPreV25DB := store.SchemaVersion() == "" || index.CompareSchemaVersion(store.SchemaVersion(), "2.5") < 0
-	perFileCount := map[string]int{}
+	perFileCount, citations := map[string]int{}, map[string]*extract.Citations{}
 	if verifyFresh && !ignoreLoadFailed && !legacyPreV25DB {
 		// Opening files one by one dominates a cold lookup on Windows. Check the
 		// distinct files that the loop below reaches first at the same time. It
@@ -551,15 +551,20 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 			title = path.Base(cleanPath)
 		}
 		var unsupported []string
-		if r.evidHashes != "" && schema.IsAnyBrainWikiPath(r.filePath) {
-			if _, raw, err := workspace.ReadNonIgnoredRegularFile(rootHandle, store.CanonicalRoot(), r.filePath, maxLiveFallbackBytes, ignoreMatcher); err == nil {
-				unsupported = consistency.UnsupportedNoteValues(ctx, store.DB(), func(rel string) []string {
-					_, src, err := workspace.ReadNonIgnoredRegularFile(rootHandle, store.CanonicalRoot(), rel, maxLiveFallbackBytes, ignoreMatcher)
-					if err != nil {
-						return nil
-					}
-					return strings.Split(strings.ReplaceAll(string(src), "\r\n", "\n"), "\n")
-				}, raw, cleanHead, cleanBody)
+		if r.evidHashes != "" && schema.IsAnyBrainWikiPath(r.filePath) && len(extract.Quantities(cleanBody)) > 0 {
+			if citations[r.filePath] == nil {
+				if _, raw, err := workspace.ReadNonIgnoredRegularFile(rootHandle, store.CanonicalRoot(), r.filePath, smallFileBytes, ignoreMatcher); err == nil {
+					citations[r.filePath] = consistency.NoteCitations(ctx, store.DB(), func(rel string) []string {
+						_, src, err := workspace.ReadNonIgnoredRegularFile(rootHandle, store.CanonicalRoot(), rel, smallFileBytes, ignoreMatcher)
+						if err != nil {
+							return nil
+						}
+						return strings.Split(strings.ReplaceAll(string(src), "\r\n", "\n"), "\n")
+					}, raw)
+				}
+			}
+			if c := citations[r.filePath]; c != nil {
+				unsupported = c.Unsupported("# " + cleanHead + "\n" + cleanBody)
 			}
 		}
 		verifiedCands = append(verifiedCands, schema.RecallHitV2{

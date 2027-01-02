@@ -37,14 +37,19 @@ func clauses(line string) []clause {
 	initQuantities()
 	var out []clause
 	for _, s := range sentences(line) {
+		from, first := 0, len(out)
+		cuts := clauseRe().FindAllStringIndex(s, -1)
+		if len(cuts) == 0 {
+			out = append(out, clause{text: s})
+			continue
+		}
+		spans := quantitySpans(s)
 		lead := ""
-		if i := strings.Index(s, ": "); i > 0 && len(quantitySpans(s[:i])) == 0 {
+		if i := strings.Index(s, ": "); i > 0 && (len(spans) == 0 || spans[0].from > i) {
 			lead = s[:i]
 		}
-		from, first := 0, len(out)
-		spans := quantitySpans(s)
 		next := 0 // the first value after the cut
-		for _, m := range clauseRe().FindAllStringIndex(s, -1) {
+		for _, m := range cuts {
 			for next < len(spans) && spans[next].from < m[1] {
 				next++
 			}
@@ -67,7 +72,7 @@ func clauses(line string) []clause {
 // symbol such as VGS can also be a condition of the value before.
 func namesSomething(text string) bool {
 	for _, w := range claimWordRe().FindAllString(text, -1) {
-		if len(contentWords(w)) > 0 && !symbolRe().MatchString(w) {
+		if stem(w) != "" && !symbolRe().MatchString(w) {
 			return true
 		}
 	}
@@ -155,11 +160,29 @@ var opposites = [...][][]string{
 	{{"internal", "dahili"}, {"external", "harici"}},
 }
 
+// The regular expressions above are slow, and most texts have none of these.
+var (
+	limitHints    = []string{"min", "max", "maks", "typ", "nom", "tipik", "up to", "at most", "at least", "upper", "lower", "azami", "asgari", "en ", "sınır", "≥", "≤"}
+	negationHints = []string{"no", "never", "n't", "avoid", "forbid", "prohibit", "unsupported", "instead", "rather", "yerine", "değil", "yasak", "mam", "mem", "maz", "mez", "yor", "aş", "geçme", "geçil", "çık", "altına"}
+)
+
+func hasAny(s string, words []string) bool {
+	for _, w := range words {
+		if strings.Contains(s, w) {
+			return true
+		}
+	}
+	return false
+}
+
 // qualify reads the words about a value. near also holds what follows it, and
 // lead is a title for several values.
 func qualify(text, near, lead string) qualifiers {
 	var q qualifiers
 	kinds := func(s string) (k uint8) {
+		if !hasAny(strings.ToLower(s), limitHints) {
+			return 0
+		}
 		if minWordRe().MatchString(s) || strings.Contains(s, "≥") {
 			k |= minimum
 		}
@@ -171,13 +194,14 @@ func qualify(text, near, lead string) qualifiers {
 		}
 		return k
 	}
+	negation := hasAny(strings.ToLower(near), negationHints)
 	switch before, _, _ := strings.Cut(near, "\x00"); {
-	case notAboveRe().MatchString(near):
+	case negation && notAboveRe().MatchString(near):
 		q.kinds = maximum
-	case notBelowRe().MatchString(near):
+	case negation && notBelowRe().MatchString(near):
 		q.kinds = minimum
 	default:
-		if near != "" {
+		if negation {
 			// Only words close to the value speak about it.
 			was, is, _ := strings.Cut(bracketRe().ReplaceAllString(near, " "), "\x00")
 			if r := []rune(was); len(r) > negationReach {
@@ -207,8 +231,10 @@ func qualify(text, near, lead string) qualifiers {
 			q.names[kind] = name
 		}
 	}
-	folded := compoundRe().ReplaceAllString(text, "$1$2")
-	for _, w := range claimWordRe().FindAllString(folded, -1) {
+	if strings.ContainsAny(text, "-") || hasAny(strings.ToLower(text), []string{" side", " on", " off", " up", " down"}) {
+		text = compoundRe().ReplaceAllString(text, "$1$2")
+	}
+	for _, w := range claimWordRe().FindAllString(text, -1) {
 		w = strings.ToLower(w)
 		for g, sides := range opposites {
 			for s, words := range sides {
@@ -305,17 +331,21 @@ func (d description) replacesWord(source description) bool {
 // before it. Words for a limit are no names.
 func lastWords(text string) (last, before string) {
 	words := claimWordRe().FindAllString(text, -1)
-	stem := func(i int) string {
-		if i >= 0 && !minWordRe().MatchString(words[i]) && !typWordRe().MatchString(words[i]) && !maxWordRe().MatchString(words[i]) {
-			for s := range contentWords(words[i]) {
-				return s
+	name := func(i int) string {
+		if i < 0 {
+			return ""
+		}
+		low := strings.ToLower(words[i])
+		for _, limit := range []string{"min", "max", "maks", "typ", "nom", "tipik", "upper", "lower", "azami", "asgari"} {
+			if strings.HasPrefix(low, limit) {
+				return ""
 			}
 		}
-		return ""
+		return stem(words[i])
 	}
 	for i := len(words) - 1; i >= 0; i-- {
-		if last = stem(i); last != "" {
-			return last, stem(i - 1)
+		if last = name(i); last != "" {
+			return last, name(i - 1)
 		}
 	}
 	return "", ""

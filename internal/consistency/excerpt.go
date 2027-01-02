@@ -181,14 +181,11 @@ func splitNote(raw []byte) (n citedNote, body string, bodyLine int) {
 	return n, body, strings.Count(head, "\n") + 4
 }
 
-// UnsupportedNoteValues returns the quantities in part of a wiki note that its
-// evidence does not state. Notes without quoted or located evidence return
+// NoteCitations reads the evidence of a wiki note, to check the quantities in
+// its parts against it. Notes without quoted or located evidence return
 // nothing, because there is nothing to compare with. lines reads a source
 // as it is now, db holds the text of PDF pages.
-func UnsupportedNoteValues(ctx context.Context, db *sql.DB, lines func(rel string) []string, raw []byte, heading, passage string) []string {
-	if len(extract.Quantities(passage)) == 0 {
-		return nil
-	}
+func NoteCitations(ctx context.Context, db *sql.DB, lines func(rel string) []string, raw []byte) *extract.Citations {
 	ev, _, _ := readCitedNote(raw)
 	span := func(e schema.EvidenceV2) (text, above string) {
 		if isPDFPath(e.Path) {
@@ -210,8 +207,7 @@ func UnsupportedNoteValues(ctx context.Context, db *sql.DB, lines func(rel strin
 			}
 		}
 	}
-	cited := citedSources(ev, func(e schema.EvidenceV2) string { _, above := span(e); return above })
-	return extract.UnsupportedValues("# "+heading+"\n"+passage, cited)
+	return &extract.Citations{Cited: citedSources(ev, func(e schema.EvidenceV2) string { _, above := span(e); return above })}
 }
 
 // maxSpanAsExcerpt is the size up to which the cited lines stand in for a

@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ilkerkarakaya/keepneuro/internal/lazy"
 )
@@ -97,16 +98,23 @@ var commonWords = map[string]bool{"the": true, "and": true, "with": true, "from"
 func contentWords(text string) map[string]bool {
 	out := map[string]bool{}
 	for _, w := range claimWordRe().FindAllString(text, -1) {
-		low := strings.ToLower(w)
-		if len([]rune(w)) < 3 || commonWords[low] || IsUnit(w) || isPart(w) {
-			continue
+		if s := stem(w); s != "" {
+			out[s] = true
 		}
-		if r := []rune(low); len(r) > 6 {
-			low = string(r[:6])
-		}
-		out[low] = true
 	}
 	return out
+}
+
+// stem shortens a content word, and returns "" for any other word.
+func stem(w string) string {
+	low := strings.ToLower(w)
+	if utf8.RuneCountInString(w) < 3 || commonWords[low] || IsUnit(w) || isPart(w) {
+		return ""
+	}
+	if r := []rune(low); len(r) > 6 {
+		low = string(r[:6])
+	}
+	return low
 }
 
 func isPart(w string) bool {
@@ -205,6 +213,9 @@ func statedIn(excerpt string) []statedValue {
 			continue
 		}
 		header = nil
+		if !strings.ContainsAny(line, "0123456789") {
+			continue
+		}
 		for _, c := range clauses(line) {
 			if p := partsIn(c.text); len(p) > 0 {
 				part = p
@@ -483,8 +494,18 @@ func (s citedValues) states(c claim) bool {
 // skipped. The check knows units, signs, part names, limits and shared words.
 // It does not understand the sentence.
 func UnsupportedValues(body string, cited []CitedSource) []string {
+	return (&Citations{Cited: cited}).Unsupported(body)
+}
+
+// Citations are the sources of one note. They are read once for all its parts.
+type Citations struct {
+	Cited   []CitedSource
+	sources []citedValues
+}
+
+// Unsupported is UnsupportedValues for one part of the note.
+func (e *Citations) Unsupported(body string) []string {
 	initQuantities()
-	var sources []citedValues
 	var out []string
 	seen := map[string]bool{}
 	fenced := false
@@ -504,16 +525,16 @@ func UnsupportedValues(body string, cited []CitedSource) []string {
 		if len(Quantities(line)) == 0 {
 			continue
 		}
-		if sources == nil {
-			for _, c := range cited {
-				sources = append(sources, readCited(c))
+		if e.sources == nil {
+			for _, c := range e.Cited {
+				e.sources = append(e.sources, readCited(c))
 			}
 		}
 		for _, c := range claimsIn(line, heading) {
 			if seen[c.q.Raw] {
 				continue
 			}
-			if !slices.ContainsFunc(aboutParts(sources, c.parts), func(s citedValues) bool { return s.states(c) }) {
+			if !slices.ContainsFunc(aboutParts(e.sources, c.parts), func(s citedValues) bool { return s.states(c) }) {
 				seen[c.q.Raw] = true
 				out = append(out, c.q.Raw)
 			}
