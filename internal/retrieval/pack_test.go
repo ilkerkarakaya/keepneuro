@@ -2,6 +2,7 @@ package retrieval
 
 import (
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -451,5 +452,28 @@ func TestDatasheetOfThePartRanksFirst(t *testing.T) {
 	own, other, code := score("docs/LM5164_Datasheet.pdf", 4), score("docs/design.pdf", 4), score("docs/LM5164.go", 0)
 	if own <= other || code != other {
 		t.Errorf("own datasheet %.2f, other PDF %.2f, file without pages %.2f", own, other, code)
+	}
+}
+
+func TestCitedFilesReadOnlyWhatAQuoteNeeds(t *testing.T) {
+	text := "one\r\ntwo\n" + strings.Repeat("filler\n", 100_000) + "last"
+	opened := 0
+	c := &citedFiles{open: func(rel string) (io.ReadCloser, error) {
+		if opened++; rel == "gone" {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return io.NopCloser(strings.NewReader(text)), nil
+	}}
+	for _, tc := range []struct {
+		rel            string
+		from, to, open int
+		want           string
+	}{{"a", 1, 2, 1, "one|two"}, {"a", 2, 2, 1, "two"}, {"a", 100_002, 100_003, 2, "filler|last"}, {"a", 100_003, 100_004, 2, ""}, {"a", 1, 1, 2, "one"}, {"gone", 1, 1, 3, ""}} {
+		if got := strings.Join(c.lines(tc.rel, tc.from, tc.to), "|"); got != tc.want || opened != tc.open {
+			t.Errorf("%s %d-%d: %q, opened %d times", tc.rel, tc.from, tc.to, got, opened)
+		}
+		if tc.to == 2 && len(c.read["a"].raw) > 64<<10 {
+			t.Error("read more than needed")
+		}
 	}
 }

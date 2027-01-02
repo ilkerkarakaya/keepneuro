@@ -330,9 +330,9 @@ func Search(ctx context.Context, store *index.Store, opts SearchOpts) (schema.Re
 	perFileCount, citations := map[string]int{}, map[string]*extract.Citations{}
 	// Only notes with verified evidence reach the value check, so the size of
 	// these files already passed the limits of evidItemCache.
-	cited := &citedFiles{read: func(rel string) ([]byte, error) {
-		_, raw, err := workspace.ReadNonIgnoredRegularFile(rootHandle, store.CanonicalRoot(), rel, extract.MaxDecompressedBytes, ignoreMatcher)
-		return raw, err
+	cited := &citedFiles{open: func(rel string) (io.ReadCloser, error) {
+		_, f, _, err := workspace.OpenNonIgnoredRegularFile(rootHandle, store.CanonicalRoot(), rel, extract.MaxDecompressedBytes, ignoreMatcher)
+		return f, err
 	}}
 	if verifyFresh && !ignoreLoadFailed && !legacyPreV25DB {
 		// Opening files one by one dominates a cold lookup on Windows. Check the
@@ -1274,25 +1274,48 @@ func (c *evidenceChecks) limit(root *os.Root, rel string) int64 {
 	return fi.Size()
 }
 
-// citedFiles hands out lines of cited sources. One search reads a source once,
-// also when many notes cite it.
+// citedFiles hands out lines of cited sources. It reads a source only as far as
+// a quote needs it, and shares the text between the notes of one search.
 type citedFiles struct {
-	read func(rel string) ([]byte, error)
-	raw  map[string][]byte
+	open func(rel string) (io.ReadCloser, error)
+	read map[string]citedText
 	size int
+}
+
+type citedText struct {
+	raw   []byte
+	lines int // that raw has at least, or all of the file
+}
+
+func (c *citedFiles) upTo(rel string, lines int) []byte {
+	if t, ok := c.read[rel]; ok && t.lines >= lines {
+		return t.raw
+	}
+	t := citedText{lines: lines}
+	if f, err := c.open(rel); err == nil {
+		defer f.Close()
+		buf := make([]byte, 64<<10)
+		for found := 0; found < lines; {
+			n, err := f.Read(buf)
+			found += bytes.Count(buf[:n], []byte{'\n'})
+			t.raw = append(t.raw, buf[:n]...)
+			if err != nil {
+				t.lines = math.MaxInt
+				break
+			}
+		}
+	}
+	if c.size += len(t.raw); c.read == nil || c.size > extract.MaxDecompressedBytes {
+		c.read, c.size = map[string]citedText{}, len(t.raw)
+	}
+	c.read[rel] = t
+	return t.raw
 }
 
 // lines returns the lines from..to, counted from 1, or nil when the file does
 // not have all of them.
 func (c *citedFiles) lines(rel string, from, to int) []string {
-	raw, ok := c.raw[rel]
-	if !ok {
-		raw, _ = c.read(rel)
-		if c.size += len(raw); c.raw == nil || c.size > extract.MaxDecompressedBytes {
-			c.raw, c.size = map[string][]byte{}, len(raw)
-		}
-		c.raw[rel] = raw
-	}
+	raw := c.upTo(rel, to)
 	var out []string
 	for n := 1; n <= to; n++ {
 		line, rest, more := bytes.Cut(raw, []byte{'\n'})
